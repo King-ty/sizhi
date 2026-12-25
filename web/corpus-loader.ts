@@ -9,7 +9,7 @@ const cacheByBase = new Map<string, ResolverCache>();
 
 function resolveDataUrl(rel: string): string {
   const base = `${import.meta.env.BASE_URL || './'}model-data/`.replace(/([^:]\/)\/+/g, '$1');
-  return new URL(`${base}${rel}`.replace(/^\//, ''), document.baseURI).href;
+  return new URL(`${base}${rel}`, document.baseURI).href;
 }
 
 export function getWebCorpusResolver(): Promise<CorpusPackResolver> {
