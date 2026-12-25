@@ -3,13 +3,14 @@
 ## 开发环境
 
 - Node.js 22.13 或更高版本（推荐 Node 22 LTS / 24）与 npm；
-- Lean 4 与 `lake`（版本与上游 `upstream/lean-cn-law/lean-toolchain` 一致）——仅用于构建期桥接提取与预计算，浏览网页本身不需要安装 Lean；
+- Lean 4 与 `lake`（版本与上游 `third_party/lean-cn-law/lean-toolchain` 一致）——仅用于构建期桥接提取与预计算，浏览网页本身不需要安装 Lean；
 - 构建 WASM（模型现场直调与 Z3 帮出题）需要 Emscripten SDK，以及 Python 3（Z3 `mk_make.py` 构建脚本用，可用环境变量 `PYTHON` 指定解释器路径）。
 
 ## 常用命令
 
 ```sh
 npm ci
+npm run fetch:artifacts                     # 下载锁定 Release 的预编译产物（无需 Lean/Emscripten；CI 也用它拿 WASM 再跑 build:models 验一致性）
 npm run build:models                        # 运行构建期桥接，从 submodule 真实执行上游模型并生成静态数据包
 EMSDK_ROOT=/path/to/emsdk npm run build:wasm     # 交叉编译上游模型 + 桥接到 public/wasm/（首次自动拉取 Lean 运行时/头文件缓存到 .cache/）
 EMSDK_ROOT=/path/to/emsdk PYTHON=python3 npm run build:z3-wasm  # 交叉编译单线程 Z3 到 public/wasm-z3/（首次自动克隆 Z3 源码并编译静态库，耗时数分钟）
@@ -18,6 +19,14 @@ npm run verify                              # 类型、lint、单测、隐私检
 npm test                                    # 运行单元测试
 npm run test:e2e                            # Playwright 端到端测试（跑纯静态构建产物 dist-web）
 ```
+
+### WASM 与模型数据构建的分工（重要概念）
+
+- `npm run build:models`（`scripts/build-model-data.mjs`）：跑 Lean 元程序提取模型签名并生成 `GeneratedWrappers.lean` → Lake 原生编译出 `bridge_native` → 真实执行上游模型导出 `public/model-data/`（`manifest.json`、按法律分包 JSON、`verification-vectors.json`、SHA-256 锁定语料包 `corpus-bundle.json`），同时生成 `GeneratedWrappers.c`。
+- `npm run build:wasm`（`scripts/build-wasm.mjs`）：交叉编译 Lean `Init`（按工具链源码闭包生成 C）与 Lean C++ 运行时（`-DLEAN_EMSCRIPTEN`），连同上游 C 文件、桥接 C 文件、`bridge/wasm/shim.cpp` 链接成 `public/wasm/bridge_models.{mjs,wasm}`。运行时所需上游 `Init`/libuv 头文件清单位于 `config/wasm-runtime-sources.json`（按清单直拉 `raw.githubusercontent.com`，不依赖 `gh` 登录，也不走 `api.github.com` 树接口以免匿名限流）。
+- `npm run build:z3-wasm`（`scripts/build-z3-wasm.mjs`）：编译 Z3 单线程静态库并链接 `bridge/z3/z3_bridge.cpp` 到 `public/wasm-z3/`。
+- `npm run fetch:artifacts`（`scripts/fetch-artifacts.mjs`）：从 `config/artifacts.json` 指定的 GitHub Release 下载产物压缩包，校验文件 SHA-256、压缩包成员路径白名单（拒绝 `..`/绝对路径）以及包内 `upstreamCommit` 与 `config/upstream.json` 一致后才解压到 `public/`。无 token 时直接 HTTPS 下载公开 Release；在 CI 中设置 `GITHUB_TOKEN` 时走 `gh release download` 以便私有仓阶段也能测试。
+- `npm run build` / `npm run dev` 前的 `scripts/prepare-vendor.mjs` 只检查上述产物是否存在，缺则自动尝试 `fetch-artifacts`；Vite 只把 `public/` 原样复制到 `dist-web/`。因此 CI 无需安装 Emscripten：下载 Release 的 WASM 后仍会在 Linux 上重新跑 `build:models` 原生桥接，并用 `scripts/check-wasm-native.mjs` 对拍验证 WASM 与 Linux 原生输出 100% 一致。
 
 ### WASM 构建环境变量
 
@@ -28,7 +37,7 @@ npm run test:e2e                            # Playwright 端到端测试（跑�
 
 ## 上游依赖升级
 
-不要直接在 `upstream/lean-cn-law` 内改文件。使用：
+不要直接在 `third_party/lean-cn-law` 内改文件。使用：
 
 ```sh
 npm run upstream:sync -- --to <上游40位commit>

@@ -1,7 +1,7 @@
 {
   "repoUrl": "https://github.com/lean-cn-law/lean-cn-law",
   "commit": "c1f95ab18e9775a6a189ddd62268ea2aa8125e98",
-  "submodulePath": "upstream/lean-cn-law",
+  "submodulePath": "third_party/lean-cn-law",
   "maxExhaustiveCombos": 20000,
   "maxSampleCombos": 2000,
   "modules": [

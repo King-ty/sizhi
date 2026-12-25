@@ -1,4 +1,14 @@
-# rule-sandbox — 规则对撞与 Agent 判断可信核验工作台
+# sizhi（司直）— 法律判断核验与规则对撞工作台
+
+> **早期预览版（Early Preview）与 Source-Available 声明（请务必先读）**
+> - 本仓库以**源码可见（Source-Available）**方式公开，许可证为 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，非 OSI 定义的开源许可证），版权 `Copyright (c) 2026 King-ty`，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
+> - 当前为早期预览版本，功能与核验范围有明确边界：
+>   1. **模型真值核验**当前只接入 **4 部法律、28 个**逐字核对通过的 Lean 模型；其他法律问题暂不在模型真值计算范围内。
+>   2. **法条引文核验**覆盖 `config/upstream.json` 锁定的 **23 个语料文件**（带 `SHA-256` 核对）；未命中的含义是「未命中当前锁定语料」，不等于全世界不存在该法条。
+>   3. **证据锚点核验**目前只验证「摘录是否逐字出现在所给卷宗材料里」，**不判断摘录与该事实参数的语义关联强弱，也不代替证据法律效力判断**（这是已知限制，后续版本改进）。
+>   4. **稳健性核验**以请求中给定的 `vary` 候选取值集合为准：`pass-exhaustive` 仅表示该指定集合内全组合一致，不代表整个数学定义域稳健；候选集若由被测方自选且很窄，结论适用范围也窄。
+>   5. 本工具不替代律师、法官或立法审查人员的专业判断，所有结果仅作辅助核查线索，不构成正式法律意见。
+> - 历史沿用的 JSON 协议标识（`format: "rule-sandbox"`、`"rule-sandbox-verify"`）为保持数据兼容**不随项目改名而变更**。
 
 两条核心能力，共享同一套上游 `lean-cn-law` 真实 Lean 法律模型底座（本地运行，不调用外部大模型）：
 
@@ -13,7 +23,7 @@
 
 ## 当前状态
 
-本项目当前托管于**私有 GitHub 仓库（未对外公开）**，GitHub Pages 未启用。许可采用 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，源码可见许可，非 OSI 定义开源，见 `LICENSE`），第三方与上游声明见 `THIRD_PARTY_NOTICES.md` 与 `SECURITY.md`。具体已验证项与边界见 `docs/STATUS.md`。
+本项目当前处于**早期预览版**阶段，许可采用 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，源码可见许可，非 OSI 定义开源，见 `LICENSE`），GitHub Pages 未启用（请使用下方预编译产物下载或本地运行）。第三方与上游声明见 `THIRD_PARTY_NOTICES.md` 与 `SECURITY.md`。具体已验证项与边界见 `docs/STATUS.md`。
 
 ## 三种使用与部署方式（同一份静态构建产物）
 
@@ -23,10 +33,28 @@
 
 ## 开发与验证
 
-环境要求：Node.js ≥ 22.13（本工程在 Node 24 上开发验证）与上游工具链对应的 Lean 4（读取上游 `upstream/lean-cn-law/lean-toolchain`；仅构建期桥接需要 Lean，运行网页不需要）。
+环境要求：Node.js ≥ 22.13（本工程在 Node 24 上开发验证）与上游工具链对应的 Lean 4（读取上游 `third_party/lean-cn-law/lean-toolchain`；仅构建期桥接需要 Lean，运行网页不需要）。
+
+### 外部用户最快跑起来（无需安装 Lean 或 Emscripten）
+
+只要本机有 Node.js ≥ 22.13（本工程在 Node 24 上验证）：
+
+```sh
+git clone https://github.com/King-ty/sizhi.git
+cd sizhi
+npm ci
+npm run fetch:artifacts   # 自动从锁定 Release 下载预编译 .wasm 与模型数据（带 SHA-256 校验）；npm run dev/build 缺产物时也会自动拉取
+npm run dev               # 或 npm run build && npm run preview:static
+```
+
+> 上面下载的是原版 Lean 模型交叉编译好的 WASM 与原生执行预计算数据。注意「对撞工作台」里的本地重编模型脚本（`npm run build:models`）才需要安装 Lean 4 与上游 submodule；只用网页核验和对撞预编译模型不需要 Lean。
+
+### 开发者自行从源码构建
 
 ```sh
 npm ci
+# 自行构建模型数据与上游 submodule（需要 Lean 4 与 git submodule）：
+git submodule update --init third_party/lean-cn-law
 npm run build:models     # 编译并执行上游真实模型，生成预计算结果包（输出在 public/model-data/，不进 git）
 # 若已有 Emscripten 环境，交叉编译模型 WASM 与单线程 Z3 WASM（首次构建 Z3 静态库需数分钟）：
 EMSDK_ROOT=/path/to/emsdk npm run build:wasm
@@ -38,11 +66,23 @@ npm run test:e2e         # Playwright 端到端测试
 
 预生成的 WASM 与模型数据不入库；首次获取或自行构建上述产物的方式见 `CONTRIBUTING.md`。
 
-上游版本通过 git submodule 固定（`upstream/lean-cn-law`）。升级上游请用 `npm run upstream:sync -- --to <commit>` 手动升级并审阅差异报告，不要直接修改 submodule 内文件。
+### WASM 是怎么来的（编译层 vs 网页打包层，避免混淆）
+
+项目把「把 Lean/C++ 编成 `.wasm`」和「Vite 打包网页」刻意拆成两层：
+
+1. **编译层（重活，产 `.wasm` 文件）**：
+   - `npm run build:wasm` → 执行 `scripts/build-wasm.mjs`：用 `lean -c` 把 Lean `Init` 运行时生成 C 再交 `emcc` 编成静态库，用 `em++` 把 Lean C++ 运行时（`-DLEAN_EMSCRIPTEN`）编成静态库，再把上游 `.lake/build/ir/` 的模型 C 文件与 `bridge/lean/` 生成的桥接 C 文件以及 `bridge/wasm/shim.cpp`（导出 `bridge_call_c` 等接口）一起链接成 `public/wasm/bridge_models.wasm` 和加载壳 `bridge_models.mjs`。
+   - `npm run build:z3-wasm` → 执行 `scripts/build-z3-wasm.mjs`：编译官方 Z3 源码为单线程静态库（`Z3_SINGLE_THREADED`），链接 `bridge/z3/z3_bridge.cpp` 产出 `public/wasm-z3/z3_bridge.wasm` 和 `z3_bridge.mjs`。
+   - 另外 `npm run build:models`（`scripts/build-model-data.mjs`）负责运行上游原生 Lean 代码，产出预计算数据、参数签名清单和锁定语料包到 `public/model-data/`（它不产 `.wasm`，但生成的 `GeneratedWrappers.c` 会被上面的模型 WASM 编译使用）。
+   - 不想自己装 Emscripten 编译时，用 `npm run fetch:artifacts` 直接从锁定 Release 下载这三部分现成产物（SHA-256 校验），解压到 `public/`。
+2. **网页打包层（轻活，只是复制文件）**：`npm run build`（Vite）**不编译 `.wasm`**，只按 `vite.config.ts` 的 `publicDir` 规则把 `public/` 下的文件原样拷进 `dist-web/`。
+3. **运行时加载层（浏览器里真跑）**：网页上的 `web/wasm-loader.ts` 动态加载 `wasm/bridge_models.mjs` 并调用里面的 `bridge_call_c` 执行原版模型；Z3 在 Web Worker `lib/z3/worker.ts` 里加载 `wasm-z3/z3_bridge.mjs`。Node 端的 CLI/MCP（`cli/node-runtime.mjs`）也是直接加载这份 `.wasm` 模块跑原版模型，因此运行时不需要安装 Lean。
+
+上游版本通过 git submodule 固定（`third_party/lean-cn-law`）。升级上游请用 `npm run upstream:sync -- --to <commit>` 手动升级并审阅差异报告，不要直接修改 submodule 内文件。
 
 ## Agent 可信核验接入指南（Skill / MCP / CLI / Web）
 
-前置准备：构建模型数据与模型 WASM（`npm run build:models`、带 Emscripten 环境变量执行 `npm run build:wasm`，会生成 `public/model-data/corpus-bundle.json` 锁定语料包）。**核验运行端在 Node 里直接调用交叉编译好的 `.wasm` 模型，不需要安装 Lean，也不联网。**
+前置准备：执行 `npm run fetch:artifacts`（自动下载锁定 Release 里的模型数据、锁定语料包 `corpus-bundle.json` 和 `.wasm` 模型模块，SHA-256 校验），或自行构建。**核验运行端在 Node 里直接调用交叉编译好的 `.wasm` 模型，不需要安装 Lean，也不联网、不调用大模型。**
 
 四类核验项（请求 JSON 的 `format` 固定为 `"rule-sandbox-verify"`）：
 - **法条引文与版次**：引文去空白后逐字命中锁定语料文件（条号/版次显式标注时也核对），防编造或张冠李戴。
@@ -67,7 +107,7 @@ CLI 退出码：`0` = 报告为 `verified` 或 `partial`；`1` = 报告为 `reje
 
 ### 2) MCP Server（stdio，只读工具）
 
-在 MCP 客户端配置中加入（把 `<RULE_SANDBOX_REPO>` 替换为本地仓库绝对路径；参数校验拒绝属于正常报告，不会标 `isError`）：
+在 MCP 客户端配置中加入（把 `<SIZHI_REPO>` 替换为本地 `sizhi` 仓库绝对路径；参数校验拒绝属于正常报告，不会标 `isError`）：
 
 ```json
 {
@@ -76,7 +116,7 @@ CLI 退出码：`0` = 报告为 `verified` 或 `partial`；`1` = 报告为 `reje
       "command": "node",
       "args": [
         "--experimental-strip-types",
-        "<RULE_SANDBOX_REPO>/cli/mcp-server.mjs"
+        "<SIZHI_REPO>/cli/mcp-server.mjs"
       ]
     }
   }

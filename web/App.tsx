@@ -140,8 +140,8 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <h1>规则对撞工作台</h1>
-          <span className="subtitle">rule-sandbox · 草案 vs 上游法律模型</span>
+          <h1>司直 Sizhi</h1>
+          <span className="subtitle">法律判断核验 · 规则对撞工作台</span>
         </div>
         <nav className="nav-tabs" aria-label="主导航">
           <button type="button" className={tab === 'models' ? 'active' : ''} data-testid="nav-models" onClick={() => switchTab('models')}>模型库</button>

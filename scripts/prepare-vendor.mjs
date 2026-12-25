@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Verify that locally cross-compiled WASM artifacts are present before dev/build/verify.
-// These artifacts are produced from source by build:wasm and build:z3-wasm, never committed to git.
+// Verify local WASM/model-data artifacts exist; when missing, try downloading the pinned Release bundle
+// (scripts/fetch-artifacts.mjs) so external users do not need Lean or Emscripten to run the web app.
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,11 +18,22 @@ const required = [
   'public/model-data/corpus-bundle.json',
 ];
 
-const missing = required.filter((rel) => !fs.existsSync(path.join(root, rel)));
+const missingNow = () => required.filter((rel) => !fs.existsSync(path.join(root, rel)));
+let missing = missingNow();
+
 if (missing.length > 0) {
-  console.error('[vendor] 缺少本地交叉编译的 WASM 产物：');
+  console.log('[vendor] 本地缺少模型/WASM 产物，尝试从锁定 Release 拉取预编译包…');
+  const r = spawnSync(process.execPath, ['scripts/fetch-artifacts.mjs'], { cwd: root, stdio: 'inherit', timeout: 180_000 });
+  missing = missingNow();
+  if (missing.length > 0 && r.status !== 0) {
+    console.error('[vendor] 自动拉取预编译产物未成功（网络受限或尚未配置 Release 包）。');
+  }
+}
+
+if (missing.length > 0) {
+  console.error('[vendor] 缺少构建产物：');
   for (const m of missing) console.error(`  - ${m}`);
-  console.error('[vendor] 请先运行 npm run build:models（生成模型数据与语料包），以及带 Emscripten 环境变量的 npm run build:wasm / build:z3-wasm。');
+  console.error('[vendor] 可执行 npm run fetch:artifacts 下载，或自行构建：npm run build:models（模型数据），以及带 Emscripten 环境变量的 npm run build:wasm / build:z3-wasm。');
   process.exit(1);
 }
 

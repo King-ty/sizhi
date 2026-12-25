@@ -16,7 +16,7 @@ description: 核验断案或法律分析 Agent 的判断是否忠实于原版 Le
 
 ## 二、调用方式（二选一，结果完全一致）
 
-前提：在 `rule-sandbox` 仓库中已生成模型数据与模型 WASM（缺产物时报错会提示运行 `npm run build:models` 与 `npm run build:wasm`）。下文 `<REPO>` 指 `rule-sandbox` 仓库根目录（自行解析为实际路径，不要写死他人电脑路径）。
+前提：在 `sizhi`（司直）仓库中已有模型数据与模型 WASM——最简单是在仓库根目录执行 `npm run fetch:artifacts` 一键下载锁定 Release 的预编译产物（无需 Lean 或 `gh` 登录；也可自行 `npm run build:models` / `build:wasm`）。下文 `<REPO>` 指 `sizhi` 仓库根目录（自行解析为实际路径，不要写死他人电脑路径）。另外注意这是早期预览版：只接入 4 部法律的 28 个核验模型与 23 个锁定语料文件，且证据锚点只验证原文存在性、稳健性以提交的 `vary` 集合为准——向用户转述结果时必须带上这些限制。
 
 ### 方式 A：CLI（任何能执行命令的 Agent 都能用）
 

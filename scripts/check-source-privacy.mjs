@@ -57,6 +57,17 @@ function isProbablyText(buf) {
   return true;
 }
 
+function isUpstreamSubmodulePath(rel, root) {
+  if (rel.startsWith('upstream/')) return true; // legacy path in pre-rename commits
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, 'config/upstream.json'), 'utf8'));
+    const sub = String(cfg.submodulePath || 'third_party/lean-cn-law').replace(/\/+$/, '');
+    return rel === sub || rel.startsWith(sub + '/');
+  } catch {
+    return rel.startsWith('third_party/lean-cn-law/');
+  }
+}
+
 export function scanWorkingTree(root = REPO_ROOT) {
   const out = execFileSync(
     'git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
@@ -66,7 +77,7 @@ export function scanWorkingTree(root = REPO_ROOT) {
   // Do not scan upstream submodule contents; upstream is a separate project with its own license and history.
   const findings = [];
   for (const rel of files) {
-    if (rel.startsWith('upstream/')) continue;
+    if (isUpstreamSubmodulePath(rel, root)) continue;
     const full = path.join(root, rel);
     let st;
     try { st = fs.lstatSync(full); } catch { continue; }
@@ -102,7 +113,7 @@ export function scanHistory(root = REPO_ROOT) {
       const blobSha = meta[2];
       const rel = entry.slice(tab + 1);
       if (mode === '160000') continue; // submodule gitlink
-      if (rel.startsWith('upstream/')) continue;
+      if (isUpstreamSubmodulePath(rel, root)) continue;
       if (seenBlobs.has(blobSha)) {
         for (const f of seenBlobs.get(blobSha)) {
           findings.push({ ...f, file: `${sha.slice(0, 10)}:${rel}` });

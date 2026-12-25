@@ -205,6 +205,9 @@ export function AgentVerifyPage(props: Props) {
           </div>
           <span className="tag tag-ok">当前模型引擎：{engine === 'wasm' ? 'WASM 现场直调' : '预计算表'}</span>
         </div>
+        <div className="warn-banner" data-testid="early-preview-banner">
+          早期预览版说明：当前仅接入 4 部法律的 28 个核验模型、23 个锁定语料文件。证据锚点只核对摘录是否存在于所给材料中（不判断其与参数的关联和证明力）；稳健性以给定 vary 取值集合为准。结果仅供辅助核查参考，不构成正式法律意见。
+        </div>
         <p className="muted small">隐私说明：所有核验都在你的浏览器内完成；输入的法条与卷宗文字只存在当前页面内存中，刷新即清空，不写 localStorage、不上传服务器。</p>
         {corpusError && <div className="error-text" data-testid="corpus-error">{corpusError}</div>}
 

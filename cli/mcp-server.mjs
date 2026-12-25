@@ -28,7 +28,7 @@ function errText(e) {
 
 export function createVerifierMcpServer(engine = process.env.SANDBOX_MODEL_ENGINE || 'wasm') {
   const server = new McpServer({
-    name: 'rule-sandbox-legal-verifier',
+    name: 'sizhi-legal-verifier',
     version: '0.1.0',
   });
 

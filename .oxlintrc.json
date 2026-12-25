@@ -17,13 +17,13 @@
   },
   "ignorePatterns": [
     "node_modules/**",
+    "third_party/**",
     "upstream/**",
     "bridge/**",
     "dist/**",
     "dist-web/**",
     "build/**",
-    "public/model-data/**",
-    "public/wasm/**",
+    "public/**",
     "playwright-report/**",
     "test-results/**"
   ],

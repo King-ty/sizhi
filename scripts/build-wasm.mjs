@@ -71,16 +71,13 @@ async function main() {
   console.log('[build:wasm] 准备头文件与运行时源码…');
   await prepareIncludes(prefix);
 
+  const srcManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/wasm-runtime-sources.json'), 'utf8'));
+
   let rtRoot = process.env.LEAN_RT_SRC_DIR || '';
   if (!rtRoot) {
     const rtRepoCache = path.join(CACHE, 'lean-rt-repo');
     const leanVer = (execFileSync('lean', ['--version'], { env, encoding: 'utf8' }).match(/(\d+\.\d+\.\d+)/) || [])[1] || versionStr;
-    await fetchRepoFiles(
-      'leanprover/lean4',
-      `v${leanVer}`,
-      (p) => (p.startsWith('src/runtime/') && (p.endsWith('.cpp') || p.endsWith('.h'))) || (p.startsWith('src/util/') && p.endsWith('.h')),
-      rtRepoCache,
-    );
+    await fetchRepoFiles(srcManifest.leanRuntime.repository, `v${leanVer}`, srcManifest.leanRuntime.paths, rtRepoCache);
     rtRoot = path.join(rtRepoCache, 'src');
   }
   if (!fs.existsSync(path.join(rtRoot, 'runtime', 'io.cpp'))) {
@@ -90,9 +87,7 @@ async function main() {
   let uvIncDir = process.env.LIBUV_INCLUDE_DIR || '';
   if (!uvIncDir) {
     const uvRepoCache = path.join(CACHE, 'libuv-repo');
-    if (!fs.existsSync(path.join(uvRepoCache, 'include', 'uv.h'))) {
-      await fetchRepoFiles('libuv/libuv', 'v1.48.0', (p) => p.startsWith('include/'), uvRepoCache);
-    }
+    await fetchRepoFiles(srcManifest.libuvHeaders.repository, srcManifest.libuvHeaders.ref, srcManifest.libuvHeaders.paths, uvRepoCache);
     uvIncDir = path.join(uvRepoCache, 'include');
   }
 
@@ -163,7 +158,8 @@ async function main() {
   await run(env.EMAR, ['rcs', initLib, ...initObjs], { env });
 
   // 3. Compile model + bridge C files and shim, link bridge_models.wasm.
-  const upIr = path.join(ROOT, 'upstream/lean-cn-law/.lake/build/ir');
+  const upstreamCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/upstream.json'), 'utf8'));
+  const upIr = path.join(ROOT, upstreamCfg.submodulePath || 'third_party/lean-cn-law', '.lake/build/ir');
   const localIr = path.join(ROOT, '.cache/bridge/lakeproj/.lake/build/ir');
   const localCs = ['BJson.c', 'BridgeRuntime.c', 'GeneratedWrappers.c'].map((n) => {
     const p = path.join(localIr, n);
@@ -171,7 +167,7 @@ async function main() {
     return p;
   });
   const upCs = findUpstreamCFiles(path.join(upIr, 'CnLaw'));
-  if (upCs.length === 0) throw new Error('上游 CnLaw C 文件为空，请先编译 upstream/lean-cn-law');
+  if (upCs.length === 0) throw new Error(`上游 CnLaw C 文件为空，请先编译 ${upstreamCfg.submodulePath}`);
   console.log(`[build:wasm] 编译模型 C 文件：上游 ${upCs.length} + 桥接 ${localCs.length}`);
 
   const modelObjs = await mapPool([...upCs, ...localCs], conc, (cFile, i) => {

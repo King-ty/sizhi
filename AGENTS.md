@@ -1,8 +1,8 @@
-# AGENTS.md — rule-sandbox 工程与协作约定
+# AGENTS.md — sizhi（司直）工程与协作约定
 
 ## 项目使命
 
-`rule-sandbox` 是一个「草案 vs 上游法律模型对撞」工作台：用户在网页表单生成规则 IR（中间表示），映射变量后与上游 `lean-cn-law` 的真实法律模型对照，找出结论冲突的具体场景，并以中文白话反例和上位法逐字原文展示。
+`sizhi`（司直，本地目录与仓库名 `sizhi`；历史协议标识 `format: "rule-sandbox"` / `"rule-sandbox-verify"` 为兼容性保持不变）是一个法律判断核验与规则对撞工作台：一方面核验断案 Agent 或用户输入的法条引文、模型结论、证据锚点与稳健性，另一方面支持草案 IR 与上游 `lean-cn-law` 真实法律模型对撞，输出中文白话依据与逐字原文。
 
 ## 硬性红线
 
@@ -23,7 +23,7 @@
    - `VerificationReport.overall` 三态语义固定：`rejected`（有 fail 项）、`partial`（无 fail 但有 skipped/partial 项）、`verified`（至少一项 pass 且全过无跳过）。不得把 `partial` 表述为全部通过或全域证明；
    - MCP `legal_verify_claim` 遇到 `rejected` 必须作为正常结果返回（不标 `isError`），只有请求格式/schema 非法才标 `isError`；CLI 对应退出码分别为 `1`（rejected）与 `2`（请求/运行错误）；
    - 核验器不做自动重试循环、不调用外部大模型 API；重试决策属于调用方 Agent。
-7. **上游依赖管理**：上游固定在 git submodule（`upstream/lean-cn-law`），版本与哈希记录在 `config/upstream.json`，只用显式脚本手动升级并生成差异报告，禁止自动跟随远端分支。
+7. **上游依赖管理**：上游固定在 `third_party/` 下的 git submodule（`third_party/lean-cn-law`），版本与哈希记录在 `config/upstream.json`，只用显式脚本手动升级并生成差异报告，禁止自动跟随远端分支。
 
 ## 本地验证命令
 

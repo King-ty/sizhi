@@ -55,7 +55,7 @@
     · 读上游模型签名 → 自动生成 JSON 参数转换与调用包装 → 原生批量执行模型导出数据
     · 核对 upstream.json 中语料文件 SHA-256 与逐字引文
     ↓ git submodule 固定 commit + config/upstream.json
-[上游依赖] upstream/lean-cn-law（只读，绝不私改）
+[上游依赖] third_party/lean-cn-law（只读，绝不私改）
 ```
 
 建议目录结构：
@@ -151,7 +151,7 @@ interface ModelBridge {
 {
   "repoUrl": "https://github.com/lean-cn-law/lean-cn-law",
   "commit": "<40位上游commit哈希，必须与 submodule gitlink 一致>",
-  "submodulePath": "upstream/lean-cn-law",
+  "submodulePath": "third_party/lean-cn-law",
   "modules": [
     "CnLaw.Semantics.Constitutional.Supervision.CoerciveMeasures"
   ],
