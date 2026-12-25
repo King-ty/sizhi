@@ -44,6 +44,7 @@ export function ReportPage({ report, markdown }: Props) {
       <div className="meta-grid">
         <div>上游固定版本：<code data-testid="report-commit">{report.upstreamCommit}</code></div>
         <div>对照模型：<code data-testid="report-model-id">{report.modelId}</code></div>
+        {report.quoteFileSha256 && <div>语料 SHA-256：<code className="small" data-testid="report-sha256">{report.quoteFileSha256}</code></div>}
         <div>测试方法：{report.methodLabel}{report.z3Used ? '（Z3 WASM 辅助出题）' : ''}</div>
         <div>已测 {report.testedCount} 组 · 冲突 {report.conflictCount} 处 · 超出覆盖 {report.uncoveredCount} 组</div>
       </div>

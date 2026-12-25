@@ -36,28 +36,26 @@ jobs:
         run: |
           export PATH="$HOME/.elan/bin:$PATH"
           if ! command -v elan >/dev/null 2>&1; then
-            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
-            sh /tmp/elan-init.sh -y --default-toolchain "$(cat upstream/lean-cn-law/lean-toolchain)"
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "${{ runner.temp }}/elan-init.sh"
+            sh "${{ runner.temp }}/elan-init.sh" -y --default-toolchain "$(cat upstream/lean-cn-law/lean-toolchain)"
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: npm ci
       - name: Build real upstream model bridge data
         run: npm run build:models
-      - name: Build WASM model module (when emsdk available)
+      - name: Setup Emscripten SDK for WASM builds
         run: |
-          if command -v emcc >/dev/null 2>&1; then
-            npm run build:wasm
-          else
-            echo "emcc not present in runner image; build:wasm skipped in generic CI"
-          fi
+          EMSDK_DIR="${{ runner.temp }}/emsdk"
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$EMSDK_DIR"
+          "$EMSDK_DIR/emsdk" install latest
+          "$EMSDK_DIR/emsdk" activate latest
+          echo "EMSDK_ROOT=$EMSDK_DIR" >> "$GITHUB_ENV"
+      - name: Build model and Z3 WASM modules
+        run: |
+          npm run build:wasm
+          PYTHON=python3 npm run build:z3-wasm
       - name: Verify and unit tests
-        run: |
-          npm run check
-          npm run lint
-          npm test
-          npm run privacy:check
-      - name: Build static web bundle
-        run: npm run build
+        run: npm run verify
       - name: Playwright end-to-end tests
         run: |
           npx playwright install --with-deps chromium

@@ -3,7 +3,7 @@ import { isTri } from '../lib/ir/eval.ts';
 import type { ModelInputMapping } from '../lib/collide/mapping.ts';
 
 export interface WorkspaceSnapshot {
-  format: 'rule-sandbox-backup';
+  format: 'rule-sandbox';
   version: 1;
   selectedModelId: string;
   engine: 'precompute' | 'wasm';
@@ -17,7 +17,7 @@ export const STORAGE_KEY = 'rule-sandbox-workspace-v1';
 export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
   if (typeof obj !== 'object' || obj === null) throw new Error('备份内容必须是 JSON 对象');
   const o = obj as Record<string, unknown>;
-  if (o.format !== 'rule-sandbox-backup') throw new Error('不是 rule-sandbox 备份文件（缺少 format 标识）');
+  if (o.format !== 'rule-sandbox') throw new Error('不是 rule-sandbox 备份文件（缺少 format: "rule-sandbox" 标识）');
   if (o.version !== 1) throw new Error('备份文件版本不受支持（需要 version = 1）');
   const r = o.rule as Record<string, unknown> | undefined;
   if (typeof r !== 'object' || r === null) throw new Error('备份缺少 rule 字段');
@@ -35,7 +35,7 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
   if (typeof o.selectedModelId !== 'string') throw new Error('备份缺少 selectedModelId');
   const engine = o.engine === 'wasm' ? 'wasm' : 'precompute';
   return {
-    format: 'rule-sandbox-backup',
+    format: 'rule-sandbox',
     version: 1,
     selectedModelId: o.selectedModelId,
     engine,
@@ -56,7 +56,7 @@ export function parseBackupJson(text: string): WorkspaceSnapshot {
 
 export function makeBackup(snapshot: Omit<WorkspaceSnapshot, 'format' | 'version' | 'savedAt'>): WorkspaceSnapshot {
   return {
-    format: 'rule-sandbox-backup',
+    format: 'rule-sandbox',
     version: 1,
     ...snapshot,
     savedAt: new Date().toISOString(),

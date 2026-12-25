@@ -1,7 +1,6 @@
 import { test, expect } from '@playwright/test';
-import http from 'node:http';
 import fs from 'node:fs';
-import path from 'node:path';
+import { createPlainStaticServer } from '../../scripts/serve-dist.mjs';
 
 interface VectorItem {
   modelId: string;
@@ -9,52 +8,25 @@ interface VectorItem {
   result: unknown;
 }
 
-const distDir = path.resolve(process.cwd(), 'dist-web');
-
-function mimeOf(file: string): string {
-  if (file.endsWith('.html')) return 'text/html; charset=utf-8';
-  if (file.endsWith('.js') || file.endsWith('.mjs')) return 'text/javascript; charset=utf-8';
-  if (file.endsWith('.css')) return 'text/css; charset=utf-8';
-  if (file.endsWith('.json')) return 'application/json; charset=utf-8';
-  if (file.endsWith('.wasm')) return 'application/wasm';
-  return 'application/octet-stream';
-}
-
 async function startPlainStaticServer(): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = http.createServer((req, res) => {
-    const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
-    if (urlPath.startsWith('/api/')) {
-      res.writeHead(404);
-      res.end('no backend api');
-      return;
-    }
-    let rel = urlPath.replace(/^\/+/, '');
-    if (!rel || rel.endsWith('/')) rel += 'index.html';
-    const full = path.resolve(distDir, rel);
-    if (!full.startsWith(distDir)) {
-      res.writeHead(403);
-      res.end();
-      return;
-    }
-    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
-      res.writeHead(404);
-      res.end('not found');
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': mimeOf(full) });
-    res.end(fs.readFileSync(full));
-  });
+  const server = createPlainStaticServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : 0;
   return {
     url: `http://127.0.0.1:${port}/`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+      setTimeout(resolve, 500).unref();
+    }),
   };
 }
 
 test.describe('rule-sandbox 纯静态 Web 工作台', () => {
   test('WASM 引擎就绪、任意新数值现场直调与原生结果一致、抽样向量 100% 对拍一致', async ({ page }) => {
+    const resp = await page.request.get('/api/collision');
+    expect(resp.status()).toBe(404);
     await page.goto('/');
     await page.getByTestId('engine-select').selectOption('wasm');
     await expect(page.getByTestId('active-engine')).toHaveText('wasm', { timeout: 45_000 });
@@ -112,8 +84,17 @@ test.describe('rule-sandbox 纯静态 Web 工作台', () => {
     await expect(page.getByTestId('z3-status')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('results-section')).toHaveAttribute('data-z3-used', 'true');
     await expect(page.getByTestId('results-section')).toHaveAttribute('data-engine', 'wasm');
+    expect(Number(await page.getByTestId('tested-count').innerText())).toBeGreaterThan(0);
     const evidence = await page.getByTestId('evidence-level').innerText();
     expect(evidence.length).toBeGreaterThan(0);
+
+    // Manual parameter direct call on WASM engine with a fresh numeric value.
+    await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
+    await expect(page.getByTestId('workbench-model-quote')).not.toBeEmpty();
+    await page.getByTestId('manual-args-input').fill('[654321, "established"]');
+    await page.getByTestId('manual-run-btn').click();
+    await expect(page.getByTestId('manual-result')).not.toBeEmpty();
+    await expect(page.getByTestId('manual-error')).toHaveCount(0);
   });
 
   test('完整用户流程：搜索模型→引文核对→草案对撞→报告下载→草稿持久化→JSON 备份导入导出', async ({ page }) => {
@@ -128,6 +109,14 @@ test.describe('rule-sandbox 纯静态 Web 工作台', () => {
     await expect(page.getByTestId('workbench-page')).toBeVisible();
     await expect(page.getByTestId('workbench-model-quote')).not.toBeEmpty();
     await expect(page.getByTestId('mapping-row').first()).toBeVisible();
+
+    // Interact with mapping/result-extract control and run sample-mode collision once.
+    await page.getByTestId('result-extract').selectOption('index:0');
+    await page.getByTestId('result-extract').selectOption('direct');
+    await page.getByTestId('run-mode').selectOption('sample');
+    await page.getByTestId('run-check-btn').click();
+    await expect(page.getByTestId('run-check-btn')).toBeEnabled({ timeout: 60_000 });
+    expect(Number(await page.getByTestId('tested-count').innerText())).toBeGreaterThan(0);
 
     // Find an exhaustive model where conflicts occur (flip then if needed).
     const models = await page.evaluate(async () => {
@@ -165,8 +154,10 @@ test.describe('rule-sandbox 纯静态 Web 工作台', () => {
     await page.getByTestId('nav-report').click();
     await expect(page.getByTestId('report-evidence-level')).not.toBeEmpty();
     await expect(page.getByTestId('report-commit')).not.toBeEmpty();
+    await expect(page.getByTestId('report-sha256')).not.toBeEmpty();
     const mdText = await page.getByTestId('report-md-text').inputValue();
     expect(mdText).toContain('对撞报告');
+    expect(mdText).toContain('SHA-256');
 
     const dl1Promise = page.waitForEvent('download');
     await page.getByTestId('download-md-btn').click();
@@ -192,7 +183,7 @@ test.describe('rule-sandbox 纯静态 Web 工作台', () => {
     // Backup export/import roundtrip via JSON text and via download event.
     const backupText = await page.getByTestId('backup-json-text').inputValue();
     const parsed = JSON.parse(backupText);
-    expect(parsed.format).toBe('rule-sandbox-backup');
+    expect(parsed.format).toBe('rule-sandbox');
     expect(parsed.rule.title).toBe('对撞持久化标题-7788');
 
     parsed.rule.title = '从备份恢复-9991';

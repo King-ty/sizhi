@@ -102,3 +102,8 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .error-text { color: #b42318; font-size: 12px; margin-top: 4px; }
 .ok-text { color: #1c6b37; font-size: 13px; margin-top: 6px; }
 .footer { text-align: center; color: #68758c; font-size: 12px; padding: 18px; }
+
+input[type="text"], input[type="number"], select, textarea { min-width: 0; }
+.const-input { max-width: 100%; width: 320px; }
+.manual-direct-box { margin-top: 14px; padding-top: 10px; border-top: 1px dashed #d8e0ec; }
+.manual-out { background: #f5f8ff; border: 1px solid #dbe6fb; border-radius: 6px; padding: 8px 10px; overflow-x: auto; }

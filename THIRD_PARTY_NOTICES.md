@@ -9,11 +9,11 @@
 - 许可证：**Apache License 2.0**（上游仓库自带 `LICENSE` 全文，位于 `upstream/lean-cn-law/LICENSE`）。
 - 边界说明：上游源码与文件保留其原有 Apache-2.0 授权，不并入本项目 MITNC-1.1；本项目不将上游源码文件复制进本项目源码文件，仅在构建期通过 submodule 读取官方公有领域语料、编译并调用上游模型模块。上游语料为官方公布的中国法律法规规范文本。
 
-## 2. Z3 定理证明器（`z3-solver` npm 包）
+## 2. Z3 定理证明器（本地源码交叉编译为单线程 WASM）
 
-- 项目：Z3 Theorem Prover（Microsoft Research）
-- npm 包：`z3-solver`（包含官方 Z3 编译到 WebAssembly 的构建产物）
-- 许可证：**MIT License**（以其包内 `LICENSE` 文件原文为准，安装于 `node_modules/z3-solver/LICENSE`）。
+- 项目：Z3 Theorem Prover（Microsoft Research，`https://github.com/Z3Prover/z3`）
+- 引入方式：构建脚本 `scripts/build-z3-wasm.mjs` 从 `config/z3.json` 固定的官方 Z3 tag 获取 C++ 源码，使用官方 `Z3_SINGLE_THREADED` 与 `Z3_POLLING_TIMER` 选项交叉编译为单线程静态库，再链接本项目自有的薄 C++ 桥接层 `bridge/z3/z3_bridge.cpp`，产出 `public/wasm-z3/z3_bridge.wasm`（不依赖 npm `z3-solver` 包，不使用共享内存）。
+- 许可证：**MIT License**（以 Z3 官方仓库 `LICENSE` 原文为准）。
 
 ## 3. Web 前端工程依赖（构建期）
 
@@ -23,6 +23,7 @@
 
 - 项目：Lean 4（`leanprover/lean4`，当前上游工具链版本 `v4.36.0`）
 - 许可证：Apache License 2.0（另含其自身第三方组件声明，见上游 `LICENSE` 文件）。
+- 另：模型 WASM 链接时使用 Emscripten 系统库（含 musl libc 等，其许可以 Emscripten 上游声明为准）；libuv 头文件仅用于编译期类型声明（MIT 许可，`libuv/libuv`）。
 
 ## 5. Emscripten（构建期交叉编译工具，仅开发/构建环境使用）
 

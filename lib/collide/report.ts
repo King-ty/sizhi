@@ -11,11 +11,15 @@ export interface CollisionReportInput {
   modelId: string;
   modelTitle: string;
   modelQuote: string;
+  quoteSourceFile?: string;
+  quoteFileSha256?: string;
+  modelParamLines?: string[];
   mappingTextLines: string[];
   summary: CollisionSummary;
   methodLabel: string;
   z3Used: boolean;
   rawSample?: JsonValue;
+  notes?: string[];
 }
 
 export interface CollisionReport {
@@ -26,6 +30,9 @@ export interface CollisionReport {
   modelId: string;
   modelTitle: string;
   modelQuote: string;
+  quoteSourceFile?: string;
+  quoteFileSha256?: string;
+  modelParamLines: string[];
   evidenceLevel: CollisionSummary['evidenceLevel'];
   methodLabel: string;
   z3Used: boolean;
@@ -53,6 +60,9 @@ export function buildReport(input: CollisionReportInput): CollisionReport {
     modelId: input.modelId,
     modelTitle: input.modelTitle,
     modelQuote: input.modelQuote,
+    quoteSourceFile: input.quoteSourceFile,
+    quoteFileSha256: input.quoteFileSha256,
+    modelParamLines: input.modelParamLines ?? [],
     evidenceLevel: input.summary.evidenceLevel,
     methodLabel: input.methodLabel,
     z3Used: input.z3Used,
@@ -72,7 +82,9 @@ export function renderMarkdownReport(r: CollisionReport): string {
   lines.push('');
   lines.push(`- 生成时间：${r.generatedAt}`);
   lines.push(`- 上游 lean-cn-law 固定版本：\`${r.upstreamCommit}\``);
-  lines.push(`- 对照模型：\`${r.modelId}\`（${r.modelTitle}）`);
+  lines.push(`- 对照模型清单：\`${r.modelId}\`（${r.modelTitle}）`);
+  if (r.quoteSourceFile) lines.push(`- 引文语料文件：\`${r.quoteSourceFile}\``);
+  if (r.quoteFileSha256) lines.push(`- 语料文件 SHA-256：\`${r.quoteFileSha256}\``);
   lines.push(`- 对撞方法：${r.methodLabel}${r.z3Used ? '（含 Z3 辅助出题）' : ''}`);
   lines.push(`- 证据等级：**${LEVEL_ZH[r.evidenceLevel]}**`);
   lines.push(`- 测试输入数：${r.testedCount}；确认冲突数：${r.conflictCount}；超出覆盖未计入数：${r.uncoveredCount}`);
@@ -88,6 +100,12 @@ export function renderMarkdownReport(r: CollisionReport): string {
   lines.push('## 变量映射');
   lines.push('');
   for (const l of r.mappingTextLines) lines.push(`- ${l}`);
+  if (r.modelParamLines.length > 0) {
+    lines.push('');
+    lines.push('## 上游模型参数清单');
+    lines.push('');
+    for (const l of r.modelParamLines) lines.push(`- ${l}`);
+  }
   if (r.cases.length > 0) {
     lines.push('');
     lines.push('## 冲突反例（具体输入参数）');

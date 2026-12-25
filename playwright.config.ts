@@ -18,8 +18,7 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command:
-      'npm run build && npx vite preview --host 127.0.0.1 --port 4179 --strictPort',
+    command: 'npm run build && node scripts/serve-dist.mjs --host 127.0.0.1 --port 4179',
     url: 'http://127.0.0.1:4179/',
     reuseExistingServer: false,
     timeout: 180_000,

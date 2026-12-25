@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
+import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../../lib/bridge/types.ts';
 import type { DraftRule, Expr, Tri, VarDecl } from '../../lib/ir/types.ts';
 import { evalRule } from '../../lib/ir/eval.ts';
 import { ruleToZhLines, triToZh, unitToZh } from '../../lib/ir/print.ts';
@@ -23,6 +23,7 @@ interface Props {
   engine: 'precompute' | 'wasm';
   selectedModelId: string;
   onSelectModel: (id: string) => void;
+  onImportSnapshot: (snap: WorkspaceSnapshot) => void;
   draft: DraftRule;
   setDraft: (d: DraftRule) => void;
   mapping: ModelInputMapping | null;
@@ -178,6 +179,9 @@ export function WorkbenchPage(props: Props) {
         modelId: spec.id,
         modelTitle: `${spec.lawTitle || spec.lawId} 第 ${spec.article} 条`,
         modelQuote: spec.quote,
+        quoteSourceFile: spec.quoteSourceFile,
+        quoteFileSha256: spec.quoteFileSha256,
+        modelParamLines: spec.params.map((p) => `参数 ${p.index + 1}（${p.name}）：类型 ${p.typeLabel}${p.unit && p.unit !== 'none' ? `，单位 ${unitToZh(p.unit)}` : ''}`),
         mappingTextLines: (mapping.bindings || []).map((b) => describeMappingLine(b, draft.vars)),
         summary: finalSummary,
         methodLabel,
@@ -209,9 +213,7 @@ export function WorkbenchPage(props: Props) {
     setImportOk(false);
     try {
       const snap = parseBackupJson(text);
-      setDraft(snap.rule);
-      if (snap.mapping) setMapping(snap.mapping);
-      if (snap.selectedModelId && snap.selectedModelId !== selectedModelId) props.onSelectModel(snap.selectedModelId);
+      props.onImportSnapshot(snap);
       setImportText(text);
       setImportOk(true);
     } catch (e) {
@@ -368,6 +370,8 @@ export function WorkbenchPage(props: Props) {
           </div>
           <div className="progress-text" data-testid="progress-text">{progress}</div>
           {runError && <div className="error-text" data-testid="run-error">{runError}</div>}
+
+          {spec && <ManualDirectPanel key={spec.id} spec={spec} bridge={bridge} engine={engine} />}
         </section>
       </div>
 
@@ -401,6 +405,16 @@ export function WorkbenchPage(props: Props) {
                   <pre className="small mono">{JSON.stringify(c.modelArgs)}</pre>
                 </details>
                 <blockquote className="law-quote small-quote" data-testid="card-quote">{spec.quote}</blockquote>
+                <details>
+                  <summary>中文判定表（草案条件口径与两侧结论）</summary>
+                  <table className="kv-table">
+                    <tbody>
+                      {ruleToZhLines(draft).map((line, idx) => <tr key={idx}><th>草案规则 {idx + 1}</th><td>{line}</td></tr>)}
+                      <tr><th>草案结论</th><td>{triToZh(c.draftConclusion)}</td></tr>
+                      <tr><th>上游模型结论</th><td>{triToZh(c.modelConclusion)}</td></tr>
+                    </tbody>
+                  </table>
+                </details>
                 <button type="button" className="btn-small btn-ghost" data-testid="locate-quote-btn" onClick={() => document.getElementById('workbench-law-quote')?.scrollIntoView({ behavior: 'smooth' })}>
                   定位上方上位法原文
                 </button>
@@ -419,7 +433,7 @@ export function WorkbenchPage(props: Props) {
         <label className="block-label">当前备份 JSON（实时）</label>
         <textarea className="code-area" rows={4} readOnly data-testid="backup-json-text" value={backupJsonText} />
         <label className="block-label">粘贴备份 JSON 以恢复</label>
-        <textarea className="code-area" rows={4} data-testid="import-json-text" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder='粘贴以 {"format":"rule-sandbox-backup" 开头的 JSON…' />
+        <textarea className="code-area" rows={4} data-testid="import-json-text" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder='粘贴带 "format": "rule-sandbox" 标识的备份 JSON…' />
         <div className="toolbar">
           <button type="button" className="btn-primary" data-testid="apply-import-btn" onClick={() => applyImportedText(importText)}>应用导入</button>
           <input type="file" accept="application/json" data-testid="import-file-input" onChange={async (e) => {
@@ -430,6 +444,67 @@ export function WorkbenchPage(props: Props) {
         {importError && <div className="error-text" data-testid="import-error">{importError}</div>}
         {importOk && <div className="ok-text" data-testid="import-success">导入成功，草案与映射已更新并保存到本机浏览器。</div>}
       </section>
+    </div>
+  );
+}
+
+function sampleJsonForParam(p: ParamSpec): JsonValue {
+  switch (p.kind) {
+    case 'tri':
+      return 'established';
+    case 'bool':
+      return true;
+    case 'int':
+    case 'option-int':
+      return 21;
+    case 'struct': {
+      const obj: { [k: string]: JsonValue } = {};
+      for (const f of p.fields || []) obj[f.name] = sampleJsonForParam(f as ParamSpec);
+      return obj;
+    }
+    default:
+      return null;
+  }
+}
+
+function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: ModelBridge; engine: 'precompute' | 'wasm' }) {
+  const [argsText, setArgsText] = useState(() => JSON.stringify(spec.params.map(sampleJsonForParam)));
+  const [outText, setOutText] = useState('');
+  const [errText, setErrText] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const runManual = async () => {
+    setBusy(true);
+    setErrText('');
+    try {
+      const parsed = JSON.parse(argsText) as unknown;
+      if (!Array.isArray(parsed)) throw new Error('请输入 JSON 数组，每个元素对应一个上游模型参数');
+      if (parsed.length !== spec.params.length) throw new Error(`参数个数须为 ${spec.params.length} 个，当前为 ${parsed.length} 个`);
+      const r = await bridge.run(spec.id, parsed as JsonValue[]);
+      if (r.status !== 'ok') {
+        setOutText('');
+        setErrText(r.message || '模型未返回结果（预计算模式下超出覆盖范围；可切换到 WASM 现场直调）');
+      } else {
+        setOutText(JSON.stringify(r.result, null, 2));
+      }
+    } catch (e) {
+      setOutText('');
+      setErrText(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="manual-direct-box" data-testid="manual-direct-panel">
+      <h4>手动填参直调原版模型（当前引擎：{engine === 'wasm' ? 'WASM 现场直调' : '预计算表'}）</h4>
+      <p className="muted small">直接编辑参数 JSON 数组，不经过草案映射，立即调用上方模型本体。参数顺序：{spec.params.map((p) => `${p.index + 1}:${p.typeLabel}`).join('，') || '无参数'}。</p>
+      <textarea className="code-area" rows={2} data-testid="manual-args-input" value={argsText} onChange={(e) => setArgsText(e.target.value)} />
+      <div className="toolbar">
+        <button type="button" className="btn-small btn-primary" data-testid="manual-run-btn" disabled={busy} onClick={runManual}>{busy ? '调用中…' : '直接调用模型'}</button>
+      </div>
+      {outText && <pre className="small mono manual-out" data-testid="manual-result">{outText}</pre>}
+      {errText && <div className="error-text" data-testid="manual-error">{errText}</div>}
     </div>
   );
 }

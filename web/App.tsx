@@ -112,6 +112,13 @@ export function App() {
     await initStarterFor(id);
   };
 
+  const handleImportSnapshot = (snap: WorkspaceSnapshot) => {
+    setSelectedModelId(snap.selectedModelId);
+    setDraft(snap.rule);
+    setMapping(snap.mapping);
+    setEngine(snap.engine);
+  };
+
   const switchTab = (t: TabKey) => {
     setTab(t);
   };
@@ -165,6 +172,7 @@ export function App() {
             engine={effectiveEngine}
             selectedModelId={selectedModelId}
             onSelectModel={handleSelectModelInWorkbench}
+            onImportSnapshot={handleImportSnapshot}
             draft={draft}
             setDraft={setDraft}
             mapping={mapping}
