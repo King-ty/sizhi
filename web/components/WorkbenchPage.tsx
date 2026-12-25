@@ -49,6 +49,7 @@ export function WorkbenchPage(props: Props) {
   const [z3Max, setZ3Max] = useState(120);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState('尚未运行');
+  const [progressRatio, setProgressRatio] = useState<{ done: number; total: number } | null>(null);
   const [summary, setSummary] = useState<CollisionSummary | null>(null);
   const [z3UsedLast, setZ3UsedLast] = useState(false);
   const [runError, setRunError] = useState('');
@@ -119,6 +120,7 @@ export function WorkbenchPage(props: Props) {
     setRunError('');
     cancelRef.current = false;
     setProgress('准备输入场景…');
+    setProgressRatio(null);
     let z3Used = false;
     try {
       let candidates: Record<string, Tri | number>[] = [];
@@ -153,11 +155,15 @@ export function WorkbenchPage(props: Props) {
       }
 
       setProgress(`开始对撞 0 / ${candidates.length}…`);
+      setProgressRatio({ done: 0, total: Math.max(1, candidates.length) });
       const rawSummary = await runCollisionBatch(draft, mapping, bridge, candidates, conflictMode, {
         isExhaustive,
         maxCases: 200,
         shouldCancel: () => cancelRef.current,
-        onProgress: (done, total) => setProgress(`已运行 ${done} / ${total}`),
+        onProgress: (done, total) => {
+          setProgress(`已运行 ${done} / ${total}`);
+          setProgressRatio({ done, total: Math.max(1, total) });
+        },
       });
 
       // Minimize top few counterexamples using live bridge checks.
@@ -197,6 +203,7 @@ export function WorkbenchPage(props: Props) {
       setProgress('运行失败');
     } finally {
       setRunning(false);
+      setProgressRatio(null);
     }
   };
 
@@ -369,6 +376,7 @@ export function WorkbenchPage(props: Props) {
             <button type="button" className="btn" data-testid="cancel-check-btn" disabled={!running} onClick={() => { cancelRef.current = true; }}>取消</button>
           </div>
           <div className="progress-text" data-testid="progress-text">{progress}</div>
+          {progressRatio && <progress data-testid="run-progress-bar" value={progressRatio.done} max={progressRatio.total} style={{ width: '100%' }} />}
           {runError && <div className="error-text" data-testid="run-error">{runError}</div>}
 
           {spec && <ManualDirectPanel key={spec.id} spec={spec} bridge={bridge} engine={engine} />}

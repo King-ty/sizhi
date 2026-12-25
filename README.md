@@ -65,7 +65,7 @@ npm run verify           # 类型、lint、单测、隐私检查、桥接冒烟�
 npm run test:e2e         # Playwright 端到端测试
 ```
 
-预生成的 WASM 与模型数据不入库；首次获取或自行构建上述产物的方式见 `CONTRIBUTING.md`。
+预生成的 WASM 与模型数据不入库；首次获取或自行构建上述产物的方式见 `CONTRIBUTING.md`。开工前约定与分阶段验收清单的逐项勾选情况见 [`docs/CHECKLIST.md`](docs/CHECKLIST.md)（也可直接运行 `node --experimental-strip-types cli/sandbox.mjs collide` 跑内置 3 组虚构对撞示例）。
 
 ### WASM 是怎么来的（编译层 vs 网页打包层，避免混淆）
 

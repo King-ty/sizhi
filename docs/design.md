@@ -1,7 +1,6 @@
-# rule-sandbox 设计文档
+# sizhi（司直）设计文档（原临时名 rule-sandbox 时期的设计稿）
 
-> 状态：已获用户确认执行第一版（本地构建，暂不公开；含 WASM 现场直调）。
-> 项目暂定名：`rule-sandbox`（正式名称待定，可全文替换）。
+> 状态更新（2026-12-26）：正式名称已定为 **sizhi（司直）**，本地目录与仓库名 `sizhi`，上游 submodule 位于 `third_party/lean-cn-law`；经维护者拍板，仓库已公开至 `https://github.com/King-ty/sizhi`，并上线了 GitHub Pages `https://king-ty.github.io/sizhi/` 与 `v0.1.0` Release。下文保留原始设计细节（其中协议 `format` 字符串与 localStorage key 为兼容保持不变）；当前最新核验规则与边界以 `docs/STATUS.md` 和 `README.md` 为准。
 
 ## 1. 一句话定义与核心用途
 

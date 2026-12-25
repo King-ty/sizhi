@@ -18,7 +18,7 @@ npm run build              # Vite 打包纯静态网页到 dist-web/（自动包
 
 ## 方式一：GitHub Pages 纯静态托管
 
-1. 仓库推送到你自己的 GitHub 仓库（**本项目当前刻意只在本地，未执行此步骤**）；
+1. 仓库推送到你的 GitHub 仓库（本仓库 `https://github.com/King-ty/sizhi` 已公开；Pages 地址 `https://king-ty.github.io/sizhi/`）；
 2. GitHub 仓库设置 `Settings → Pages` 选择 `GitHub Actions` 作为来源；
 3. 在 `Actions` 页手动运行 **`Deploy static web app to GitHub Pages`** 工作流（`pages.yml` 故意设置为仅手动触发，不会每次 push 自动发布）；
 4. 工作流把 `SANDBOX_WEB_BASE` 设置为 `/<仓库名>/`，构建的静态包可以直接放在项目子路径下工作。
@@ -49,8 +49,8 @@ npm run dev
 
 每次构建的 `model-data/manifest.json` 和导出的报告都记录上游 `lean-cn-law` 的 40 位 commit，报告还记录模型 ID/清单、引文对应语料文件 SHA-256、测试方法与证据等级。可通过 `npm run upstream:sync -- --to <sha>` 手动升级并核对变化后再发布新版本。
 
-## 本地已实测记录（截至第一版本地交付）
+## 三种部署实测记录（真实执行结果）
 
-- **GitHub Pages 线上站点**：未部署（项目暂不公开，从未推送或创建远端仓库，未触发 `pages.yml`）。Pages 同等形态验证：使用 `SANDBOX_WEB_BASE=/<子路径>/` 构建产物路径逻辑（`vite.config.ts` 支持相对 `./` 与环境变量前缀），并由 Playwright 在无后端 API 的纯静态服务器上验证全部资源与 WASM/Z3 加载。
-- **本地自用（开发/预览）**：`npm run build && npm start`（Vite 静态预览）及 Playwright 整套流程通过；草稿刷新恢复与 JSON 备份导入导出一致。
-- **普通纯静态服务器**：仓库自带零依赖静态服务器 `node scripts/serve-dist.mjs`（`npm run preview:static`，对 `/api` 直接返回 404、不发送任何 COOP/COEP 头、`.wasm` 返回 `application/wasm`）；Playwright 4 个端到端测试全部直接跑在该普通静态 HTTP 服务上并通过。
+- **GitHub Pages 线上站点（已真实部署并实测）**：仓库公开地址 `https://github.com/King-ty/sizhi`，Pages 经手动触发 `pages.yml`（`workflow_dispatch`）构建发布成功，线上地址 `https://king-ty.github.io/sizhi/`（`https_enforced: true`）。已用无头 Chromium 直接访问线上站点验证：模型 WASM 就绪（`active-engine=wasm`）、法条引文全语料核验通过（`verified`）、对撞工作台预设运行结果一致（`verified`）；`curl` 检查首页与 `.wasm` 均返回 200 且 `.wasm` 为 `application/wasm`。子路径 `/sizhi/` 构建在本地同样经 Playwright 验证零 404 请求。
+- **本地自用（开发/预览）**：`npm run dev` 与 `npm run build && npm start` 均实测 HTTP 200 与 `.wasm` 正常返回；Playwright 整套流程（含草稿刷新恢复与 JSON 备份导入导出）通过。
+- **普通纯静态服务器**：仓库自带零依赖静态服务器 `node scripts/serve-dist.mjs`（`npm run preview:static`，对 `/api` 直接返回 404、不发送任何 COOP/COEP 头、`.wasm` 返回 `application/wasm`）；Playwright 全部 9 个端到端测试（对撞工作台 4 个 + 判断核验 5 个）直接跑在该普通静态 HTTP 服务上并通过。外部全新 clone（无 token、不拉 submodule、不装 Lean）经 `npm run build` 自动下载 Release 产物后可构建出同款 `dist-web` 并跑通全部单测。
