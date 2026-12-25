@@ -1,0 +1,116 @@
+{
+  "repoUrl": "https://github.com/lean-cn-law/lean-cn-law",
+  "commit": "c1f95ab18e9775a6a189ddd62268ea2aa8125e98",
+  "submodulePath": "upstream/lean-cn-law",
+  "maxExhaustiveCombos": 20000,
+  "maxSampleCombos": 2000,
+  "modules": [
+    "CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits",
+    "CnLaw.Semantics.Administrative.PeoplePolice.Powers",
+    "CnLaw.Semantics.Administrative.AdministrativePenalty.SettingAuthority",
+    "CnLaw.Semantics.Administrative.AdministrativePenalty.DecisionRules",
+    "CnLaw.Semantics.Constitutional.Supervision.CoerciveMeasures",
+    "CnLaw.Semantics.CivilCommercial.Company.JscGovernance"
+  ],
+  "lawTitles": {
+    "cn_04_043": "中华人民共和国行政许可法",
+    "cn_04_023": "中华人民共和国人民警察法",
+    "cn_04_026": "中华人民共和国行政处罚法",
+    "cn_02_043": "中华人民共和国监察法",
+    "cn_03_007": "中华人民共和国公司法"
+  },
+  "sourceAnchors": [
+    {
+      "file": "corpus/administrative_penalty_law/第005条.md",
+      "sha256": "cedd1510c23569c02d53be7f4ea1d06fc8606ad4c53e5d1600a78a55a3783000"
+    },
+    {
+      "file": "corpus/administrative_penalty_law/第010条.md",
+      "sha256": "9ee252381533ad67df9ed9e21a6837ae1c9036f686376acdee33cd1b3bdcc28f"
+    },
+    {
+      "file": "corpus/administrative_penalty_law/第013条.md",
+      "sha256": "0070b892716d3fd98de08cfa9d6037d9b4658e60e9b117021c4164bd091f65ea"
+    },
+    {
+      "file": "corpus/administrative_penalty_law/第017条.md",
+      "sha256": "9ad0b43d5b7af15b14c020cd07aeefc18692c687c8f92dc75ffa04c7f8c3d5b5"
+    },
+    {
+      "file": "corpus/administrative_penalty_law/第032条.md",
+      "sha256": "c20b34cc096d29a88c99c85613506e1aab6973e97e8abf45826068259d82fb93"
+    },
+    {
+      "file": "corpus/administrative_penalty_law/第033条.md",
+      "sha256": "6b467a74826febc18ed0f71d17c56dac9e4bc229ed1ea6b57cad5f0bc1674e03"
+    },
+    {
+      "file": "corpus/administrative_penalty_law/第060条.md",
+      "sha256": "bdef576dd4a824286838fd386e70d5929419e0245dedd7feccbb4d1d35b3b41d"
+    },
+    {
+      "file": "corpus/national/cn_02_043/articles/第024条.md",
+      "sha256": "f6e7344d544f69497daca0edc7857a9f37308d14ecc906ecebac2f5f548c233f"
+    },
+    {
+      "file": "corpus/national/cn_02_043/articles/第046条.md",
+      "sha256": "ead34acb3617049fcd6ea6dcf9e5cc9864f982c5046ee2e977f3901193b9db43"
+    },
+    {
+      "file": "corpus/national/cn_02_043/articles/第047条.md",
+      "sha256": "5931c435461631a00f0d648d9033b8d9d7eb165eeae0d618f5872c4c6bb7f843"
+    },
+    {
+      "file": "corpus/national/cn_02_043/articles/第048条.md",
+      "sha256": "4cdc36d0b9e18597ef5609dbca7e3f67eebaf5886b546d9004e5fe67a06e6790"
+    },
+    {
+      "file": "corpus/national/cn_04_023/articles/第009条.md",
+      "sha256": "b91ee2e70730ab65904f25e50fd2b1f745f1ba90a8a77605f606f7ca081bedcd"
+    },
+    {
+      "file": "corpus/national/cn_04_023/articles/第019条.md",
+      "sha256": "c7fa7f1f7ac24257b34ec9cee89ac79a2bb5e7c7b28c56d20ccf7beefc8ec15a"
+    },
+    {
+      "file": "corpus/national/cn_04_023/articles/第048条.md",
+      "sha256": "f242c495de72d914742cf27eba5f5d895ae0d57bf3eb0af5171d318e03573a12"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第037条.md",
+      "sha256": "93ca177932a56de5399064dd72fea5e2064bc37233efd681edf9406d2253856d"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第038条.md",
+      "sha256": "e072fc742ed4885fc689a6a572dd20c8dcbd1e81bfcfb0a3fe42cf87ef4467b9"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第039条.md",
+      "sha256": "967cbee376d28d7aa2a0dcad991a1cf3684fab5581d8648b7c6a617980c7f2bf"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第040条.md",
+      "sha256": "1817b803233b781b1d7b12c7d9609d4b49bc2ae2e8aae5fe5d5e0c98011c7b89"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第041条.md",
+      "sha256": "ac945f5cab5b465de68c94e73c20b54b35358a0830f75479f0d80c0f010f265b"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第042条.md",
+      "sha256": "6014a89b643bc50d1d1a8b76f8f240a18b8e8e11484f9d6ffaab47267b46cd82"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第043条.md",
+      "sha256": "f0c22dcee6a9ece6cf1e94cadf818ee490413bd47d7f463759bd58ef5854f9e1"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第044条.md",
+      "sha256": "b3a663246a5ae2254a4343f3376ab771faea2673de03ccea3881db10e48c9d76"
+    },
+    {
+      "file": "corpus/national/cn_04_043/articles/第045条.md",
+      "sha256": "8ec12424b834ffcaeb3b9c5cc6f566a9fef8eb700586ee5ce71a9f88f4bfc584"
+    }
+  ]
+}

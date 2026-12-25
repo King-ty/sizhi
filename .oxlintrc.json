@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "react", "import"],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "builtin": true,
+    "browser": true,
+    "node": true
+  },
+  "ignorePatterns": [
+    "node_modules/**",
+    "upstream/**",
+    "bridge/**",
+    "dist/**",
+    "dist-web/**",
+    "build/**",
+    "public/model-data/**",
+    "public/wasm/**",
+    "playwright-report/**",
+    "test-results/**"
+  ],
+  "rules": {
+    "no-var": "error",
+    "prefer-const": "error",
+    "react/rules-of-hooks": "error"
+  }
+}

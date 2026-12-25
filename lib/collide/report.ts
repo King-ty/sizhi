@@ -1,0 +1,115 @@
+import { triToZh } from '../ir/print.ts';
+import type { Tri } from '../ir/types.ts';
+import type { CollisionCase, CollisionSummary } from './engine.ts';
+import type { JsonValue } from '../bridge/types.ts';
+
+export interface CollisionReportInput {
+  generatedAt: string;
+  upstreamCommit: string;
+  draftTitle: string;
+  draftSummaryLines: string[];
+  modelId: string;
+  modelTitle: string;
+  modelQuote: string;
+  mappingTextLines: string[];
+  summary: CollisionSummary;
+  methodLabel: string;
+  z3Used: boolean;
+  rawSample?: JsonValue;
+}
+
+export interface CollisionReport {
+  format: 'rule-sandbox-report';
+  generatedAt: string;
+  upstreamCommit: string;
+  draftTitle: string;
+  modelId: string;
+  modelTitle: string;
+  modelQuote: string;
+  evidenceLevel: CollisionSummary['evidenceLevel'];
+  methodLabel: string;
+  z3Used: boolean;
+  testedCount: number;
+  conflictCount: number;
+  uncoveredCount: number;
+  cases: CollisionCase[];
+  draftSummaryLines: string[];
+  mappingTextLines: string[];
+  notes: string[];
+}
+
+const LEVEL_ZH: Record<CollisionSummary['evidenceLevel'], string> = {
+  exhaustive: '已穷举全域（该输入域全部组合均已验证）',
+  'counterexample-confirmed': '反例已确认（存在具体冲突输入；不代表全域无冲突证明）',
+  'no-conflict-found': '本轮未发现冲突（仅限已测试输入范围，非全域无冲突数学证明）',
+};
+
+export function buildReport(input: CollisionReportInput): CollisionReport {
+  return {
+    format: 'rule-sandbox-report',
+    generatedAt: input.generatedAt,
+    upstreamCommit: input.upstreamCommit,
+    draftTitle: input.draftTitle,
+    modelId: input.modelId,
+    modelTitle: input.modelTitle,
+    modelQuote: input.modelQuote,
+    evidenceLevel: input.summary.evidenceLevel,
+    methodLabel: input.methodLabel,
+    z3Used: input.z3Used,
+    testedCount: input.summary.testedCount,
+    conflictCount: input.summary.conflictCount,
+    uncoveredCount: input.summary.uncoveredCount,
+    cases: input.summary.cases,
+    draftSummaryLines: input.draftSummaryLines,
+    mappingTextLines: input.mappingTextLines,
+    notes: input.notes ?? [],
+  };
+}
+
+export function renderMarkdownReport(r: CollisionReport): string {
+  const lines: string[] = [];
+  lines.push(`# 草案 vs 上游模型对撞报告：${r.draftTitle}`);
+  lines.push('');
+  lines.push(`- 生成时间：${r.generatedAt}`);
+  lines.push(`- 上游 lean-cn-law 固定版本：\`${r.upstreamCommit}\``);
+  lines.push(`- 对照模型：\`${r.modelId}\`（${r.modelTitle}）`);
+  lines.push(`- 对撞方法：${r.methodLabel}${r.z3Used ? '（含 Z3 辅助出题）' : ''}`);
+  lines.push(`- 证据等级：**${LEVEL_ZH[r.evidenceLevel]}**`);
+  lines.push(`- 测试输入数：${r.testedCount}；确认冲突数：${r.conflictCount}；超出覆盖未计入数：${r.uncoveredCount}`);
+  lines.push('');
+  lines.push('## 上位法模型原文（已逐字核对）');
+  lines.push('');
+  lines.push(`> ${r.modelQuote}`);
+  lines.push('');
+  lines.push('## 草案规则');
+  lines.push('');
+  for (const l of r.draftSummaryLines) lines.push(`- ${l}`);
+  lines.push('');
+  lines.push('## 变量映射');
+  lines.push('');
+  for (const l of r.mappingTextLines) lines.push(`- ${l}`);
+  if (r.cases.length > 0) {
+    lines.push('');
+    lines.push('## 冲突反例（具体输入参数）');
+    lines.push('');
+    r.cases.forEach((c, i) => {
+      lines.push(`### 反例 ${i + 1}`);
+      lines.push('');
+      lines.push('| 参数 | 取值 |');
+      lines.push('| --- | --- |');
+      for (const [k, v] of Object.entries(c.input)) {
+        const val = typeof v === 'string' ? triToZh(v as Tri) : String(v);
+        lines.push(`| ${k} | ${val} |`);
+      }
+      lines.push(`| 草案结论 | ${triToZh(c.draftConclusion)} |`);
+      lines.push(`| 模型输出结论 | ${triToZh(c.modelConclusion)} |`);
+      lines.push('');
+    });
+  }
+  if (r.notes.length > 0) {
+    lines.push('## 备注');
+    lines.push('');
+    for (const n of r.notes) lines.push(`- ${n}`);
+  }
+  return lines.join('\n') + '\n';
+}

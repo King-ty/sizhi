@@ -1,0 +1,3 @@
+[submodule "upstream/lean-cn-law"]
+	path = upstream/lean-cn-law
+	url = https://github.com/lean-cn-law/lean-cn-law

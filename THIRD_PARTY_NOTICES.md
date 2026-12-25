@@ -1,0 +1,30 @@
+# 第三方声明与许可说明
+
+本项目自身的源码与文档采用 **MITNC-1.1**（见 `LICENSE`，SPDX: `LicenseRef-MITNC-1.1`）。以下第三方组件按其各自许可证独立授权：
+
+## 1. 上游法律模型库 `lean-cn-law`
+
+- 仓库：`https://github.com/lean-cn-law/lean-cn-law`
+- 引入方式：git submodule，位于 `upstream/lean-cn-law`，固定于 `config/upstream.json` 中记录的 commit。
+- 许可证：**Apache License 2.0**（上游仓库自带 `LICENSE` 全文，位于 `upstream/lean-cn-law/LICENSE`）。
+- 边界说明：上游源码与文件保留其原有 Apache-2.0 授权，不并入本项目 MITNC-1.1；本项目不将上游源码文件复制进本项目源码文件，仅在构建期通过 submodule 读取官方公有领域语料、编译并调用上游模型模块。上游语料为官方公布的中国法律法规规范文本。
+
+## 2. Z3 定理证明器（`z3-solver` npm 包）
+
+- 项目：Z3 Theorem Prover（Microsoft Research）
+- npm 包：`z3-solver`（包含官方 Z3 编译到 WebAssembly 的构建产物）
+- 许可证：**MIT License**（以其包内 `LICENSE` 文件原文为准，安装于 `node_modules/z3-solver/LICENSE`）。
+
+## 3. Web 前端工程依赖（构建期）
+
+- React / React DOM（MIT）、Vite（MIT）及开发工具链 TypeScript、Playwright（Apache-2.0）、oxlint/oxfmt（MIT）等，具体版本由 `package-lock.json` 锁定，各包许可证见其各自包内声明。
+
+## 4. Lean 4 编译器与运行时
+
+- 项目：Lean 4（`leanprover/lean4`，当前上游工具链版本 `v4.36.0`）
+- 许可证：Apache License 2.0（另含其自身第三方组件声明，见上游 `LICENSE` 文件）。
+
+## 5. Emscripten（构建期交叉编译工具，仅开发/构建环境使用）
+
+- 项目：Emscripten SDK（`emscripten-core/emsdk`）
+- 许可证：MIT / UIUC 双许可（以 emsdk 仓库内 `LICENSE` 为准）。仅用于构建阶段，不作为运行时依赖分发到最终网页产物之外的宿主环境。
