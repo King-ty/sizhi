@@ -1,11 +1,11 @@
-import Lean
+import BJson
 import CnLaw.Kernel.Organization
-
-open Lean
 
 namespace RuleSandbox.Bridge
 
-def parseTri (j : Json) : Except String CnLaw.Organization.FactStatus :=
+open RuleSandbox.BJson
+
+def parseTri (j : Val) : Except String CnLaw.Organization.FactStatus :=
   match j with
   | .str s =>
     if s == "established" then .ok .established
@@ -14,56 +14,50 @@ def parseTri (j : Json) : Except String CnLaw.Organization.FactStatus :=
     else .error ("非法 FactStatus 字符串: " ++ s)
   | _ => .error "FactStatus 参数必须是字符串"
 
-def serTri (t : CnLaw.Organization.FactStatus) : Json :=
+def serTri (t : CnLaw.Organization.FactStatus) : Val :=
   match t with
-  | .established => Json.str "established"
-  | .negated => Json.str "negated"
-  | .undetermined => Json.str "undetermined"
+  | .established => Val.str "established"
+  | .negated => Val.str "negated"
+  | .undetermined => Val.str "undetermined"
 
-def parseNat (j : Json) : Except String Nat :=
-  match FromJson.fromJson? (α := Nat) j with
-  | .ok n => .ok n
-  | .error e => .error ("解析 Nat 失败: " ++ e)
+def parseNat (j : Val) : Except String Nat :=
+  match j with
+  | .num n => if n >= 0 then .ok n.toNat else .error ("Nat 不能为负数: " ++ toString n)
+  | _ => .error "Nat 参数必须是整数 JSON 数字"
 
-def serNat (n : Nat) : Json := toJson n
+def serNat (n : Nat) : Val := Val.num (Int.ofNat n)
 
-def parseInt (j : Json) : Except String Int :=
-  match FromJson.fromJson? (α := Int) j with
-  | .ok n => .ok n
-  | .error e => .error ("解析 Int 失败: " ++ e)
+def parseInt (j : Val) : Except String Int :=
+  match j with
+  | .num n => .ok n
+  | _ => .error "Int 参数必须是整数 JSON 数字"
 
-def serInt (n : Int) : Json := toJson n
+def serInt (n : Int) : Val := Val.num n
 
-def parseBool (j : Json) : Except String Bool :=
-  match FromJson.fromJson? (α := Bool) j with
-  | .ok b => .ok b
-  | .error e => .error ("解析 Bool 失败: " ++ e)
+def parseBool (j : Val) : Except String Bool :=
+  match j with
+  | .bool b => .ok b
+  | _ => .error "Bool 参数必须是 true/false"
 
-def serBool (b : Bool) : Json := toJson b
+def serBool (b : Bool) : Val := Val.bool b
 
-def parseOptNat (j : Json) : Except String (Option Nat) :=
-  if j == Json.null then .ok none
-  else
-    match FromJson.fromJson? (α := Nat) j with
-    | .ok n => .ok (some n)
-    | .error e => .error ("解析 Option Nat 失败: " ++ e)
+def parseOptNat (j : Val) : Except String (Option Nat) :=
+  match j with
+  | .null => .ok none
+  | .num n => if n >= 0 then .ok (some n.toNat) else .error "Option Nat 不能为负数"
+  | _ => .error "Option Nat 参数必须是 null 或整数"
 
-def serOptNat (o : Option Nat) : Json :=
+def serOptNat (o : Option Nat) : Val :=
   match o with
-  | none => Json.null
-  | some n => toJson n
+  | none => Val.null
+  | some n => Val.num (Int.ofNat n)
 
-def objField (j : Json) (key : String) : Except String Json :=
-  match j.getObj? with
-  | .ok obj =>
-    match obj.get? key with
-    | some v => .ok v
-    | none => .error ("JSON 缺少字段: " ++ key)
-  | .error e => .error ("参数不是对象，无法读取字段 " ++ key ++ ": " ++ e)
+def objField (j : Val) (key : String) : Except String Val :=
+  RuleSandbox.BJson.getField j key
 
-def responseJson (r : Except String Json) : String :=
+def responseJson (r : Except String Val) : String :=
   match r with
-  | .ok v => Json.compress (Json.mkObj [("ok", Json.bool true), ("result", v)])
-  | .error e => Json.compress (Json.mkObj [("ok", Json.bool false), ("error", Json.str e)])
+  | .ok v => RuleSandbox.BJson.toStr (Val.obj [("ok", Val.bool true), ("result", v)])
+  | .error e => RuleSandbox.BJson.toStr (Val.obj [("ok", Val.bool false), ("error", Val.str e)])
 
 end RuleSandbox.Bridge

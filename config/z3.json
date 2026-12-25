@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/Z3Prover/z3.git",
+  "ref": "z3-4.13.4",
+  "license": "MIT"
+}

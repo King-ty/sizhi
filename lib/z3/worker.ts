@@ -1,102 +1,60 @@
-import { init } from 'z3-solver';
-import type { Z3SolveRequest, Z3SolveResult, SmtTerm } from './smt-term.ts';
+import {
+  buildZ3SmtLibScript,
+  remapSmtValues,
+  type Z3SolveRequest,
+  type Z3SolveResult,
+} from './smt-term.ts';
 
-interface BoolLike {
-  eq(other: unknown): BoolLike;
-}
-
-interface ArithLike {
-  eq(other: unknown): BoolLike;
-  lt(other: unknown): BoolLike;
-  le(other: unknown): BoolLike;
-  gt(other: unknown): BoolLike;
-  ge(other: unknown): BoolLike;
-}
-
-interface IntFactoryLike {
-  val(value: number | string): ArithLike;
-  const(name: string): ArithLike;
-}
-
-interface Z3ContextLike {
-  readonly Int: IntFactoryLike;
-  And(...args: BoolLike[]): BoolLike;
-  Or(...args: BoolLike[]): BoolLike;
-  Not(a: BoolLike): BoolLike;
-  If(c: BoolLike, t: ArithLike, f: ArithLike): ArithLike;
-  Solver(): {
-    add(...args: BoolLike[]): void;
-    check(): Promise<string>;
-    model(): { eval(a: ArithLike, completion?: boolean): { toString(): string } };
-  };
+interface Z3BridgeModule {
+  ccall: (
+    fn: string,
+    returnType: string | null,
+    argTypes: string[],
+    args: (string | number)[],
+  ) => number | string | null;
+  UTF8ToString: (ptr: number) => string;
+  _zs_free: (ptr: number) => void;
 }
 
 let wasmBase = '';
-let ctxPromise: Promise<Z3ContextLike> | null = null;
+let modulePromise: Promise<Z3BridgeModule> | null = null;
 
-function getCtx(): Promise<Z3ContextLike> {
-  if (!ctxPromise) {
-    ctxPromise = (async () => {
-      const initFn = init as unknown as (opts?: { locateFile?: (file: string) => string }) => Promise<{ Context: new (name: string) => Z3ContextLike }>;
-      const base = wasmBase;
-      const mod = await initFn({
-        locateFile: (file: string) => (base ? `${base}${file}` : file),
+function getModule(): Promise<Z3BridgeModule> {
+  if (!modulePromise) {
+    modulePromise = (async () => {
+      if (!wasmBase) throw new Error('尚未初始化 Z3 WASM 路径');
+      const base = wasmBase.endsWith('/') ? wasmBase : `${wasmBase}/`;
+      const glueUrl = `${base}z3_bridge.mjs`;
+      const factoryMod = (await import(/* @vite-ignore */ glueUrl)) as {
+        default: (opts?: { locateFile?: (file: string, prefix: string) => string }) => Promise<Z3BridgeModule>;
+      };
+      return factoryMod.default({
+        locateFile: (file: string) => `${base}${file}`,
       });
-      return new mod.Context('z3worker');
     })();
   }
-  return ctxPromise;
+  return modulePromise;
 }
 
-function buildBool(ctx: Z3ContextLike, t: SmtTerm): BoolLike {
-  switch (t.k) {
-    case 'not':
-      return ctx.Not(buildBool(ctx, t.a));
-    case 'and':
-      return ctx.And(...t.as.map((x) => buildBool(ctx, x)));
-    case 'or':
-      return ctx.Or(...t.as.map((x) => buildBool(ctx, x)));
-    case 'cmp': {
-      const a = buildArith(ctx, t.a);
-      const b = buildArith(ctx, t.b);
-      switch (t.op) {
-        case '==': return a.eq(b);
-        case '<': return a.lt(b);
-        case '<=': return a.le(b);
-        case '>': return a.gt(b);
-        case '>=': return a.ge(b);
-      }
+function solveOnce(mod: Z3BridgeModule, req: Z3SolveRequest): Z3SolveResult {
+  const { script, smtNames } = buildZ3SmtLibScript(req);
+  const ptr = Number(mod.ccall('zs_solve', 'number', ['string', 'string', 'number'], [script, smtNames.join(','), 15_000]));
+  if (!ptr) return { status: 'unknown', reason: 'Z3 WASM 返回空指针' };
+  try {
+    const text = mod.UTF8ToString(ptr);
+    const parsed = JSON.parse(text) as {
+      status?: 'sat' | 'unsat' | 'unknown';
+      values?: Record<string, number>;
+      reason?: string;
+    };
+    if (parsed.status === 'unsat') return { status: 'unsat' };
+    if (parsed.status === 'sat' && parsed.values) {
+      return { status: 'sat', values: remapSmtValues(parsed.values, smtNames, req.vars) };
     }
-    default:
-      throw new Error(`非法布尔子项: ${t.k}`);
+    return { status: 'unknown', reason: parsed.reason || 'Z3 返回 unknown' };
+  } finally {
+    mod._zs_free(ptr);
   }
-}
-
-function buildArith(ctx: Z3ContextLike, t: SmtTerm): ArithLike {
-  switch (t.k) {
-    case 'int':
-      return ctx.Int.val(t.v);
-    case 'numVar':
-      return ctx.Int.const(t.name);
-    case 'if':
-      return ctx.If(buildBool(ctx, t.c), buildArith(ctx, t.t), buildArith(ctx, t.f));
-    default:
-      throw new Error(`非法算术子项: ${t.k}`);
-  }
-}
-
-async function solveOnce(ctx: Z3ContextLike, req: Z3SolveRequest): Promise<Z3SolveResult> {
-  const solver = ctx.Solver();
-  for (const a of req.assertions) solver.add(buildBool(ctx, a));
-  const r = await solver.check();
-  if (r === 'unsat') return { status: 'unsat' };
-  if (r !== 'sat') return { status: 'unknown', reason: r };
-  const m = solver.model();
-  const values: Record<string, number> = {};
-  for (const v of req.vars) {
-    values[v.name] = Number.parseInt(m.eval(ctx.Int.const(v.name), true).toString(), 10);
-  }
-  return { status: 'sat', values };
 }
 
 self.onmessage = async (ev: MessageEvent) => {
@@ -104,13 +62,14 @@ self.onmessage = async (ev: MessageEvent) => {
   try {
     if (msg.initBase !== undefined) {
       wasmBase = msg.initBase;
-      await getCtx();
+      modulePromise = null;
+      await getModule();
       self.postMessage({ id: msg.id, initOk: true });
       return;
     }
     if (msg.request) {
-      const ctx = await getCtx();
-      const result = await solveOnce(ctx, msg.request);
+      const mod = await getModule();
+      const result = solveOnce(mod, msg.request);
       self.postMessage({ id: msg.id, result });
       return;
     }

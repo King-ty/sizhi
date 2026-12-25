@@ -193,7 +193,7 @@ private def genStructParsers (table : List (String × TDesc)) : String :=
     match item.2 with
     | .structD _ ctor fs =>
       let lines : List String :=
-        ["def parseStruct_" ++ toString idx ++ " (j : Lean.Json) : Except String " ++ leanTypeStr item.2 ++ " := do"] ++
+        ["def parseStruct_" ++ toString idx ++ " (j : RuleSandbox.BJson.Val) : Except String " ++ leanTypeStr item.2 ++ " := do"] ++
         (List.range fs.length).flatMap (fun i =>
           let p := fs.getD i (Name.mkStr1 "x", .nat)
           [s!"  let j{i} ← RuleSandbox.Bridge.objField j \"{p.1.toString}\"",
@@ -214,11 +214,11 @@ private partial def genSerExpr : TDesc → String → String
       let accessor := (typeName ++ p.1).toString
       let valStr := genSerExpr p.2 s!"({accessor} ({v}))"
       s!"(\"{p.1.toString}\", {valStr})")
-    "Lean.Json.mkObj [" ++ String.intercalate ", " pairs ++ "]"
+    "RuleSandbox.BJson.Val.obj [" ++ String.intercalate ", " pairs ++ "]"
   | .prodD a b, v =>
     let sa := genSerExpr a s!"(({v}).1)"
     let sb := genSerExpr b s!"(({v}).2)"
-    s!"Lean.Json.arr #[{sa}, {sb}]"
+    s!"RuleSandbox.BJson.Val.arr #[{sa}, {sb}]"
 
 private def lawStrOf (l : CnLaw.LawSource.LawIdentity) : String :=
   match l with
@@ -254,7 +254,7 @@ private structure ModelEntry where
   outDesc : TDesc
 
 private def generateWrappersSource (mods : List String) (entries : List ModelEntry) (cliTail : String) : String :=
-  let importLines := String.intercalate "\n" (["import Lean", "import BridgeRuntime"] ++ (mods.map (fun m => "import " ++ m)))
+  let importLines := String.intercalate "\n" (["import BJson", "import BridgeRuntime"] ++ (mods.map (fun m => "import " ++ m)))
   let structTable := entries.foldl (fun acc e =>
     let afterP := e.paramDescs.foldl (fun a t => collectStructs t a) acc
     collectStructs e.outDesc afterP) []
@@ -263,7 +263,7 @@ private def generateWrappersSource (mods : List String) (entries : List ModelEnt
     let nParams := e.paramDescs.length
     let patVars := String.intercalate ", " ((List.range nParams).map (fun i => s!"a{i}"))
     let header := [
-      s!"def run_{e.index} (args : Array Lean.Json) : Except String Lean.Json :=",
+      s!"def run_{e.index} (args : Array RuleSandbox.BJson.Val) : Except String RuleSandbox.BJson.Val :=",
       "  match args with",
       s!"  | #[{patVars}] => do"
     ]
@@ -280,14 +280,14 @@ private def generateWrappersSource (mods : List String) (entries : List ModelEnt
     String.intercalate "\n" (header ++ letLines ++ tail))
   let branches := entries.map (fun e => s!"  | \"{e.modelId}\" => run_{e.index} args")
   let dispatchFn := String.intercalate "\n" ([
-    "def dispatchById (id : String) (args : Array Lean.Json) : Except String Lean.Json :=",
+    "def dispatchById (id : String) (args : Array RuleSandbox.BJson.Val) : Except String RuleSandbox.BJson.Val :=",
     "  match id with"
   ] ++ branches ++ [
     "  | _ => .error (\"未知模型 ID: \" ++ id)",
     "",
     ""
   ])
-  importLines ++ "\n\nopen Lean\n\n" ++ structDefs ++ "\n" ++ String.intercalate "\n" runDefs ++ "\n" ++ dispatchFn ++ cliTail
+  importLines ++ "\n\nopen RuleSandbox.BJson\n\n" ++ structDefs ++ "\n" ++ String.intercalate "\n" runDefs ++ "\n" ++ dispatchFn ++ cliTail
 
 private def fieldHintContext (quote conclusion extFacts : String) : String :=
   quote ++ " " ++ conclusion ++ " " ++ extFacts

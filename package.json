@@ -11,6 +11,7 @@
     "dev": "node scripts/prepare-vendor.mjs && vite",
     "build": "node scripts/prepare-vendor.mjs && vite build",
     "start": "node scripts/prepare-vendor.mjs && vite preview",
+    "preview:static": "node scripts/serve-dist.mjs",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
     "check": "tsc --noEmit",
@@ -18,14 +19,15 @@
     "test:e2e": "playwright test --project=chromium",
     "privacy:check": "node scripts/check-source-privacy.mjs",
     "build:models": "node scripts/build-model-data.mjs",
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build:z3-wasm": "node scripts/build-z3-wasm.mjs",
     "upstream:sync": "node scripts/sync-upstream.mjs",
     "verify": "node scripts/verify.mjs",
     "prepare:vendor": "node scripts/prepare-vendor.mjs"
   },
   "dependencies": {
     "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "z3-solver": "^4.13.0"
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0",

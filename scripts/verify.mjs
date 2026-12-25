@@ -31,12 +31,23 @@ run(path.join(BIN, 'tsc'), ['--noEmit']);
 run(path.join(BIN, 'oxlint'), ['--deny-warnings']);
 run(process.execPath, ['--experimental-strip-types', '--test', ...unitFiles]);
 run(process.execPath, ['--experimental-strip-types', 'scripts/smoke-bridge.mjs']);
+run(process.execPath, ['scripts/check-wasm-native.mjs']);
 run('npm', ['run', 'build']);
 
-if (!fs.existsSync(path.join(ROOT, 'dist-web/index.html'))) {
-  throw new Error('dist-web/index.html 不存在');
+const builtArtifacts = [
+  'dist-web/index.html',
+  'dist-web/model-data/manifest.json',
+  'dist-web/wasm/bridge_models.wasm',
+  'dist-web/wasm/bridge_models.mjs',
+  'dist-web/wasm-z3/z3_bridge.wasm',
+  'dist-web/wasm-z3/z3_bridge.mjs',
+];
+for (const rel of builtArtifacts) {
+  const p = path.join(ROOT, rel);
+  if (!fs.existsSync(p)) throw new Error(`构建产物缺失：${rel}`);
+  if (fs.statSync(p).size === 0) throw new Error(`构建产物为空：${rel}`);
 }
-if (!fs.existsSync(path.join(ROOT, 'dist-web/model-data/manifest.json'))) {
-  throw new Error('dist-web/model-data/manifest.json 不存在');
+if (fs.existsSync(path.join(ROOT, 'dist-web/wasm-z3/z3-built.wasm'))) {
+  throw new Error('dist-web 中不应包含 pthread 版 z3-built.wasm');
 }
-console.log('\n[verify] 全部通过（类型、lint、单测、隐私历史检查、桥接与语料核验、WASM 存在性与静态构建）。');
+console.log('\n[verify] 全部通过（类型、lint、单测、隐私历史检查、桥接与语料核验、WASM/原生对拍、静态构建）。');

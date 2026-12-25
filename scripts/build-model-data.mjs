@@ -105,6 +105,7 @@ function buildLakeProject(subRoot, lakeDir, modules, cliTailPath, outModelsJson,
   fs.mkdirSync(path.join(lakeDir, 'src'), { recursive: true });
   const relSub = path.relative(lakeDir, subRoot).split(path.sep).join('/');
   fs.copyFileSync(path.join(subRoot, 'lean-toolchain'), path.join(lakeDir, 'lean-toolchain'));
+  fs.copyFileSync(path.join(ROOT, 'bridge/lean/BJson.lean'), path.join(lakeDir, 'src/BJson.lean'));
   fs.copyFileSync(path.join(ROOT, 'bridge/lean/BridgeRuntime.lean'), path.join(lakeDir, 'src/BridgeRuntime.lean'));
   fs.copyFileSync(path.join(ROOT, 'bridge/lean/BridgeMeta.lean'), path.join(lakeDir, 'src/BridgeMeta.lean'));
 
@@ -118,7 +119,7 @@ path = "${relSub}"
 [[lean_lib]]
 name = "BridgeLib"
 srcDir = "src"
-roots = ["BridgeRuntime", "BridgeMeta"]
+roots = ["BJson", "BridgeRuntime", "BridgeMeta"]
 
 [[lean_exe]]
 name = "bridge_native"
@@ -206,6 +207,8 @@ export function buildModelData(opts = {}) {
       ...m,
       lawTitle: (cfg.lawTitles && cfg.lawTitles[m.lawId]) || m.lawId,
       quoteVerified: true,
+      quoteSourceFile: relFile,
+      quoteFileSha256: fileHash,
       hasNumeric,
       precomputeMode: 'sample',
       dataFile: `${m.lawId}.json`,

@@ -1,15 +1,24 @@
 def bridgeEvalJson (modelId : String) (argsJsonStr : String) : String :=
-  match Lean.Json.parse argsJsonStr with
+  match RuleSandbox.BJson.parse argsJsonStr with
   | .ok j =>
-    match j with
-    | .arr a => RuleSandbox.Bridge.responseJson (dispatchById modelId a)
-    | _ => RuleSandbox.Bridge.responseJson (.error "参数必须是 JSON 数组")
+    match RuleSandbox.BJson.asArr j with
+    | .ok a => RuleSandbox.Bridge.responseJson (dispatchById modelId a)
+    | .error e => RuleSandbox.Bridge.responseJson (.error e)
   | .error e => RuleSandbox.Bridge.responseJson (.error ("JSON 解析失败: " ++ e))
 
-def jobFieldStr (o : Std.TreeMap.Raw String Lean.Json compare) (k : String) : String :=
-  match o.get? k with
-  | some (.str s) => s
-  | _ => ""
+@[export bridge_eval_json]
+def bridgeEvalJsonExport (modelId : String) (argsJson : String) : String :=
+  bridgeEvalJson modelId argsJson
+
+def runBatchJobs (jobs : Array RuleSandbox.BJson.Val) : Array RuleSandbox.BJson.Val :=
+  jobs.map (fun job =>
+    let jid := match RuleSandbox.BJson.getField job "key" with | .ok (.str s) => s | _ => ""
+    let mid := match RuleSandbox.BJson.getField job "modelId" with | .ok (.str s) => s | _ => ""
+    let argsArr := match RuleSandbox.BJson.getField job "args" with | .ok j => (match RuleSandbox.BJson.asArr j with | .ok a => a | _ => #[]) | _ => #[]
+    let resJson := dispatchById mid argsArr
+    match resJson with
+    | .ok v => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool true), ("result", v)]
+    | .error e => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool false), ("error", RuleSandbox.BJson.Val.str e)])
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -18,31 +27,16 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["--batch", inPath, outPath] =>
     let content ← IO.FS.readFile inPath
-    match Lean.Json.parse content with
+    match RuleSandbox.BJson.parse content with
     | .ok root =>
-      match root.getObj? with
-      | .ok obj =>
-        match obj.get? "jobs" with
-        | some (.arr jobs) =>
-          let outItems := jobs.toList.map (fun job =>
-            match job.getObj? with
-            | .ok o =>
-              let jid := jobFieldStr o "key"
-              let mid := jobFieldStr o "modelId"
-              let argsArr := match o.get? "args" with | some (.arr a) => a | _ => #[]
-              let resJson := dispatchById mid argsArr
-              match resJson with
-              | .ok v => Lean.Json.mkObj [("key", Lean.Json.str jid), ("ok", Lean.Json.bool true), ("result", v)]
-              | .error e => Lean.Json.mkObj [("key", Lean.Json.str jid), ("ok", Lean.Json.bool false), ("error", Lean.Json.str e)]
-            | _ => Lean.Json.mkObj [("ok", Lean.Json.bool false), ("error", Lean.Json.str "非法任务项")])
-          let outStr := Lean.Json.compress (Lean.Json.mkObj [("results", Lean.Json.arr outItems.toArray)])
-          IO.FS.writeFile outPath outStr
-          return 0
-        | _ =>
-          IO.println "缺少 jobs 数组"
-          return 2
+      match RuleSandbox.BJson.getField root "jobs" with
+      | .ok (.arr jobs) =>
+        let outItems := runBatchJobs jobs
+        let outStr := RuleSandbox.BJson.toStr (RuleSandbox.BJson.Val.obj [("results", RuleSandbox.BJson.Val.arr outItems)])
+        IO.FS.writeFile outPath outStr
+        return 0
       | _ =>
-        IO.println "根节点不是对象"
+        IO.println "缺少 jobs 数组"
         return 2
     | .error e =>
       IO.println s!"输入 JSON 解析失败: {e}"

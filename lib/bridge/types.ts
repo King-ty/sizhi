@@ -49,6 +49,8 @@ export interface ModelSpec extends ModelSummary {
   result: ResultSpec;
   dataFile?: string;
   quoteVerified: boolean;
+  quoteSourceFile?: string;
+  quoteFileSha256?: string;
 }
 
 export interface PrecomputeEntry {

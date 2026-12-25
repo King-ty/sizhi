@@ -147,3 +147,74 @@ export function blockingClause(names: readonly string[], values: Record<string, 
   const eqs: SmtTerm[] = names.map((n) => cmpT('==', numVarT(n), intT(values[n])));
   return { k: 'not', a: andBoolT(eqs) };
 }
+
+function smtIntLit(v: number): string {
+  if (!Number.isInteger(v)) throw new Error(`SMT 整数常量必须是整数：${v}`);
+  return v < 0 ? `(- ${-v})` : String(v);
+}
+
+export function smtTermToSmtLib(t: SmtTerm, rename: (name: string) => string = (n) => n): string {
+  switch (t.k) {
+    case 'int':
+      return smtIntLit(t.v);
+    case 'numVar':
+      return rename(t.name);
+    case 'not':
+      return `(not ${smtTermToSmtLib(t.a, rename)})`;
+    case 'and':
+      if (t.as.length === 0) return 'true';
+      if (t.as.length === 1) return smtTermToSmtLib(t.as[0], rename);
+      return `(and ${t.as.map((x) => smtTermToSmtLib(x, rename)).join(' ')})`;
+    case 'or':
+      if (t.as.length === 0) return 'false';
+      if (t.as.length === 1) return smtTermToSmtLib(t.as[0], rename);
+      return `(or ${t.as.map((x) => smtTermToSmtLib(x, rename)).join(' ')})`;
+    case 'cmp': {
+      const opMap: Record<CompareOp, string> = { '==': '=', '<': '<', '<=': '<=', '>': '>', '>=': '>=' };
+      return `(${opMap[t.op]} ${smtTermToSmtLib(t.a, rename)} ${smtTermToSmtLib(t.b, rename)})`;
+    }
+    case 'if':
+      return `(ite ${smtTermToSmtLib(t.c, rename)} ${smtTermToSmtLib(t.t, rename)} ${smtTermToSmtLib(t.f, rename)})`;
+  }
+}
+
+export function buildZ3SmtLibScript(req: Z3SolveRequest): { script: string; smtNames: string[] } {
+  const indexByName = new Map<string, number>();
+  req.vars.forEach((v, i) => {
+    if (indexByName.has(v.name)) throw new Error(`Z3 变量重名：${v.name}`);
+    indexByName.set(v.name, i);
+  });
+  const smtNames = req.vars.map((_, i) => `x${i}`);
+  const rename = (name: string): string => {
+    const idx = indexByName.get(name);
+    if (idx === undefined) throw new Error(`SMT 项引用了未声明变量：${name}`);
+    return smtNames[idx];
+  };
+  const lines: string[] = [];
+  req.vars.forEach((v, i) => {
+    lines.push(`(declare-const ${smtNames[i]} Int)`);
+    const lo = v.lo ?? (v.sort === 'tri' ? 0 : 0);
+    const hi = v.hi ?? (v.sort === 'tri' ? 2 : 1000);
+    lines.push(`(assert (and (>= ${smtNames[i]} ${smtIntLit(lo)}) (<= ${smtNames[i]} ${smtIntLit(hi)})))`);
+  });
+  for (const a of req.assertions) {
+    lines.push(`(assert ${smtTermToSmtLib(a, rename)})`);
+  }
+  return { script: lines.join('\n'), smtNames };
+}
+
+export function remapSmtValues(
+  rawValues: Record<string, number>,
+  smtNames: readonly string[],
+  vars: readonly Z3VarDecl[],
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (let i = 0; i < vars.length; i += 1) {
+    const raw = rawValues[smtNames[i]];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      throw new Error(`Z3 返回缺少变量 ${vars[i].name} 的取值`);
+    }
+    out[vars[i].name] = raw;
+  }
+  return out;
+}
