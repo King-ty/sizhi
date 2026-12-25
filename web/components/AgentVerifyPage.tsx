@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
 import { triToZh, unitToZh } from '../../lib/ir/print.ts';
 import { verifyClaim } from '../../lib/verify/engine.ts';
+import { verifyAgentAnswer } from '../../lib/verify/answer.ts';
+import type { CorpusPackResolver } from '../../lib/verify/citation.ts';
+import { getWebCorpusResolver } from '../corpus-loader.ts';
 import {
+  ANSWER_PRESETS,
   FORM_PRESETS,
   PARAGRAPH_PRESETS,
   PRESET_MODEL_ID,
@@ -24,7 +28,7 @@ interface Props {
   modelOptions: { id: string; title: string }[];
 }
 
-type SubTab = 'form' | 'quote' | 'extract' | 'json';
+type SubTab = 'answer' | 'form' | 'quote' | 'extract' | 'json';
 
 const JSON_PRESETS: { kind: JsonPresetKind; key: string; label: string }[] = [
   { kind: 'ok', key: 'ok', label: '✓ Agent 结论与引用都对（应全绿）' },
@@ -34,9 +38,18 @@ const JSON_PRESETS: { kind: JsonPresetKind; key: string; label: string }[] = [
 
 export function AgentVerifyPage(props: Props) {
   const { bridge, engine, modelOptions } = props;
-  const [subTab, setSubTab] = useState<SubTab>('form');
+  const [subTab, setSubTab] = useState<SubTab>('answer');
   const [corpus, setCorpus] = useState<CorpusBundle | null>(null);
+  const [corpusResolver, setCorpusResolver] = useState<CorpusPackResolver | null>(null);
   const [corpusError, setCorpusError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    getWebCorpusResolver()
+      .then((r) => { if (!cancelled) setCorpusResolver(r); })
+      .catch((e) => { if (!cancelled) setCorpusError(e instanceof Error ? e.message : String(e)); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,8 +64,12 @@ export function AgentVerifyPage(props: Props) {
     return () => { cancelled = true; };
   }, []);
 
+  // Answer-level verification (whole natural-language answer)
+  const [answerText, setAnswerText] = useState<string>(ANSWER_PRESETS[2].text);
+
   // A. Quote quick typing (pre-filled with real statute quote on first paint)
   const [quickText, setQuickText] = useState<string>(QUOTE_PRESETS[0].text);
+  const [quickCitation, setQuickCitation] = useState('');
   const quickMatch = useMemo(
     () => (corpus ? matchQuoteText(quickText, corpus) : null),
     [quickText, corpus],
@@ -113,12 +130,44 @@ export function AgentVerifyPage(props: Props) {
     setRunning(true);
     setRunErr('');
     try {
-      const rep = await verifyClaim(req, { bridge, corpus });
+      const rep = await verifyClaim(req, { bridge, corpus, ...(corpusResolver ? { corpusResolver } : {}) });
       setReport(rep);
       setCopiedTip('');
       return rep;
     } finally {
       setRunning(false);
+    }
+  };
+
+  const runAnswerVerify = async (textOverride?: string) => {
+    if (!corpus) {
+      setRunErr(corpusError || '语料包尚未加载完成');
+      return;
+    }
+    const text = textOverride ?? answerText;
+    setRunning(true);
+    setRunErr('');
+    try {
+      const rep = await verifyAgentAnswer(text, { bridge, corpus, ...(corpusResolver ? { corpusResolver } : {}) });
+      setReport(rep);
+      setCopiedTip('');
+      document.getElementById('verify-report-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {
+      setRunErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const runDeepQuote = async () => {
+    const req = {
+      format: 'rule-sandbox-verify',
+      quotes: [{ text: quickText, ...(quickCitation.trim() ? { citation: quickCitation.trim() } : {}) }],
+    };
+    try {
+      await doVerify(req);
+    } catch (e) {
+      setRunErr(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -206,17 +255,36 @@ export function AgentVerifyPage(props: Props) {
           <span className="tag tag-ok">当前模型引擎：{engine === 'wasm' ? 'WASM 现场直调' : '预计算表'}</span>
         </div>
         <div className="warn-banner" data-testid="early-preview-banner">
-          早期预览版说明：当前仅接入 4 部法律的 28 个核验模型、23 个锁定语料文件。证据锚点只核对摘录是否存在于所给材料中（不判断其与参数的关联和证明力）；稳健性以给定 vary 取值集合为准。结果仅供辅助核查参考，不构成正式法律意见。
+          早期预览版说明：法条引文可核对上游全语料分包（中文法名/条号）；模型真值核验限 4 部法律的 28 个模型。证据锚点仅数值匹配计强通过、其余记 partial；稳健性仅三值完整域给全域通过；整段回答若含未机器核验的结论句最高只给 partial。结果仅供辅助核查参考，不构成正式法律意见。
         </div>
         <p className="muted small">隐私说明：所有核验都在你的浏览器内完成；输入的法条与卷宗文字只存在当前页面内存中，刷新即清空，不写 localStorage、不上传服务器。</p>
         {corpusError && <div className="error-text" data-testid="corpus-error">{corpusError}</div>}
 
         <div className="toolbar wrap verify-subtabs">
+          <button type="button" className={`btn-small ${subTab === 'answer' ? 'btn-primary' : ''}`} data-testid="verify-sub-answer" onClick={() => setSubTab('answer')}>整段回答核验</button>
           <button type="button" className={`btn-small ${subTab === 'form' ? 'btn-primary' : ''}`} data-testid="verify-sub-form" onClick={() => setSubTab('form')}>打字填表核验</button>
           <button type="button" className={`btn-small ${subTab === 'quote' ? 'btn-primary' : ''}`} data-testid="verify-sub-quote" onClick={() => setSubTab('quote')}>法条打字速查</button>
           <button type="button" className={`btn-small ${subTab === 'extract' ? 'btn-primary' : ''}`} data-testid="verify-sub-extract" onClick={() => setSubTab('extract')}>段落自动挑引文</button>
           <button type="button" className={`btn-small ${subTab === 'json' ? 'btn-primary' : ''}`} data-testid="verify-sub-json" onClick={() => setSubTab('json')}>Agent JSON 模式</button>
         </div>
+
+        {subTab === 'answer' && (
+          <div data-testid="panel-answer">
+            <div className="preset-panel">
+              <div className="muted small"><strong>一键测试整段回答（点击填入并立即核验）</strong>——演示「真引文 / 编造引文 / 真引文夹带未核结论」三种典型情况：</div>
+              <div className="toolbar wrap">
+                {ANSWER_PRESETS.map((p) => (
+                  <button type="button" key={p.key} className="btn-small" data-testid={`answer-preset-${p.key}`} disabled={running || !corpus} onClick={() => { setAnswerText(p.text); void runAnswerVerify(p.text); }}>{p.label}</button>
+                ))}
+              </div>
+            </div>
+            <label className="block-label">断案 Agent 的完整回答原文（直接打字或粘贴一整段，不用拆 JSON；附近带《法名》第X条时也会核对条号）</label>
+            <textarea className="code-area" rows={6} data-testid="answer-text-input" value={answerText} onChange={(e) => setAnswerText(e.target.value)} />
+            <div className="toolbar">
+              <button type="button" className="btn-primary" data-testid="run-answer-verify-btn" disabled={running || !corpus} onClick={() => runAnswerVerify()}>{running ? '核验中…' : '核验整段回答'}</button>
+            </div>
+          </div>
+        )}
 
         {subTab === 'quote' && (
           <div data-testid="panel-quote">
@@ -228,7 +296,12 @@ export function AgentVerifyPage(props: Props) {
             </div>
             <label className="block-label">法条文字（已预填，可直接改任意字/标点；空格换行忽略，文字标点严格比对）</label>
             <textarea className="code-area" rows={3} data-testid="quick-quote-input" value={quickText} onChange={(e) => setQuickText(e.target.value)} />
-            <div className="muted small">已锁定语料文件：{corpus?.files.length ?? '加载中'} 个</div>
+            <label className="block-label">可选：法名与条号（如「《劳动合同法》第十条」或「《行政许可法》第四十二条」——填了可按需加载上游全语料核对整条原文与条号）</label>
+            <input type="text" className="full-width" data-testid="quick-citation-input" value={quickCitation} onChange={(e) => setQuickCitation(e.target.value)} placeholder="例如：《劳动合同法》第十条（不填则先查默认快查语料）" />
+            <div className="toolbar wrap">
+              <button type="button" className="btn-small btn-primary" data-testid="quick-deep-verify-btn" disabled={running || !corpus} onClick={runDeepQuote}>按上游全语料核验这句（支持中文法名条号）</button>
+              <span className="muted small">上方即时比对为默认快查包（{corpus?.files.length ?? '加载中'} 个锚点）；点上方按钮走全语料分包核验。</span>
+            </div>
             {quickMatch && quickMatch.status !== 'empty' && (
               <div className="quick-result" data-testid="quick-quote-result" data-status={quickMatch.status}>
                 <div className={quickMatch.status === 'hit' ? 'tag tag-ok' : 'tag tag-bad'} data-testid="quick-quote-status">
@@ -485,10 +558,12 @@ function VerifyReportView({ report, copiedTip, setCopiedTip }: { report: VerifyR
 
       {report.evidenceChecks.length > 0 && (
         <div className="report-block">
-          <h4>卷宗证据锚点核对</h4>
+          <h4>卷宗证据锚点核对（强通过需数值匹配）</h4>
           {report.evidenceChecks.map((e, i) => (
-            <div className="verify-line" key={i} data-status={e.status}>
-              <span className={e.status === 'pass' ? 'tag tag-ok' : e.status === 'fail' ? 'tag tag-bad' : 'tag tag-warn'}>{e.status === 'pass' ? '命中' : e.status === 'fail' ? '未命中' : '未核验'}</span>
+            <div className="verify-line" key={i} data-status={e.status} data-testid="evidence-check-item">
+              <span className={e.status === 'pass' ? 'tag tag-ok' : e.status === 'fail' ? 'tag tag-bad' : 'tag tag-warn'}>
+                {e.status === 'pass' ? '数值匹配锚点' : e.status === 'fail' ? '未命中/无效' : e.status === 'partial' ? '弱关联(partial)' : '未核验'}
+              </span>
               <span>参数 #{e.argIndex + 1} 摘录「{e.excerpt}」：{e.message}</span>
             </div>
           ))}
@@ -497,15 +572,28 @@ function VerifyReportView({ report, copiedTip, setCopiedTip }: { report: VerifyR
 
       {report.robustnessChecks.length > 0 && (
         <div className="report-block">
-          <h4>稳健性反例核验</h4>
+          <h4>稳健性反例核验（仅三值完整域给强通过）</h4>
           {report.robustnessChecks.map((r, i) => (
             <div className="verify-line" key={i} data-status={r.status} data-testid="robustness-item">
               <span className={r.status === 'pass-exhaustive' ? 'tag tag-ok' : r.status === 'fail' ? 'tag tag-bad' : 'tag tag-warn'}>
-                {r.status === 'pass-exhaustive' ? '指定集合内全成立' : r.status === 'fail' ? '找到反例' : '未判定/抽样'}
+                {r.status === 'pass-exhaustive' ? '三值全域成立' : r.status === 'fail' ? '找到反例' : '非全域(partial)/未判定'}
               </span>
-              <span>测试 {r.testedCount}/{r.totalCount} 组 —— {r.message}</span>
+              <span>测试 {r.testedCount}/{r.totalCount} 组{r.verifierExpanded ? '（已自动补齐三值域）' : ''} —— {r.message}</span>
             </div>
           ))}
+        </div>
+      )}
+
+      {report.answerSummary && (
+        <div className="preset-panel" data-testid="answer-summary">
+          <h4>整段回答核验摘要</h4>
+          <div className="small">识别法条引文片段：{report.answerSummary.detectedQuoteCount} 处（通过 {report.answerSummary.verifiedQuoteCount}，未通过 {report.answerSummary.failedQuoteCount}）</div>
+          <div className="small">未纳入机器模型核验的结论性句子（启发式估算）：<strong data-testid="unverified-claim-count">{report.answerSummary.estimatedUnverifiedClaimSentences}</strong> 句</div>
+          {report.answerSummary.unverifiedClaimSentencesPreview.length > 0 && (
+            <ul className="small" data-testid="unverified-claims-preview">
+              {report.answerSummary.unverifiedClaimSentencesPreview.map((s, i) => <li key={i}>{s}</li>)}
+            </ul>
+          )}
         </div>
       )}
 

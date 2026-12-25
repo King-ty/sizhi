@@ -21,6 +21,56 @@ export function loadCorpusBundle(root = REPO_ROOT) {
   return bundle;
 }
 
+let cachedRegistryResolver = null;
+
+export function loadNodeCorpusResolver(root = REPO_ROOT) {
+  if (cachedRegistryResolver && cachedRegistryResolver.root === root) return cachedRegistryResolver.resolver;
+  const dataDir = path.join(root, 'public/model-data');
+  const regPath = path.join(dataDir, 'corpus-registry.json');
+  if (!fs.existsSync(regPath)) {
+    throw new Error('缺少全语料注册表 public/model-data/corpus-registry.json，请先运行 npm run fetch:artifacts 或 npm run build:models');
+  }
+  const registry = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+  if (!registry || registry.format !== 'sizhi-corpus-registry' || !Array.isArray(registry.laws)) {
+    throw new Error('corpus-registry.json 格式不正确');
+  }
+
+  const packCache = new Map();
+  const loadPackFiles = async (packPath) => {
+    if (packCache.has(packPath)) return packCache.get(packPath);
+    const p = path.join(dataDir, packPath);
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!j || j.format !== 'sizhi-corpus-pack' || !Array.isArray(j.files)) {
+      throw new Error(`语料分包格式错误：${packPath}`);
+    }
+    packCache.set(packPath, j.files);
+    return j.files;
+  };
+
+  let allFilesPromise = null;
+  const searchAllPacks = async () => {
+    if (allFilesPromise) return allFilesPromise;
+    allFilesPromise = (async () => {
+      const seen = new Set();
+      const out = [];
+      for (const law of registry.laws) {
+        const files = await loadPackFiles(law.pack);
+        for (const f of files) {
+          if (seen.has(f.file)) continue;
+          seen.add(f.file);
+          out.push(f);
+        }
+      }
+      return out;
+    })();
+    return allFilesPromise;
+  };
+
+  const resolver = { registry, loadPackFiles, searchAllPacks };
+  cachedRegistryResolver = { root, resolver };
+  return resolver;
+}
+
 export function loadStaticBridge(root = REPO_ROOT) {
   const dataDir = path.join(root, 'public/model-data');
   const manifestPath = path.join(dataDir, 'manifest.json');

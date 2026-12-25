@@ -1,55 +1,53 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Agent 判断核验页（预填 + 一键场景按钮）', () => {
-  test('打开页面默认已预填内容，法条速查无需打字点按钮即出结果与差异高亮', async ({ page }) => {
+test.describe('司直判断核验页（整段回答 / 打字 / 全语料 / 预设）', () => {
+  test('默认整段回答核验：三个一键场景演示全绿、打回与 partial 封顶', async ({ page }) => {
     await page.goto('/');
     await page.getByTestId('nav-verify').click();
-    await expect(page.getByTestId('agent-verify-page')).toBeVisible();
+    await expect(page.getByTestId('panel-answer')).toBeVisible();
+
+    await page.getByTestId('answer-preset-ok').click();
+    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'verified');
+
+    await page.getByTestId('answer-preset-fake-quote').click();
+    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
+
+    await page.getByTestId('answer-preset-unverified-claim').click();
+    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'partial');
+    await expect(page.getByTestId('answer-summary')).toBeVisible();
+    expect(Number(await page.getByTestId('unverified-claim-count').innerText())).toBeGreaterThan(0);
+    await expect(page.getByTestId('unverified-claims-preview').first()).toBeVisible();
+  });
+
+  test('法条速查与全语料中文法名条号核验（含错条打回）', async ({ page }) => {
+    await page.goto('#verify');
     await page.getByTestId('verify-sub-quote').click();
-
-    // Pre-filled from first paint: immediately hit
-    await expect(page.getByTestId('quick-quote-input')).not.toHaveValue('');
     await expect(page.getByTestId('quick-quote-result')).toHaveAttribute('data-status', 'hit');
-
-    await page.getByTestId('q-preset-typo-num').click();
-    await expect(page.getByTestId('quick-quote-result')).not.toHaveAttribute('data-status', 'hit');
-    await expect(page.getByTestId('quick-quote-diff')).toBeVisible();
 
     await page.getByTestId('q-preset-drop-not').click();
     await expect(page.getByTestId('quick-quote-result')).not.toHaveAttribute('data-status', 'hit');
     expect((await page.getByTestId('quick-quote-diff').locator('ins.diff-add').allInnerTexts()).join('')).toContain('不');
 
-    await page.getByTestId('q-preset-fabricated').click();
-    await expect(page.getByTestId('quick-quote-result')).toHaveAttribute('data-status', 'miss');
+    await page.getByTestId('quick-quote-input').fill('建立劳动关系，应当订立书面劳动合同');
+    await page.getByTestId('quick-citation-input').fill('《劳动合同法》第十条');
+    await page.getByTestId('quick-deep-verify-btn').click();
+    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'verified');
 
-    await page.getByTestId('q-preset-orig').click();
-    await expect(page.getByTestId('quick-quote-result')).toHaveAttribute('data-status', 'hit');
+    await page.getByTestId('quick-citation-input').fill('《劳动合同法》第十一条');
+    await page.getByTestId('quick-deep-verify-btn').click();
+    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
   });
 
-  test('段落自动挑引文：默认预填即一绿一红，预设按钮一键切换', async ({ page }) => {
-    await page.goto('#verify');
-    await page.getByTestId('verify-sub-extract').click();
-    await expect(page.getByTestId('extract-input')).not.toHaveValue('');
-    await expect(page.getByTestId('extract-results').locator('[data-status="hit"]').first()).toBeVisible();
-    expect(await page.getByTestId('extract-results').locator('[data-status]:not([data-status="hit"])').count()).toBeGreaterThan(0);
-
-    await page.getByTestId('p-preset-all-true').click();
-    expect(await page.getByTestId('extract-results').locator('[data-status="hit"]').count()).toBeGreaterThanOrEqual(2);
-    expect(await page.getByTestId('extract-results').locator('[data-status]:not([data-status="hit"])')).toHaveCount(0);
-
-    await page.getByTestId('p-preset-all-fake').click();
-    await expect(page.getByTestId('extract-results').locator('[data-status="hit"]')).toHaveCount(0);
-  });
-
-  test('打字填表页五个一键场景按钮：全绿/三类打回/稳健性反例全部一键即现', async ({ page }) => {
+  test('打字填表页六个一键场景全部一键即现（含三值自动补齐稳健全绿）', async ({ page }) => {
     await page.goto('#verify');
     await page.getByTestId('engine-select').selectOption('wasm');
     await expect(page.getByTestId('active-engine')).toHaveText('wasm', { timeout: 45_000 });
-    await page.getByTestId('nav-verify').click();
+    await page.getByTestId('verify-sub-form').click();
 
     for (const [key, expected] of [
       ['ok-ontime', 'verified'],
       ['ok-overdue', 'verified'],
+      ['ok-robust-35', 'verified'],
       ['bad-conclusion', 'rejected'],
       ['bad-evidence', 'rejected'],
       ['bad-robustness', 'rejected'],
@@ -57,33 +55,17 @@ test.describe('Agent 判断核验页（预填 + 一键场景按钮）', () => {
       await page.getByTestId(`form-preset-${key}`).click();
       await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', expected);
     }
-
-    // Last preset is robustness counterexample: verify counterexample row is visible
-    await expect(page.getByTestId('robustness-item')).toHaveAttribute('data-status', 'fail');
-    await expect(page.getByTestId('verify-feedback')).toBeVisible();
-
-    // Manual typing tweak on top of preset still works
-    await page.getByTestId('form-preset-ok-overdue').click();
-    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'verified');
-    await page.getByTestId('v-expected-conclusion').selectOption('negated');
-    await page.getByTestId('run-form-verify-btn').click();
-    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
-
-    await page.getByTestId('copy-feedback-btn').click();
-    await expect(page.getByTestId('copy-feedback-tip')).toBeVisible();
   });
 
-  test('Agent JSON 模式：预填非空、三个一键预设按钮与 JSON 导入工作正常', async ({ page }) => {
+  test('段落挑引文与 Agent JSON 模式继续可用', async ({ page }) => {
     await page.goto('#verify');
-    await page.getByTestId('verify-sub-json').click();
-    await expect(page.getByTestId('verify-json-input')).not.toHaveValue('');
+    await page.getByTestId('verify-sub-extract').click();
+    await page.getByTestId('p-preset-all-true').click();
+    expect(await page.getByTestId('extract-results').locator('[data-status="hit"]').count()).toBeGreaterThanOrEqual(2);
 
+    await page.getByTestId('verify-sub-json').click();
     await page.getByTestId('j-preset-ok').click();
     await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'verified');
-
-    await page.getByTestId('j-preset-bad-model').click();
-    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
-
     await page.getByTestId('j-preset-bad-quote').click();
     await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
   });

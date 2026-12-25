@@ -105,6 +105,23 @@ export const FORM_PRESETS: FormPreset[] = [
     fields: { ...baseOverdueFields(), evidenceRaws: { 0: '负责人已电话批准再延长六十个工作日' } },
   },
   {
+    key: 'ok-robust-35',
+    label: '✓ 35 天超期·对批准延长稳健（应全绿）',
+    expectedOverall: 'verified',
+    hint: '核验器自动把三值候选补齐为完整三值域：35 天无论是否批准延长都超期，真全域检验通过（未靠窄候选刷绿）。',
+    modelId: PRESET_MODEL_ID,
+    fields: {
+      ...baseOverdueFields(),
+      paramRaws: { 0: '35', 1: 'negated' },
+      expectedSel: 'established',
+      evidenceRaws: { 0: '自受理之日起已办理三十五个工作日' },
+      materialText: '虚构案件记录：自受理之日起已办理三十五个工作日，未提供延长批准材料。',
+      robOn: true,
+      robArg: 1,
+      robCands: 'negated',
+    },
+  },
+  {
     key: 'bad-robustness',
     label: '✗ 漏查「批准延长」稳健性反例（应打回）',
     expectedOverall: 'rejected',
@@ -240,6 +257,27 @@ export async function buildFormVerifyRequest(
   if (fields.materialText.trim()) req.caseMaterials = [{ id: 'material-1', title: '卷宗材料', text: fields.materialText }];
   return req;
 }
+
+export const ANSWER_PRESETS = [
+  {
+    key: 'ok',
+    label: '✓ 只含真实原文引用（应全绿）',
+    expectedOverall: 'verified',
+    text: '法条原文：“行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定” “未经公布的，不得作为行政处罚的依据”。',
+  },
+  {
+    key: 'fake-quote',
+    label: '✗ 编造法条引文（应打回 rejected）',
+    expectedOverall: 'rejected',
+    text: '行政机关这样做违法，因为法律规定：“所有行政许可申请一律应当在十分钟内当场办结，不得收取任何费用”。',
+  },
+  {
+    key: 'unverified-claim',
+    label: '⚠ 引文真但夹带未核结论（只给 partial）',
+    expectedOverall: 'partial',
+    text: '条文规定：“行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定”。因此本案行政机关一定构成违法，法院应当判决赔偿申请人五十万元。',
+  },
+] as const;
 
 export type JsonPresetKind = 'ok' | 'bad-model' | 'bad-quote';
 

@@ -3,11 +3,12 @@
 > **早期预览版（Early Preview）与 Source-Available 声明（请务必先读）**
 > - 本仓库以**源码可见（Source-Available）**方式公开，许可证为 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，非 OSI 定义的开源许可证），版权 `Copyright (c) 2026 King-ty`，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
 > - 当前为早期预览版本，功能与核验范围有明确边界：
->   1. **模型真值核验**当前只接入 **4 部法律、28 个**逐字核对通过的 Lean 模型；其他法律问题暂不在模型真值计算范围内。
->   2. **法条引文核验**覆盖 `config/upstream.json` 锁定的 **23 个语料文件**（带 `SHA-256` 核对）；未命中的含义是「未命中当前锁定语料」，不等于全世界不存在该法条。
->   3. **证据锚点核验**目前只验证「摘录是否逐字出现在所给卷宗材料里」，**不判断摘录与该事实参数的语义关联强弱，也不代替证据法律效力判断**（这是已知限制，后续版本改进）。
->   4. **稳健性核验**以请求中给定的 `vary` 候选取值集合为准：`pass-exhaustive` 仅表示该指定集合内全组合一致，不代表整个数学定义域稳健；候选集若由被测方自选且很窄，结论适用范围也窄。
->   5. 本工具不替代律师、法官或立法审查人员的专业判断，所有结果仅作辅助核查线索，不构成正式法律意见。
+>   1. **模型真值核验**当前只接入 **4 部法律、28 个**逐字核对通过的 Lean 模型；其他法律问题暂不能做原版模型真值比对。
+>   2. **法条引文核验**已覆盖上游**全量锁定语料分包**（`corpus-registry.json` 所列 400+ 部法律/规范实体、2 万余个语料文件，逐文件哈希核对），支持中文法名/简称与中文条号（如「《劳动合同法》第十条」）；未命中的含义是「未命中锁定语料」，不等于全世界不存在该表述。
+>   3. **证据锚点核验（已做抗刷绿分级）**：只有「摘录逐字在卷宗中存在，且**数值参数的数值在摘录数字（含中文数字）中出现**」才计 `pass`；只找到原文但数值不符、未含数值或属三值/结构参数的，一律记 `partial`（弱关联）而非强通过。语义关联与证据法律效力仍需人工判断。
+>   4. **稳健性核验（防窄域刷分）**：三值参数由核验器**自动补齐完整三值域**，全部组合真跑一致才给 `pass-exhaustive`；数值参数的有限候选点集即便全部一致也只记 `partial`（数值域非有限集合），找到反例直接 `fail`。
+>   5. **整段自然语言回答核验（防选择性提交）**：支持直接把 Agent 回答原文交给验证器自动挑引文核对，并启发式列出未机器核验的法律结论句；只要还有未机器核验的结论句，`overall` 最高只能为 `partial`（未核句数为启发式估算）。
+>   6. 本工具不替代律师、法官或立法审查人员的专业判断，所有结果仅作辅助核查线索，不构成正式法律意见。
 > - 历史沿用的 JSON 协议标识（`format: "rule-sandbox"`、`"rule-sandbox-verify"`）为保持数据兼容**不随项目改名而变更**。
 
 两条核心能力，共享同一套上游 `lean-cn-law` 真实 Lean 法律模型底座（本地运行，不调用外部大模型）：
@@ -84,11 +85,11 @@ npm run test:e2e         # Playwright 端到端测试
 
 前置准备：执行 `npm run fetch:artifacts`（自动下载锁定 Release 里的模型数据、锁定语料包 `corpus-bundle.json` 和 `.wasm` 模型模块，SHA-256 校验），或自行构建。**核验运行端在 Node 里直接调用交叉编译好的 `.wasm` 模型，不需要安装 Lean，也不联网、不调用大模型。**
 
-四类核验项（请求 JSON 的 `format` 固定为 `"rule-sandbox-verify"`）：
-- **法条引文与版次**：引文去空白后逐字命中锁定语料文件（条号/版次显式标注时也核对），防编造或张冠李戴。
+四类核验项（请求 JSON 的 `format` 固定为 `"rule-sandbox-verify"`；引文条目支持 `text` 配 `citation: "《劳动合同法》第十条"` 或 `lawTitle` + `article`（支持中文数字条号））：
+- **法条引文与版次**：全语料分包按需/全库检索逐字匹配，核对条号（含整法文件内定位真实所属条号）与版次，防编造或张冠李戴。
 - **模型真值**：把 Agent 给的参数代入原版模型真算，比对 `expectedResult`（完整输出）或 `expectedConclusion`（三值结论）。
-- **卷宗证据锚点**：每个事实参数的 `evidence` 摘录（去空白 ≥6 字）必须逐字存在于 `caseMaterials` 原文里，防编造卷宗原话；缺材料标 `skipped`。
-- **稳健性反例**：在 `vary` 参数取值集合内搜索能否找到模型输出不同的反例；全组合测完一致才标 `pass-exhaustive`，抽样未穷尽只标 `partial`。
+- **卷宗证据锚点（抗刷绿）**：原文逐字存在且数值参数的数值在摘录数字中出现才记 `pass`；其它仅原文存在的记 `partial`；找不到原文或摘录过短（去空白 <6 字）记 `fail`。
+- **稳健性反例（防窄域）**：三值参数自动补齐全三值域全测一致才 `pass-exhaustive`；数值有限点集记 `partial`；找到反例记 `fail`。
 
 报告三态：`verified`（所有提交项均通过）、`partial`（有未核验或抽样项，不得表述为全部证实）、`rejected`（有未通过项，读 `feedbackForAgent` 修正）。重试由调用方 Agent 自行决定，验证器不做自动重试循环。
 
@@ -101,6 +102,8 @@ npm run verify:claim -- spec <modelId> --compact
 npm run verify:claim -- run <modelId> '[25,"negated"]' --compact
 npm run verify:claim -- verify skills/legal-verifier/examples/claim.example.json --compact
 # 也支持管道标准输入：cat claim.json | npm run verify:claim -- --stdin --compact
+# 整段自然语言回答直接核验（不用组装 JSON）：
+cat agent-answer.txt | npm run verify:claim -- verify-text --stdin --compact
 ```
 
 CLI 退出码：`0` = 报告为 `verified` 或 `partial`；`1` = 报告为 `rejected`（正常核验打回，stdout 里有完整报告）；`2` = 请求 JSON/schema 格式错误或缺构建产物。
@@ -123,7 +126,7 @@ CLI 退出码：`0` = 报告为 `verified` 或 `partial`；`1` = 报告为 `reje
 }
 ```
 
-提供 4 个工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_verify_claim`。
+提供 5 个工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_verify_claim`（结构化核验）、`legal_verify_answer_text`（整段自然语言回答核验，适合 Agent 回复用户前自检）。
 
 ### 3) Agent Skill（SKILL.md）
 
@@ -132,7 +135,8 @@ CLI 退出码：`0` = 报告为 `verified` 或 `partial`；`1` = 报告为 `reje
 
 ### 4) Web 网页「判断核验」标签页（打字即可，也可粘 JSON）
 
-保留原有模型库、对撞工作台、报告页不变，顶部新增「判断核验」页：
+保留原有模型库、对撞工作台、报告页不变，顶部有「判断核验」页：
+- **整段回答核验（默认首页）**：直接粘贴/打字一整段断案回答核验，展示未机器核验结论句预览与一键测试预设。
 - **打字填表核验**：下拉选模型、数字框输参数、点选结论、贴卷宗原文与证据摘录，不写 JSON。
 - **法条打字速查**：直接打字一句话实时核对原文，差异字符高亮。
 - **段落自动挑引文**：输入一段中文分析，本地规则自动挑出疑似法条引用核对。

@@ -11,6 +11,8 @@ export interface CaseMaterial {
 export interface QuoteInput {
   text: string;
   lawId?: string;
+  lawTitle?: string;
+  citation?: string;
   article?: string;
   edition?: string;
 }
@@ -65,14 +67,26 @@ export interface CorpusBundle {
   files: CorpusFileEntry[];
 }
 
+export type QuoteFailReason =
+  | 'not-found-in-locked-corpus'
+  | 'not-found-in-law'
+  | 'law-not-in-corpus'
+  | 'ambiguous-law-name'
+  | 'law-mismatch'
+  | 'article-mismatch'
+  | 'edition-mismatch';
+
 export interface QuoteReportItem {
   text: string;
   status: 'pass' | 'fail';
-  reason?: 'not-found-in-locked-corpus' | 'law-mismatch' | 'article-mismatch' | 'edition-mismatch';
+  reason?: QuoteFailReason;
   matchedFile?: string;
   matchedLawId?: string;
+  matchedLawTitle?: string;
   matchedArticle?: string;
+  matchedEdition?: string;
   expectedTextForTarget?: string;
+  candidates?: string[];
   message: string;
 }
 
@@ -88,13 +102,22 @@ export interface ModelReportItem {
   message: string;
 }
 
+export type AnchorStrength =
+  | 'value-matched'
+  | 'text-present-only'
+  | 'no-number-in-excerpt'
+  | 'number-mismatch';
+
 export interface EvidenceReportItem {
   modelId: string;
   argIndex: number;
-  status: 'pass' | 'fail' | 'skipped';
+  status: 'pass' | 'fail' | 'skipped' | 'partial';
   excerpt: string;
   materialId?: string;
   matchedMaterialId?: string;
+  foundInMaterial?: boolean;
+  anchorStrength?: AnchorStrength;
+  numbersFound?: number[];
   message: string;
 }
 
@@ -104,6 +127,8 @@ export interface RobustnessReportItem {
   testedCount: number;
   totalCount: number;
   exhaustive: boolean;
+  effectiveCandidates?: Record<string, JsonValue[]>;
+  verifierExpanded?: boolean;
   counterexample?: { args: JsonValue[]; actualResult: JsonValue };
   message: string;
 }
@@ -113,6 +138,15 @@ export interface TemporalWarning {
   modelId: string;
   edition?: string;
   message: string;
+}
+
+export interface AnswerSummary {
+  sourceKind: 'answer-text';
+  detectedQuoteCount: number;
+  verifiedQuoteCount: number;
+  failedQuoteCount: number;
+  estimatedUnverifiedClaimSentences: number;
+  unverifiedClaimSentencesPreview: string[];
 }
 
 export interface VerifyReport {
@@ -127,6 +161,7 @@ export interface VerifyReport {
   modelChecks: ModelReportItem[];
   evidenceChecks: EvidenceReportItem[];
   robustnessChecks: RobustnessReportItem[];
+  answerSummary?: AnswerSummary;
   feedbackForAgent: string[];
   boundaryNotes: string[];
 }

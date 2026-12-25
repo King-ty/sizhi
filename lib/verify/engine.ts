@@ -2,21 +2,23 @@ import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelBridge } from '../bridge/types.ts';
 import { defaultExtractForSpec, extractModelConclusion, type ResultExtract } from '../collide/mapping.ts';
 import type { Tri } from '../ir/types.ts';
+import type { CorpusPackResolver } from './citation.ts';
+import { extractNumbersFromText } from './numbers.ts';
+import { runQuoteChecks } from './quote-check.ts';
 import { normWs } from './text.ts';
 import type {
   CaseMaterial,
+  CorpusBundle,
   EvidenceReportItem,
   ModelClaimInput,
   ModelReportItem,
   QuoteInput,
-  QuoteReportItem,
   RobustnessInput,
   RobustnessReportItem,
   RobustnessVary,
   TemporalWarning,
   VerifyClaimRequest,
   VerifyReport,
-  CorpusBundle,
 } from './types.ts';
 
 const MIN_EXCERPT_NORM_LEN = 6;
@@ -79,6 +81,8 @@ export function validateVerifyRequest(raw: unknown): VerifyClaimRequest {
       return {
         text: q.text,
         lawId: typeof q.lawId === 'string' ? q.lawId : undefined,
+        lawTitle: typeof q.lawTitle === 'string' ? q.lawTitle : undefined,
+        citation: typeof q.citation === 'string' ? q.citation : undefined,
         article: typeof q.article === 'string' || typeof q.article === 'number' ? String(q.article) : undefined,
         edition: typeof q.edition === 'string' ? q.edition : undefined,
       };
@@ -91,10 +95,7 @@ export function validateVerifyRequest(raw: unknown): VerifyClaimRequest {
       if (!isObj(c) || typeof c.modelId !== 'string' || !Array.isArray(c.args)) {
         throw new Error(`claims[${i}] 必须含字符串 modelId 与数组 args`);
       }
-      const item: ModelClaimInput = {
-        modelId: c.modelId,
-        args: c.args as JsonValue[],
-      };
+      const item: ModelClaimInput = { modelId: c.modelId, args: c.args as JsonValue[] };
       if (c.expectedResult !== undefined) item.expectedResult = c.expectedResult as JsonValue;
       if (c.expectedConclusion !== undefined) {
         if (!isTriStr(c.expectedConclusion)) throw new Error(`claims[${i}].expectedConclusion 必须是三值字符串`);
@@ -158,6 +159,7 @@ export function validateVerifyRequest(raw: unknown): VerifyClaimRequest {
 export interface VerifyDeps {
   bridge: ModelBridge;
   corpus: CorpusBundle;
+  corpusResolver?: CorpusPackResolver;
   upstreamCommit?: string;
 }
 
@@ -177,16 +179,29 @@ function cartesianLimited<T>(domains: T[][], limit: number): T[][] {
   return combos;
 }
 
-function normArt(s: string | undefined): string | undefined {
-  if (!s) return undefined;
-  const base = s.split(/[_.]/)[0];
-  return /^\d+$/.test(base) ? String(Number(base)) : s;
+function inferParamKind(spec: import('../bridge/types.ts').ModelSpec | null, argIndex: number, sample: JsonValue): string {
+  const pk = spec?.params.find((p) => p.index === argIndex)?.kind;
+  if (pk) return pk;
+  if (sample === null) return 'option-int';
+  if (isTriStr(sample)) return 'tri';
+  if (typeof sample === 'number') return 'int';
+  return 'other';
+}
+
+function dedupeJson(arr: readonly JsonValue[]): JsonValue[] {
+  const seen = new Set<string>();
+  const out: JsonValue[] = [];
+  for (const v of arr) {
+    const k = canonicalKey(v);
+    if (!seen.has(k)) { seen.add(k); out.push(v); }
+  }
+  return out;
 }
 
 export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<VerifyReport> {
   const req = validateVerifyRequest(rawReq);
-  const { bridge, corpus } = deps;
-  const upstreamCommit = deps.upstreamCommit || corpus.upstreamCommit || 'unknown';
+  const { bridge } = deps;
+  const upstreamCommit = deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown';
 
   const counts = { pass: 0, fail: 0, skipped: 0, partial: 0 };
   const bump = (k: keyof typeof counts, n = 1) => { counts[k] += n; };
@@ -194,109 +209,13 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
   const temporalWarnings: TemporalWarning[] = [];
   const caseDateNorm = req.caseDate ? normalizeCaseDate(req.caseDate) : undefined;
 
-  // 1. Statute quote checks against SHA-256-verified locked corpus files.
-  const quoteChecks: QuoteReportItem[] = [];
-  for (const q of req.quotes || []) {
-    const nq = normWs(q.text);
-    const hit = nq.length > 0 ? corpus.files.find((f) => normWs(f.text).includes(nq)) : undefined;
-    if (!hit) {
-      const targetFile = q.lawId
-        ? corpus.files.find((f) => f.lawId === q.lawId && normArt(f.article) === normArt(q.article))
-        : undefined;
-      const item: QuoteReportItem = {
-        text: q.text,
-        status: 'fail',
-        reason: 'not-found-in-locked-corpus',
-        expectedTextForTarget: targetFile?.text,
-        message: `引文未在 ${corpus.files.length} 个锁定语料文件中逐字命中`,
-      };
-      quoteChecks.push(item);
-      bump('fail');
-      feedback.push(
-        `法条引文未逐字命中锁定语料：「${q.text.slice(0, 50)}」。` +
-          (targetFile ? `对应条文锁定原文为：「${targetFile.text.trim()}」，请据此修正或明确改写为自己的转述（不要冒充原文）。` : '请改用已锁定语料范围内的逐字条文，或先通过模型库核对 quote。'),
-      );
-      continue;
-    }
+  // 1. Quote checks (legacy fast-only mode keeps legacy fail/skip behavior without resolver).
+  const qRes = await runQuoteChecks(req.quotes || [], deps);
+  for (const f of qRes.feedback) feedback.push(f);
+  bump('pass', qRes.passCount);
+  bump('fail', qRes.failCount);
 
-    if (q.lawId && hit.lawId && q.lawId !== hit.lawId) {
-      const item: QuoteReportItem = {
-        text: q.text,
-        status: 'fail',
-        reason: 'law-mismatch',
-        matchedFile: hit.file,
-        matchedLawId: hit.lawId,
-        matchedArticle: hit.article,
-        message: `引文实际出自语料文件 ${hit.file}，与标注 lawId=${q.lawId} 不符`,
-      };
-      quoteChecks.push(item);
-      bump('fail');
-      feedback.push(`引文法律名称/编号张冠李戴：这段原文实际来自 ${hit.file}（${hit.lawId}），不是标注的 ${q.lawId}。`);
-      continue;
-    }
-
-    if (q.article !== undefined && hit.article !== undefined && normArt(q.article) !== normArt(hit.article)) {
-      const item: QuoteReportItem = {
-        text: q.text,
-        status: 'fail',
-        reason: 'article-mismatch',
-        matchedFile: hit.file,
-        matchedLawId: hit.lawId,
-        matchedArticle: hit.article,
-        message: `引文实际命中第 ${hit.article} 条语料，而非标注的第 ${q.article} 条`,
-      };
-      quoteChecks.push(item);
-      bump('fail');
-      feedback.push(`引文条号标注错误：这段原文实际出自第 ${hit.article} 条（${hit.file}），你标注为第 ${q.article} 条。`);
-      continue;
-    }
-
-    // Optional edition comparison via model spec anchored to the same source file.
-    let editionFail = false;
-    if (q.edition !== undefined) {
-      // Find a model whose quoteSourceFile is this file to compare edition.
-      try {
-        const specs = await bridge.listModels();
-        for (const s of specs) {
-          const spec = await bridge.getModelSpec(s.id);
-          if (spec.quoteSourceFile === hit.file) {
-            if (spec.edition && q.edition !== spec.edition) {
-              editionFail = true;
-              const item: QuoteReportItem = {
-                text: q.text,
-                status: 'fail',
-                reason: 'edition-mismatch',
-                matchedFile: hit.file,
-                matchedLawId: hit.lawId,
-                matchedArticle: hit.article,
-                message: `声明版次 ${q.edition} 与模型语料版次 ${spec.edition} 不一致`,
-              };
-              quoteChecks.push(item);
-              bump('fail');
-              feedback.push(`条文版次不符：你标注版次 ${q.edition}，当前锁定模型对应版次为 ${spec.edition}（文件 ${hit.file}）。`);
-            }
-            break;
-          }
-        }
-      } catch {
-        // Edition check best-effort when model list unavailable.
-      }
-    }
-    if (editionFail) continue;
-
-    const item: QuoteReportItem = {
-      text: q.text,
-      status: 'pass',
-      matchedFile: hit.file,
-      matchedLawId: hit.lawId,
-      matchedArticle: hit.article,
-      message: `逐字命中锁定语料 ${hit.file}（SHA-256 ${hit.sha256.slice(0, 12)}…）`,
-    };
-    quoteChecks.push(item);
-    bump('pass');
-  }
-
-  // 2. Model truth, 3. evidence anchors, 4. robustness counterexample checks.
+  // 2-4. Model truth, evidence anchors, robustness checks.
   const modelChecks: ModelReportItem[] = [];
   const evidenceChecks: EvidenceReportItem[] = [];
   const robustnessChecks: RobustnessReportItem[] = [];
@@ -309,7 +228,6 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
     } catch {
       spec = null;
     }
-
     if (spec) checkedModelsForTemporal.add(spec.id);
 
     const r = await bridge.run(claim.modelId, claim.args);
@@ -332,10 +250,8 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
       feedback.push(`模型 ${claim.modelId} 本次未算出真值（${item.message}）。若使用预计算引擎超出覆盖，请改用 WASM 现场直调或调整参数。`);
     } else if (hasExpectation) {
       const failures: string[] = [];
-      if (claim.expectedResult !== undefined) {
-        if (canonicalKey(r.result!) !== canonicalKey(claim.expectedResult)) {
-          failures.push(`完整输出声称 ${JSON.stringify(claim.expectedResult)}，模型实际返回 ${JSON.stringify(r.result)}`);
-        }
+      if (claim.expectedResult !== undefined && canonicalKey(r.result!) !== canonicalKey(claim.expectedResult)) {
+        failures.push(`完整输出声称 ${JSON.stringify(claim.expectedResult)}，模型实际返回 ${JSON.stringify(r.result)}`);
       }
       if (claim.expectedConclusion !== undefined) {
         const extract = claim.resultExtract || (spec ? defaultExtractForSpec(spec) : { kind: 'direct' as const });
@@ -362,7 +278,7 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
     }
     modelChecks.push(item);
 
-    // Evidence anchors
+    // Evidence anchors: anti-gaming rules (only value-matched numeric anchors count as strong pass).
     for (const ev of claim.evidence || []) {
       const evItem: EvidenceReportItem = {
         modelId: claim.modelId,
@@ -383,6 +299,7 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
       }
       if (ne.length < MIN_EXCERPT_NORM_LEN) {
         evItem.status = 'fail';
+        evItem.foundInMaterial = false;
         evItem.message = `证据摘录去空白后不足 ${MIN_EXCERPT_NORM_LEN} 字，不能作为有效锚点`;
         bump('fail');
         feedback.push(`模型 ${claim.modelId} 参数 #${ev.argIndex + 1} 的证据摘录过短：「${ev.excerpt}」。请摘录卷宗中连续完整的原文语句。`);
@@ -392,6 +309,7 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
       const candidates = ev.materialId ? mats.filter((m) => m.id === ev.materialId) : mats;
       if (ev.materialId && candidates.length === 0) {
         evItem.status = 'fail';
+        evItem.foundInMaterial = false;
         evItem.message = `caseMaterials 中不存在 id=${ev.materialId} 的材料`;
         bump('fail');
         feedback.push(`证据材料编号不存在：caseMaterials 中没有 id=${ev.materialId}。`);
@@ -399,39 +317,107 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
         continue;
       }
       const found = candidates.find((m) => normWs(m.text).includes(ne));
-      if (found) {
-        evItem.status = 'pass';
-        evItem.matchedMaterialId = found.id;
-        evItem.message = `证据摘录逐字命中卷宗材料「${found.title || found.id}」`;
-        bump('pass');
-      } else {
+      if (!found) {
         evItem.status = 'fail';
+        evItem.foundInMaterial = false;
         evItem.message = '证据摘录未在对应卷宗原文中逐字找到（可能系改写或编造）';
         bump('fail');
-        feedback.push(`证据锚点未命中（模型 ${claim.modelId} 参数 #${ev.argIndex + 1}）：摘录「${ev.excerpt}」在所给卷宗原文中找不到。请改为卷宗连续原文，或将该参数改为 undetermined / null（未定/待查）。`);
+        feedback.push(`证据锚点未命中（模型 ${claim.modelId} 参数 #${ev.argIndex + 1}）：摘录「${ev.excerpt}」在所给卷宗原文中找不到。请改为卷宗连续原文，或将该参数标为 undetermined / null（未定/待查）。`);
+        evidenceChecks.push(evItem);
+        continue;
+      }
+
+      evItem.foundInMaterial = true;
+      evItem.matchedMaterialId = found.id;
+      const argVal = claim.args[ev.argIndex];
+      if (typeof argVal === 'number' && Number.isFinite(argVal)) {
+        const nums = extractNumbersFromText(ev.excerpt);
+        evItem.numbersFound = nums;
+        if (nums.includes(argVal)) {
+          evItem.status = 'pass';
+          evItem.anchorStrength = 'value-matched';
+          evItem.message = `证据原文在材料中命中，且摘录数值包含该参数值（${argVal}）`;
+          bump('pass');
+        } else if (nums.length === 0) {
+          evItem.status = 'partial';
+          evItem.anchorStrength = 'no-number-in-excerpt';
+          evItem.message = `原文已在材料中定位，但摘录未含数字参数值 ${argVal}，无法机器确认关联（记 partial，不计入全绿）`;
+          bump('partial');
+          feedback.push(`证据锚点为弱关联（参数 #${ev.argIndex + 1}）：原文存在于卷宗，但摘录中未出现该参数数值 ${argVal}，本项按 partial 处理。请摘录直接载明该数值的句子。`);
+        } else {
+          evItem.status = 'partial';
+          evItem.anchorStrength = 'number-mismatch';
+          evItem.message = `原文已在材料中定位，但摘录数字 [${nums.join(', ')}] 与该参数值 ${argVal} 均不一致（记 partial）`;
+          bump('partial');
+          feedback.push(`证据数值不符（参数 #${ev.argIndex + 1}）：参数值为 ${argVal}，但所附摘录中的数字为 [${nums.join(', ')}]。原文虽存在但不能据此确认该数值参数，请核对摘录或参数值。`);
+        }
+      } else {
+        evItem.status = 'partial';
+        evItem.anchorStrength = 'text-present-only';
+        evItem.message = `原文已在材料中定位，但非数值参数（${JSON.stringify(argVal)}）与摘录的语义关联未机器核验（记 partial，不计入全绿）`;
+        bump('partial');
+        feedback.push(`证据锚点仅完成原文定位（参数 #${ev.argIndex + 1}，参数值 ${JSON.stringify(argVal)}）：文字确实在卷宗里，但机器未核验这句话是否支持该三值/结构判断，按 partial 记录（不刷成强通过）。`);
       }
       evidenceChecks.push(evItem);
     }
 
-    // Robustness search via real model execution
+    // Robustness via real model execution (tri params expanded to full 3-value domain; numeric sets are samples).
     if (claim.robustness) {
       const rb: RobustnessInput = claim.robustness;
-      const domains = rb.vary.map((v) => v.candidates);
-      let totalCount = 1;
-      for (const d of domains) totalCount *= d.length;
-      const maxCombos = Math.min(rb.maxCombos ?? DEFAULT_MAX_COMBOS, HARD_MAX_COMBOS);
-      const combos = cartesianLimited(domains, maxCombos);
       const rbItem: RobustnessReportItem = {
         modelId: claim.modelId,
-        status: 'pass-exhaustive',
+        status: 'partial',
         testedCount: 0,
-        totalCount,
-        exhaustive: totalCount <= maxCombos,
+        totalCount: 0,
+        exhaustive: false,
         message: '',
       };
+      if (rb.vary.length === 0) {
+        rbItem.message = 'robustness.vary 为空，单点重复不构成稳健性对照检验（不计通过）';
+        bump('partial');
+        feedback.push(`稳健性检验无效（${claim.modelId}）：vary 为空数组，请指定要变动的参数与对照取值。`);
+        robustnessChecks.push(rbItem);
+        continue;
+      }
+
+      let verifierExpanded = false;
+      let allTri = true;
+      const effVary: { argIndex: number; kind: string; candidates: JsonValue[] }[] = [];
+      for (const v of rb.vary) {
+        const kind = inferParamKind(spec, v.argIndex, claim.args[v.argIndex] ?? null);
+        if (kind === 'tri') {
+          effVary.push({ argIndex: v.argIndex, kind, candidates: ['negated', 'undetermined', 'established'] });
+          const userSet = new Set(v.candidates.map((x) => canonicalKey(x)));
+          if (userSet.size !== 3 || !['negated', 'undetermined', 'established'].every((t) => userSet.has(canonicalKey(t)))) {
+            verifierExpanded = true;
+          }
+        } else {
+          allTri = false;
+          effVary.push({ argIndex: v.argIndex, kind, candidates: dedupeJson(v.candidates) });
+        }
+      }
+      rbItem.verifierExpanded = verifierExpanded || undefined;
+      rbItem.effectiveCandidates = Object.fromEntries(effVary.map((v) => [String(v.argIndex), v.candidates]));
+
+      const insufficient = effVary.some((v) => v.kind !== 'tri' && v.candidates.length < 2);
+      if (insufficient) {
+        rbItem.message = '存在候选取值去重后不足 2 个的非三值参数，不构成有效对照检验（不计通过）';
+        bump('partial');
+        feedback.push(`稳健性候选集过窄（${claim.modelId}）：请为非三值参数提供至少 2 个不同候选取值做对照，或直接做穷举。`);
+        robustnessChecks.push(rbItem);
+        continue;
+      }
+
+      const domains = effVary.map((v) => v.candidates);
+      let totalCount = 1;
+      for (const d of domains) totalCount *= d.length;
+      rbItem.totalCount = totalCount;
+      const maxCombos = Math.min(rb.maxCombos ?? DEFAULT_MAX_COMBOS, HARD_MAX_COMBOS);
+      const combos = cartesianLimited(domains, maxCombos);
+
       for (const vals of combos) {
         const trialArgs = [...claim.args];
-        rb.vary.forEach((v, vi) => { trialArgs[v.argIndex] = vals[vi]; });
+        effVary.forEach((v, vi) => { trialArgs[v.argIndex] = vals[vi]; });
         const rr = await bridge.run(claim.modelId, trialArgs);
         if (rr.status !== 'ok' || rr.result === undefined) {
           rbItem.status = 'skipped';
@@ -450,22 +436,30 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
           break;
         }
       }
-      if (rbItem.status === 'pass-exhaustive') {
-        if (rbItem.exhaustive) {
-          rbItem.message = `对指定 vary 取值集合的全部 ${rbItem.totalCount} 组组合均真跑原版模型，结果与声称一致`;
+
+      if (rbItem.testedCount === totalCount && rbItem.status !== 'fail' && rbItem.status !== 'skipped') {
+        if (allTri) {
+          rbItem.status = 'pass-exhaustive';
+          rbItem.exhaustive = true;
+          rbItem.message = `三值参数已由核验器按完整三值域检验：全部 ${totalCount} 组组合真跑原版模型结果一致`;
           bump('pass');
         } else {
           rbItem.status = 'partial';
-          rbItem.message = `已达单次组合上限 ${maxCombos}（总组合 ${totalCount}），抽样测试 ${rbItem.testedCount} 组未找到反例（非全域证明）`;
+          rbItem.exhaustive = false;
+          rbItem.message = `所列 ${totalCount} 组候选取值真跑模型结果均一致，但包含数值/非三值参数，有限点集通过不等于全域稳健（记 partial）`;
           bump('partial');
-          feedback.push(`稳健性核验仅完成抽样（${claim.modelId}）：测试 ${rbItem.testedCount}/${totalCount} 组未发现反例，仍非全域稳健证明；如需全检请缩小 vary 候选集。`);
+          feedback.push(`稳健性为有限点集通过（${claim.modelId}）：所给候选组合均已验证一致，但数值域无有限全集，不计入全绿 verified。`);
         }
+      } else if (rbItem.status !== 'fail' && rbItem.status !== 'skipped') {
+        rbItem.status = 'partial';
+        rbItem.message = `已达单次组合上限 ${maxCombos}（总组合 ${totalCount}），抽样测试 ${rbItem.testedCount} 组未找到反例（非全域证明）`;
+        bump('partial');
+        feedback.push(`稳健性核验仅完成抽样（${claim.modelId}）：测试 ${rbItem.testedCount}/${totalCount} 组未发现反例，仍非全域稳健证明；如需全检请缩小 vary 候选集。`);
       }
       robustnessChecks.push(rbItem);
     }
   }
 
-  // Temporal warnings: caseDate earlier than model edition date (advisory, not automatic fail).
   if (caseDateNorm) {
     for (const mid of checkedModelsForTemporal) {
       try {
@@ -482,7 +476,7 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
           }
         }
       } catch {
-        // Spec lookup best-effort for advisory warnings.
+        // Best-effort advisory.
       }
     }
   }
@@ -497,17 +491,21 @@ export async function verifyClaim(rawReq: unknown, deps: VerifyDeps): Promise<Ve
     upstreamCommit,
     overall,
     counts,
-    corpusScope: { lockedFileCount: corpus.files.length, upstreamCommit },
+    corpusScope: {
+      lockedFileCount: deps.corpusResolver ? deps.corpusResolver.registry.laws.length : deps.corpus.files.length,
+      upstreamCommit,
+    },
     temporalWarnings,
-    quoteChecks,
+    quoteChecks: qRes.items,
     modelChecks,
     evidenceChecks,
     robustnessChecks,
     feedbackForAgent: feedback,
     boundaryNotes: [
       '本核验只证明与已接入 Lean 模型及锁定语料的逻辑/文本一致性，不证明模型与法条现实语义完全等价。',
-      '证据锚点通过仅表示摘录逐字存在于所给材料中，不代表该证据在法律上足以证明该事实（证明力仍需律师/司法人员判断）。',
-      '标为 partial/skipped 的检查不计入通过：未提供材料、超出引擎覆盖或抽样未穷举均不能表述为「已证明无问题」。',
+      '证据锚点只有「原文存在且数值参数值在摘录中匹配」才计 pass；仅找到无关原文或未核对语义关联的摘录一律记 partial。',
+      '稳健性 pass-exhaustive 仅限三值参数完整三值域（核验器自动补齐）；数值参数有限候选集通过只记 partial，不代表全域无反例。',
+      '标为 partial/skipped 的检查不计入通过；本工具不替代律师或司法人员的证据效力与法律适用判断。',
     ],
   };
 }

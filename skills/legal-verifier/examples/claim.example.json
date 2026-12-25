@@ -4,35 +4,33 @@
   "caseMaterials": [
     {
       "id": "doc-accept-01",
-      "title": "虚构行政许可受理回执",
-      "text": "本机关于2024年4月1日依法受理某企业提交的虚构行政许可申请，自受理之日起开始计算办理期限。截至核查日未经本行政机关负责人批准延长办理期限，亦未当场作出行政许可决定。"
+      "title": "虚构行政许可办理记录",
+      "text": "本机关于2024年4月1日受理某企业提交的虚构行政许可申请，自受理之日起至核查日已办理三十五个工作日，未提供本行政机关负责人批准延长的材料。"
     }
   ],
   "quotes": [
     {
-      "text": "行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定",
-      "lawId": "cn_04_043",
-      "article": "42",
-      "edition": "2019-04-23"
+      "citation": "《行政许可法》第四十二条",
+      "text": "行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定"
     }
   ],
   "claims": [
     {
       "modelId": "CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit",
-      "args": [25, "negated"],
+      "args": [35, "negated"],
       "expectedConclusion": "established",
       "evidence": [
         {
           "argIndex": 0,
-          "excerpt": "截至核查日未经本行政机关负责人批准延长办理期限"
+          "excerpt": "已办理三十五个工作日"
         }
       ],
       "robustness": {
         "expectedResult": "established",
         "vary": [
           {
-            "argIndex": 0,
-            "candidates": [21, 25, 30]
+            "argIndex": 1,
+            "candidates": ["negated"]
           }
         ],
         "maxCombos": 100

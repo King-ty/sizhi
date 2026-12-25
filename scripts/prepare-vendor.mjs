@@ -16,6 +16,7 @@ const required = [
   'public/wasm-z3/z3_bridge.wasm',
   'public/model-data/manifest.json',
   'public/model-data/corpus-bundle.json',
+  'public/model-data/corpus-registry.json',
 ];
 
 const missingNow = () => required.filter((rel) => !fs.existsSync(path.join(root, rel)));

@@ -39,6 +39,7 @@ const builtArtifacts = [
   'dist-web/index.html',
   'dist-web/model-data/manifest.json',
   'dist-web/model-data/corpus-bundle.json',
+  'dist-web/model-data/corpus-registry.json',
   'dist-web/wasm/bridge_models.wasm',
   'dist-web/wasm/bridge_models.mjs',
   'dist-web/wasm-z3/z3_bridge.wasm',

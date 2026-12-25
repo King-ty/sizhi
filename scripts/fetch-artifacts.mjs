@@ -48,6 +48,7 @@ export async function fetchArtifacts(opts = {}) {
   const required = [
     'model-data/manifest.json',
     'model-data/corpus-bundle.json',
+    'model-data/corpus-registry.json',
     'wasm/bridge_models.wasm',
     'wasm-z3/z3_bridge.wasm',
   ];

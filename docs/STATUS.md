@@ -13,12 +13,13 @@
 - Z3 帮出题：单线程 Z3 WASM（官方 Z3 源码 `Z3_SINGLE_THREADED` + `Z3_POLLING_TIMER` 交叉编译，非共享内存）在 ES Web Worker 中运行，生成场景后经 `ModelBridge`（WASM 或预计算）真实执行上游模型做闭环对撞。
 - Core IR 与对撞核心：Kleene 三值求值、例外优先、参数与单位映射、结果提取、对撞批处理（可取消）、反例最小化与 Markdown/JSON 报告生成；草稿 `localStorage` 持久化与带 `format: "rule-sandbox"` 标识的 JSON 备份导入导出。
 - 本地隐私：无账号、无数据库、无服务端计算 API，所有草案数据只在浏览器本地处理；`localStorage` 不上传任何服务器；「判断核验」页的卷宗与打字输入只存页面内存。
-- Agent 判断核验（Skill / MCP / CLI / Web 四端共用 `lib/verify/engine.ts` 纯函数核心）：
-  - 四类核验：法条引文与版次（逐字命中 `SHA-256` 锁定语料包 `corpus-bundle.json`）、原版模型真值核对（默认在 Node/浏览器中通过 `bridge_models.wasm` 真跑原版模型）、卷宗证据原文锚点核对（≥6 字去空白逐字包含）、稳健性反例核验（指定 vary 参数集合内真跑模型找反例，全组合一致才标 `pass-exhaustive`）。
-  - CLI（`npm run verify:claim`）：实测退出码 `0`（verified/partial）、`1`（rejected）、`2`（请求非法），JSON 报告含 `feedbackForAgent`。
-  - MCP Server（`npm run mcp`）：基于官方 `@modelcontextprotocol/sdk` stdio 服务，4 个只读工具；已通过官方 SDK `Client` + `StdioClientTransport` 在 `node:test` 中真实握手、列出工具并完成通过与打回调用。
-  - Skill：`skills/legal-verifier/SKILL.md` + 全虚构示例 JSON（示例已纳入 `npm run verify` 实跑验证为 `verified`）。
-  - Web「判断核验」页：打字填表核验、法条打字速查（字符级 LCS 差异高亮）、中文段落自动挑引文核对、Agent JSON 粘贴/导入与一键复制修正反馈；全部跑在无后端 API 的纯静态服务器 e2e 下通过。
+- Agent 判断核验（Skill / MCP / CLI / Web 四端共用 `lib/verify/` 纯函数核心）：
+  - **引文与版次核验（已扩全语料）**：构建期逐文件核对上游 `source.json` `files_sha256` 与 `manifest.json` 哈希（fail-closed），打包 `corpus-registry.json` 与 400+ 按法律分包（覆盖全部非清单 README 语料 `.md` 文件）；支持中文法名/简称与中文条号（`citation` 或 `lawTitle` + `article`），含在整法单文件内定位引文真实所属条号防止错条误判通过。Node 端支持全库深度检索（约百毫秒级），Web 端按法律分包懒加载。
+  - **模型真值核验**：Node/浏览器调 `bridge_models.wasm` 原版模型真算（仍限 4 部法律 28 个模型）。
+  - **证据锚点抗刷绿**：仅「原文在卷宗逐字存在 + 数值参数值出现在摘录数字（含中文数字解析）中」计 `pass`；其它原文定位（含三值参数语义未核、数值不符/缺数字）一律 `partial`；未命中/过短 `fail`。
+  - **稳健性防窄域**：三值参数由核验器自动补全完整三值域，全部真跑一致才 `pass-exhaustive`；数值候选点集即便全过也只给 `partial`；找到反例立即 `fail`。
+  - **整段回答核验 `verifyAgentAnswer`（防选择性提交）**：直接接收自然语言回答原文，自动抽引文核验并用启发式列出未机器核验结论句；存在未核结论句或无引文时 `overall` 最高为 `partial`。
+  - 已实测：CLI `verify`/`verify-text`（stdin/文件、退出码 0/1/2）；MCP 5 个工具经官方 SDK `Client` stdio 真实调用；Web 含整段回答默认 Tab 与一键预设的 Playwright e2e 通过。
 
 ## 证据等级定义
 
@@ -31,4 +32,4 @@
 - 预计算模式下的含数值参数模型为「边界样本表」，超出表范围的输入在预计算模式下会被明确标记为未覆盖（不会编造输出）；切到 WASM 现场直调模式可对任意合法类型输入实时计算原版模型输出。
 - Z3 用于生成候选测试场景（求解器 `sat`/`unsat`），不翻译上游 Lean 函数体给 Z3；所有冲突结论都以真实模型执行结果为准，绝不把 Z3 的 `unsat` 称为「Lean 内核证明」或「无冲突证明」。
 - 本工具不证明「上游模型等于中文法律条文的意思」；上游模型未与原文建立机器绑定之处，结论仅作机器模型口径对照参考。法文到 Lean 的语义映射仍需领域专家审阅。
-- Agent 核验补充边界：证据锚点通过仅说明摘录存在于所给材料原文中，不代替证据证明力判断；核验覆盖范围限于当前已锁定的 23 个语料文件与 28 个接入模型，未锁定语料中的其他法条会如实判为「未在锁定语料命中」而非全局不存在；核验器不做自动重试，也不验证自然语言论证过程本身。
+- Agent 核验补充边界：引文核验覆盖上游全部打包语料 `.md` 文件（`corpus-registry.json` 与分包记录，哈希 fail-closed 核对）；但**模型真值计算只覆盖 4 部法律 28 个接入模型**；证据锚点的数值匹配只是字面一致性信号（例如排除同段其它数字干扰有限，仍不能证明语义因果）；「未核结论句数」为关键词启发式估算；核验器不做自动重试。

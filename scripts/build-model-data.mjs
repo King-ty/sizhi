@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { buildCorpusRegistry } from './build-corpus-packs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const elanBin = path.join(os.homedir(), '.elan', 'bin');
@@ -127,6 +128,23 @@ root = "GeneratedWrappers"
 srcDir = "src"
 `;
   fs.writeFileSync(path.join(lakeDir, 'lakefile.toml'), lakeToml, 'utf8');
+
+  // Drop stale lake-manifest.json when cached path dependencies point to a moved submodule directory.
+  const manifestPath = path.join(lakeDir, 'lake-manifest.json');
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const stale = (m.packages || []).some((pkg) => {
+        if (!pkg || pkg.type !== 'path' || typeof pkg.dir !== 'string') return false;
+        const resolved = path.resolve(lakeDir, pkg.dir);
+        const expectedPkgRoot = path.resolve(subRoot);
+        return pkg.name === 'CnLaw' && resolved !== expectedPkgRoot;
+      });
+      if (stale) fs.rmSync(manifestPath, { force: true });
+    } catch {
+      fs.rmSync(manifestPath, { force: true });
+    }
+  }
 
   const imports = modules.map((m) => `import ${m}`).join('\n');
   const modsLit = '[' + modules.map((m) => `"${m}"`).join(', ') + ']';
@@ -323,6 +341,9 @@ export function buildModelData(opts = {}) {
     upstreamCommit: cfg.commit,
     files: corpusFiles,
   }), 'utf8');
+
+  // Full-corpus registry and per-law packs (all corpus .md files hash-checked and packed for on-demand verification).
+  buildCorpusRegistry(subRoot, cfg, outDir);
 
   const manifestModels = selected.map((m) => {
     const copy = { ...m };

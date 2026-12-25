@@ -15,7 +15,9 @@ const specA = {
 };
 
 function fakeModelRun(days, ext) {
-  if (days === null || ext === 'undetermined') return 'undetermined';
+  if (days === null) return 'undetermined';
+  if (days > 60) return 'established';
+  if (ext === 'undetermined') return 'undetermined';
   const limit = ext === 'established' ? 60 : 45;
   return days > limit ? 'established' : 'negated';
 }
@@ -45,28 +47,29 @@ function makeDeps(overrides = {}) {
 const goodReq = () => ({
   format: 'rule-sandbox-verify',
   caseDate: '2024-05-01',
-  caseMaterials: [{ id: 'doc1', title: '虚构受理通知书', text: '本机关于 2024 年 3 月 1 日正式受理该许可申请，办理期限依法计算。' }],
+  caseMaterials: [{ id: 'doc1', title: '虚构办理记录', text: '本机关于4月1日受理申请，自受理之日起已办理六十五个工作日，记录附卷。' }],
   quotes: [{ text: '办理时间不得超过四十五日', lawId: 'cn_x', article: '42', edition: '2021-07-15' }],
   claims: [{
     modelId: 'm.time',
-    args: [50, 'negated'],
+    args: [65, 'negated'],
     expectedConclusion: 'established',
-    evidence: [{ argIndex: 0, excerpt: '2024 年 3 月 1 日正式受理该许可申请' }],
+    evidence: [{ argIndex: 0, excerpt: '已办理六十五个工作日' }],
     robustness: {
       expectedResult: 'established',
-      vary: [{ argIndex: 0, candidates: [46, 50] }],
+      vary: [{ argIndex: 1, candidates: ['negated'] }],
     },
   }],
 });
 
-test('verifyClaim 四类检查全过返回 verified，零 fail', async () => {
+test('verifyClaim 四类强核验全过返回 verified（三值稳健性由核验器补齐全域）', async () => {
   const rep = await verifyClaim(goodReq(), makeDeps());
   assert.equal(rep.overall, 'verified');
   assert.equal(rep.counts.fail, 0);
   assert.equal(rep.counts.pass, 4);
   assert.equal(rep.feedbackForAgent.length, 0);
-  assert.equal(rep.quoteChecks[0].status, 'pass');
+  assert.equal(rep.evidenceChecks[0].anchorStrength, 'value-matched');
   assert.equal(rep.robustnessChecks[0].status, 'pass-exhaustive');
+  assert.equal(rep.robustnessChecks[0].verifierExpanded, true);
 });
 
 test('引文编造、张冠李戴与版次不符均被拒绝并给出修正提示', async () => {
@@ -117,7 +120,7 @@ test('证据摘录不在卷宗、过短或缺材料分别 fail / skipped', async
   assert.equal(r3.overall, 'partial');
 });
 
-test('稳健性核验：采样找到反例判 fail；未穷尽标 partial 绝不写已证明', async () => {
+test('稳健性核验：找到反例判 fail；未穷尽标 partial 绝不写已证明', async () => {
   const req = goodReq();
   req.claims[0].robustness = {
     expectedResult: 'negated',
@@ -128,7 +131,6 @@ test('稳健性核验：采样找到反例判 fail；未穷尽标 partial 绝不
   assert.deepEqual(rep.robustnessChecks[0].counterexample.args, [50, 'negated']);
   assert.equal(rep.robustnessChecks[0].counterexample.actualResult, 'established');
 
-  // Claim negated on narrow domain holds exhaustively; cap=1 forces partial on larger domain.
   const sampleReq = goodReq();
   sampleReq.claims[0].robustness = {
     expectedResult: 'negated',

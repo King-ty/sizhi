@@ -1,25 +1,27 @@
 #!/usr/bin/env node
-// Agent-friendly JSON CLI for model lookup, model execution and claim verification.
+// Agent-friendly JSON CLI for model lookup, model execution and claim/answer verification.
 // Exit codes: 0 = verified or partial (no failed checks); 1 = verification rejected; 2 = bad request / runtime error.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyClaim } from '../lib/verify/engine.ts';
-import { getNodeBridge, loadCorpusBundle, PARAM_FORMAT_HINT } from './node-runtime.mjs';
+import { verifyAgentAnswer } from '../lib/verify/answer.ts';
+import { getNodeBridge, loadCorpusBundle, loadNodeCorpusResolver, PARAM_FORMAT_HINT } from './node-runtime.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const HELP = `rule-sandbox 法律判断核验 CLI（纯本地离线，不调用外部大模型）
+const HELP = `司直 sizhi 法律判断核验 CLI（纯本地离线，不调用外部大模型）
 
-用法（建议配合 node --experimental-strip-types，或直接用 npm run verify:claim --）：
-  verify <claim.json> [--engine wasm|precompute] [--compact]   核验断案 Agent 提交的判断 JSON
-  --stdin                                                       从标准输入读取核验请求 JSON（不加子命令亦可）
-  list [关键词] [--compact]                                      列出已接入的上游法律模型（JSON）
+用法（建议 node --experimental-strip-types，或直接用 npm run verify:claim --）：
+  verify <claim.json> [--engine wasm|precompute] [--compact]    核验结构化判断 JSON（支持中文 lawTitle / citation）
+  verify-text <answer.txt> [--engine wasm|precompute] [--compact] 整段自然语言回答核验（自动挑引文 + 未核主张防刷绿）
+  --stdin                                                       从标准输入读取（verify 读 JSON；verify-text 读纯文本）
+  list [关键词] [--compact]                                      列出已接入的上游 Lean 模型（JSON）
   spec <modelId>                                                查看模型参数签名、逐字引文与口径说明（JSON）
-  run <modelId> <argsJson数组> [--engine wasm|precompute]         用原版 Lean 模型（WASM 现场直调）真算一次
+  run <modelId> <argsJson数组> [--engine wasm|precompute]          用原版 Lean 模型（WASM 现场直调）真算一次
 
-核验退出码：0 = verified 或 partial（无 fail 项）；1 = rejected（存在核验失败项）；2 = 请求格式错误或运行异常。
+核验退出码：0 = verified 或 partial（无 fail 项，partial 需看报告细节）；1 = rejected（有核验失败项）；2 = 请求格式错误或运行异常。
 被核验打回（退出码 1）时，读取 stdout JSON 中的 feedbackForAgent 字段修正后自行决定重试。
 
 参数格式约定：${PARAM_FORMAT_HINT}
@@ -58,7 +60,7 @@ async function main() {
 
   let cmd = 'verify';
   let rest = pos;
-  if (pos[0] === 'verify' || pos[0] === 'list' || pos[0] === 'spec' || pos[0] === 'run') {
+  if (pos[0] === 'verify' || pos[0] === 'verify-text' || pos[0] === 'list' || pos[0] === 'spec' || pos[0] === 'run') {
     cmd = pos[0];
     rest = pos.slice(1);
   } else if (flags.stdin && pos.length === 0) {
@@ -92,6 +94,19 @@ async function main() {
     process.exit(r.status === 'ok' ? 0 : 1);
   }
 
+  if (cmd === 'verify-text') {
+    let text = '';
+    if (flags.stdin || rest.length === 0) text = await readStdin();
+    else text = fs.readFileSync(path.resolve(rest[0]), 'utf8');
+    if (!text.trim()) throw new Error('回答文本为空');
+    const bridge = await getNodeBridge(flags.engine, ROOT);
+    const corpus = loadCorpusBundle(ROOT);
+    const corpusResolver = loadNodeCorpusResolver(ROOT);
+    const report = await verifyAgentAnswer(text, { bridge, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit });
+    process.stdout.write(compactJson(report) + '\n');
+    process.exit(report.overall === 'rejected' ? 1 : 0);
+  }
+
   // cmd === 'verify'
   let rawText = '';
   if (flags.stdin || rest.length === 0) {
@@ -108,7 +123,8 @@ async function main() {
   }
   const bridge = await getNodeBridge(flags.engine, ROOT);
   const corpus = loadCorpusBundle(ROOT);
-  const report = await verifyClaim(parsed, { bridge, corpus, upstreamCommit: corpus.upstreamCommit });
+  const corpusResolver = loadNodeCorpusResolver(ROOT);
+  const report = await verifyClaim(parsed, { bridge, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit });
   process.stdout.write(compactJson(report) + '\n');
   process.exit(report.overall === 'rejected' ? 1 : 0);
 }

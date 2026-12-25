@@ -1,121 +1,91 @@
 ---
 name: legal-verifier
-description: 核验断案或法律分析 Agent 的判断是否忠实于原版 Lean 法律模型与锁定法条原文。当你要给出中国法律条文引用、认定法律要件事实、判断许可/处罚期限是否超期、作出违法或责任成立结论，或需要复核其他 Agent 给出的法律结论时使用。通过本地 CLI 或 MCP 工具核验法条引文与版次、原版模型真值、卷宗证据原文锚点和结论稳健性（反例证伪），并依据 feedbackForAgent 修正自己的错误。
+description: 用上游锁定法条语料与原版 Lean 法律模型独立核验法律/断案 Agent 的判断。当你要给出中国法律条文引用、认定法律要件事实、判断许可/处罚期限是否超期、作出违法或责任成立结论，或准备向用户提交一段完整法律分析回答时使用。通过本地 MCP（推荐 legal_verify_answer_text 直接核验整段回答原文）或 CLI 核对引文真伪与条号、原版模型真值、证据锚点与稳健性，并如实区分 verified / partial / rejected。
 ---
 
-# legal-verifier —— 断案 Agent 的可信核验层
+# legal-verifier —— 法律判断的独立核验层（司直 sizhi）
 
-你（调用本 Skill 的 Agent）负责理解案情、检索材料、提炼事实参数和作出法律判断。本 Skill 不替你断案，只用**原版 Lean 模型真算**和**SHA-256 锁定的法条原文**独立核验你的判断。
+你负责理解案情、检索材料、提炼事实和作出法律判断；本 Skill 只做**用锁定法条原文与原版 Lean 模型真算**的独立核验。它不替你写结论，也不替大模型背书。
 
-## 一、铁律（使用本 Skill 时必须遵守）
+## 一、铁律（必须遵守）
 
-1. **不凭记忆写原文、不猜模型 ID**：引用法条原文 `quote` 和 `modelId` 前，先调 `spec`/`list`（或 MCP `legal_get_model_spec`/`legal_list_models`）查准再填。
-2. **不确定的事实标未定，不要编证据**：模型参数里三值事实不确定就填 `"undetermined"`，`Option Nat` 天数/金额未查明就填 `null`。不要为了显得肯定而编造 `evidence` 摘录；可以改做 `robustness`（稳健性）核验，看结论在该事实未知时是否依然成立。
-3. **核验被打回（`rejected`）必须处理**：读取 `feedbackForAgent` 修正判断后复检。是否重试、重试几次、何时向用户说明「无法通过核验」由你决定——验证器本身不会替你重试，也不会调用任何大模型。
-4. **诚实转述核验结论**：只对 `overall: "verified"` 的检查项说「已通过核验」；`partial`（部分通过/有未核验项）必须向用户说明哪些没核验或只做了抽样；不得把工具核验包装成「法院必然这么判」或「已获得正式法律意见」。
+1. **先核验再下结论，优先交原文核验**：准备把一段完整法律/断案分析发给用户前，优先调 MCP `legal_verify_answer_text`（或 CLI `verify-text`）把**完整回答原文**交上去，避免自己只挑一段好话刷绿。如果核验报告 `overall` 是 `partial`（有未机器核验的结论句或弱关联项），**在给用户的回复里必须如实说明哪些部分未机器核验**，不得写成「已验证无误」。
+2. **不凭记忆写法条原文**：引号里的原文要逐字核对。核验支持中文法名与中文条号（如 `citation: "《劳动合同法》第十条"`），法条引文覆盖上游全语料分包；但**模型真值计算只接入 4 部法律、28 个模型**（先用 `legal_list_models` / `legal_get_model_spec` 查有没有）。
+3. **诚实处理参数未知与证据**：三值事实不确定填 `"undetermined"`，`Option Nat` 数值未知填 `null`。注意核验器的抗刷绿规则：
+   - 证据摘录只有在「逐字在卷宗里」**且**「数值参数的数值出现在摘录数字里（含中文数字，如二十五→25）」时才算强通过（`pass`）；其它只找到原文的一律算 `partial`（弱关联）。不要指望贴一句无关卷宗原话混过核验。
+   - 稳健性核验对三值参数会自动补全三种三值状态做完整测试；数值参数只算有限点集（全对也只给 `partial`）。要拿到真正的 `verified`，必须每项都是硬检查。
+4. **重试是你自己的事**：验证器不调用大模型、不自动重试。看到 `rejected` 读取 `feedbackForAgent` 修正后决定是否重新提交；多次无法通过就明确告诉用户「该结论未通过本地核验」，不要隐瞒。
 
-## 二、调用方式（二选一，结果完全一致）
+## 二、调用方式
 
-前提：在 `sizhi`（司直）仓库中已有模型数据与模型 WASM——最简单是在仓库根目录执行 `npm run fetch:artifacts` 一键下载锁定 Release 的预编译产物（无需 Lean 或 `gh` 登录；也可自行 `npm run build:models` / `build:wasm`）。下文 `<REPO>` 指 `sizhi` 仓库根目录（自行解析为实际路径，不要写死他人电脑路径）。另外注意这是早期预览版：只接入 4 部法律的 28 个核验模型与 23 个锁定语料文件，且证据锚点只验证原文存在性、稳健性以提交的 `vary` 集合为准——向用户转述结果时必须带上这些限制。
+前提：`sizhi` 仓库里已有构建产物——最简单在仓库根目录跑 `npm run fetch:artifacts` 一键下载预编译模型与全语料分包（无需 Lean、无需 `gh` 登录；也可自行 `npm run build:models`）。下文 `<REPO>` 指 `sizhi` 仓库根目录的实际路径（自行解析，不写死他人机器路径）。
 
-### 方式 A：CLI（任何能执行命令的 Agent 都能用）
+### 方式 A：MCP（5 个工具，均只读离线）
 
-从**任意当前目录**都可以调用（CLI 内部按自身位置定位模型与语料）：
+在 `<REPO>` 启动 stdio 服务：`npm run mcp`（即 `node --experimental-strip-types cli/mcp-server.mjs`）。
+
+- `legal_list_models` `{ query?, limit? }`：查哪些法律有 Lean 模型可做真值核验。
+- `legal_get_model_spec` `{ modelId }`：查模型参数签名、类型、单位、`quote`、`conclusion`、`scopeNote`。
+- `legal_run_model` `{ modelId, args }`：用原版模型真算一次。
+- `legal_verify_answer_text` `{ answerText }`：**推荐优先用**。直接传完整自然语言回答原文，自动抽引文对照上游全语料逐字核对（附近带《法名》第X条时核对条号），并给出 `answerSummary`（识别引文数、通过/失败数、未机器核验结论句估算数与预览）。返回 `overall` 上限规则见下文。
+- `legal_verify_claim` `{ request }`：传结构化核验 JSON（格式见下），适合同时核验模型真值、证据锚点、稳健性的场景。
+
+### 方式 B：CLI（任何会执行 shell 的 Agent 可用）
 
 ```sh
-# 1. 搜索可用模型（输出 JSON 数组）
+# 列模型 / 查签名 / 单次真跑模型
 node --experimental-strip-types <REPO>/cli/verify.mjs list 行政许可法 --compact
-
-# 2. 读取模型参数签名、逐字 quote、版次与适用范围说明
 node --experimental-strip-types <REPO>/cli/verify.mjs spec <modelId> --compact
+node --experimental-strip-types <REPO>/cli/verify.mjs run <modelId> '[35,"negated"]' --compact
 
-# 3. 单独真跑一次模型（参数 JSON 数组）
-node --experimental-strip-types <REPO>/cli/verify.mjs run <modelId> '[25,"negated"]' --compact
-
-# 4. 完整判断核验（文件输入；加 --stdin 则从标准输入读 JSON）
+# 结构化核验（文件或 --stdin JSON）
 node --experimental-strip-types <REPO>/cli/verify.mjs verify claim.json --compact
+# 整段自然语言回答核验（文件或 --stdin 纯文本，无需 JSON）
+node --experimental-strip-types <REPO>/cli/verify.mjs verify-text answer.txt --compact
+cat answer.txt | node --experimental-strip-types <REPO>/cli/verify.mjs verify-text --stdin --compact
 ```
 
-也可在 `<REPO>` 目录下用 `npm run verify:claim -- verify claim.json --compact`。
+**退出码**：
+- `0`：报告 `verified` 或 `partial`（**无 fail 项，但仍要看 `overall` 是不是 partial！**）。
+- `1`：报告 `rejected`（有 fail 项）——正常核验打回，读 stdout 的 `feedbackForAgent`。
+- `2`：请求 JSON/schema 格式错误或缺产物——读 stderr 的 `{"ok":false,"error":"..."}`。
 
-**CLI 退出码（很重要，别误读）**：
-- `0`：报告为 `verified` 或 `partial`（没有 fail 项）——仍要打开 JSON 看 `overall` 确认是不是 `partial`。
-- `1`：报告为 `rejected`（存在核验失败项）——**这是正常核验结论，不是程序崩溃**，读 stdout 里的 `VerificationReport.feedbackForAgent`。
-- `2`：请求 JSON 格式错误或缺少构建产物——读 stderr 的 `{"ok":false,"error":"..."}` 修正请求结构。
-
-### 方式 B：MCP Server（支持 MCP 的客户端）
-
-在本仓库根目录启动 stdio 服务（命令：`npm run mcp`，等价于 `node --experimental-strip-types cli/mcp-server.mjs`）。提供 4 个工具（均为只读、离线）：
-
-- `legal_list_models`（参数 `{ query?, limit? }`）：找模型。
-- `legal_get_model_spec`（参数 `{ modelId }`）：看参数签名、类型、单位、`quote`、`conclusion`、`scopeNote`。
-- `legal_run_model`（参数 `{ modelId, args }`）：原版模型真算一次。
-- `legal_verify_claim`（参数 `{ request }`）：完整四类核验，返回 `VerificationReport`（`rejected` 属于正常报告，不会标 `isError`；只有请求格式错误才标 `isError`）。
-
-## 三、请求 JSON 格式（`VerifyClaimRequest`）
+## 三、结构化请求 JSON（`legal_verify_claim` / CLI `verify`）
 
 ```json
 {
   "format": "rule-sandbox-verify",
   "caseDate": "2024-05-20",
   "caseMaterials": [
-    { "id": "doc1", "title": "虚构受理回执", "text": "本机关于2024年4月10日受理该行政许可申请……（粘贴真实卷宗原文）" }
+    { "id": "doc1", "title": "虚构办理记录", "text": "自受理之日起已办理三十五个工作日，未提供批准延长材料。" }
   ],
   "quotes": [
-    { "text": "逐字粘贴的法条原文片段", "lawId": "可选，如 cn_04_043", "article": "可选，如 42", "edition": "可选，如 2019-04-23" }
+    { "citation": "《行政许可法》第四十二条", "text": "行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定" },
+    { "lawTitle": "劳动合同法", "article": "第十条", "text": "建立劳动关系，应当订立书面劳动合同" }
   ],
   "claims": [
     {
       "modelId": "CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit",
-      "args": [25, "negated"],
+      "args": [35, "negated"],
       "expectedConclusion": "established",
-      "evidence": [
-        { "argIndex": 0, "excerpt": "卷宗中的连续原文摘录" }
-      ],
-      "robustness": {
-        "expectedResult": "established",
-        "vary": [{ "argIndex": 1, "candidates": ["negated", "undetermined"] }],
-        "maxCombos": 2000
-      }
+      "evidence": [{ "argIndex": 0, "excerpt": "已办理三十五个工作日" }],
+      "robustness": { "expectedResult": "established", "vary": [{ "argIndex": 1, "candidates": ["negated"] }] }
     }
   ]
 }
 ```
 
-### 字段规则速查
+- `format` 必须为 `"rule-sandbox-verify"`，`quotes` 与 `claims` 至少一项非空。
+- **引文定位**：`text` 放引文原文（去空白逐字比对，标点严格）；法名与条号可用 `citation: "《法名》第X条"`（支持中文数字「第四十二条」、简称「《劳动合同法》」自动匹配全称），或 `lawTitle` + `article`（`article` 同样支持 `"第十条"`）。不给法名时 Node CLI/MCP 会做全语料库深度检索，浏览器端只查默认快查包（会提示补法名）。
+- **参数 `args`**：`tri` 填 `established/negated/undetermined`；`option-int` 填整数或 `null`；`struct` 填键名对应的对象。
+- **结论比对**：`expectedResult` 比完整模型输出 JSON；`expectedConclusion` 比三值结论（结构/元组返回配 `resultExtract`）。
+- **证据 `evidence`**：每项 `{ argIndex, excerpt, materialId? }`，`excerpt` 去空白后 ≥6 字。强通过（`pass`）要求原文在 `caseMaterials` 中逐字命中且数值参数的数值出现在摘录里；其它原文命中记 `partial`，原文未命中记 `fail`。无 `caseMaterials` 记 `skipped`。
+- **稳健性 `robustness`**：`{ expectedResult, vary: [{ argIndex, candidates }], maxCombos? }`：三值参数 `candidates` 会被核验器自动扩成全三值；非三值 `candidates` 去重后需 ≥2 个。找到反例 `fail`；三值全组合通过才 `pass-exhaustive`；其它情况 `partial`。
 
-- `format` 必须是 `"rule-sandbox-verify"`。`quotes` 与 `claims` 至少一项非空（也可同时提供）。
-- **参数 `args`**：顺序严格对应 `spec` 的 `params` 列表。
-  - `tri`（FactStatus）：`"established"`（成立）/ `"negated"`（否定）/ `"undetermined"`（未定）。
-  - `option-int`：整数或 `null`（未核实/未提供）。
-  - `int`：整数。`bool`：`true`/`false`。`struct`：按键名为字段的对象（字段名见 `spec.params[i].fields`）。
-- **结论核验二选一（也可都给）**：
-  - `expectedResult`：模型的**完整输出 JSON**（精确比对，含结构体所有字段）。
-  - `expectedConclusion`：三值结论 `"established" | "negated" | "undetermined"`；模型返回结构体或元组时，用 `resultExtract` 指定取哪一项（如 `{ "kind": "field", "field": "violated" }` 或 `{ "kind": "index", "index": 1 }`，省略则用模型默认提取方式）。
-  - 两者都不填：只返回模型参考结果，该模型项记为 `skipped`（不计通过）。
-- **证据锚点 `evidence`**：
-  - `argIndex` 指向 `args` 下标；`excerpt` 是去空白后**至少 6 字**的卷宗连续原文；可选 `materialId` 限定某份材料。
-  - 核验逻辑是「去空白（含全角空格）后逐字包含匹配」，标点必须一致。通过只说明**这句话真在卷宗里**，不证明法律上足够定案。
-- **稳健性 `robustness`**：声称「把 `vary` 里列出的参数换成各自 `candidates` 的任意组合，其余参数固定在 `args`，模型完整输出都等于 `expectedResult`」。
-  - `vary` 空数组表示只检查 `args` 这一组。`maxCombos` 默认 2000（硬上限 20000）。
-  - 只要搜到一组让模型真算结果不同的输入，立即判 `fail` 并在 `counterexample` 给出该组真实输入和模型输出。
-  - 全部组合都测过且一致才标 `pass-exhaustive`（仅在给定 vary 集合内全域成立）；超出上限未测完标 `partial`（抽样未发现反例，不是全域证明）。
+## 四、报告三态与 `feedbackForAgent`
 
-## 四、返回报告怎么读（`VerifyReport`）
+- `verified`：提交的核验项全过、无 partial/skipped，且（若为整段回答核验）未检出未机器核验的结论句。
+- `partial`：有弱证据锚点、非全域稳健项、未提供材料/超出覆盖、或整段回答里还有未机器核验的结论句。**对用户必须说明边界，不能称为全部验证通过**。
+- `rejected`：有引文造假/错条、模型真值不符、编造证据摘录或稳健性反例。按 `feedbackForAgent` 修改判断或参数后再决定是否复检。
 
-- `overall`：
-  - `verified`：至少一项检查通过，且所有已提交检查全部通过（无 fail / skipped / partial）。
-  - `partial`：没有 fail，但存在未核验项（如缺卷宗材料、预计算表未覆盖、只给了参考模型结果）或稳健性抽样未穷尽。**请据此收窄你对用户的表述**。
-  - `rejected`：存在 fail 项（引文不符、结论与模型不符、证据未命中、找到稳健性反例）。
-- `counts`：四类状态的计数 `{ pass, fail, skipped, partial }`。
-- 分块明细：`quoteChecks`（含命中的锁定文件 `matchedFile`）、`modelChecks`（含 `actualResult` / `actualConclusion` 真值）、`evidenceChecks`、`robustnessChecks`（含反例）、`temporalWarnings`（案件日期早于模型版次时的提示，属提醒非判错）。
-- `feedbackForAgent`：逐条中文修正提示（附正确锁定条文原文、模型实际输出、具体反例参数）。把它当作编译器报错：读懂 → 改你的判断或参数 → 决定是否再次提交核验。
-- `boundaryNotes`：核验边界声明。对外引用核验结果时请保留其含义，不要删去边界后夸大成「已获法律背书」。
-
-## 五、开箱示例
-
-仓库内自带全虚构示例文件 `skills/legal-verifier/examples/claim.example.json`，可直接运行自检（预期退出码 0、`overall` 为 `verified`）：
-
-```sh
-node --experimental-strip-types <REPO>/cli/verify.mjs verify <REPO>/skills/legal-verifier/examples/claim.example.json
-```
+仓库内置示例 `skills/legal-verifier/examples/claim.example.json` 可直接运行自检（预期退出码 0、`overall: "verified"`）。
