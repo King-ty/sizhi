@@ -84,7 +84,7 @@ export function cartesian(domains, limit = Number.MAX_SAFE_INTEGER) {
   return combos;
 }
 
-function findCorpusFile(subRoot, lawId, article) {
+export function findCorpusFile(subRoot, lawId, article) {
   const base = String(article).split(/[_.]/)[0];
   const candidates = [
     path.join(subRoot, 'corpus', 'national', lawId, 'articles'),

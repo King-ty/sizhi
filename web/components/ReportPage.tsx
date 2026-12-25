@@ -1,0 +1,65 @@
+import type { CollisionReport } from '../../lib/collide/report.ts';
+
+interface Props {
+  report: CollisionReport | null;
+  markdown: string;
+}
+
+export function downloadTextFile(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const LEVEL_LABEL: Record<string, string> = {
+  exhaustive: '已穷举全域',
+  'counterexample-confirmed': '反例已确认',
+  'no-conflict-found': '本轮未发现冲突',
+};
+
+export function ReportPage({ report, markdown }: Props) {
+  if (!report) {
+    return (
+      <section className="panel" data-testid="report-page">
+        <h2>对撞报告</h2>
+        <p className="muted" data-testid="no-report">还没有生成报告。请先到「对撞工作台」运行一次检查。</p>
+      </section>
+    );
+  }
+  const jsonText = JSON.stringify(report, null, 2);
+  return (
+    <section className="panel" data-testid="report-page">
+      <div className="row-between">
+        <h2>对撞报告：{report.draftTitle}</h2>
+        <span className="tag tag-ok" data-testid="report-evidence-level" data-level={report.evidenceLevel}>
+          {LEVEL_LABEL[report.evidenceLevel] || report.evidenceLevel}
+        </span>
+      </div>
+      <div className="meta-grid">
+        <div>上游固定版本：<code data-testid="report-commit">{report.upstreamCommit}</code></div>
+        <div>对照模型：<code data-testid="report-model-id">{report.modelId}</code></div>
+        <div>测试方法：{report.methodLabel}{report.z3Used ? '（Z3 WASM 辅助出题）' : ''}</div>
+        <div>已测 {report.testedCount} 组 · 冲突 {report.conflictCount} 处 · 超出覆盖 {report.uncoveredCount} 组</div>
+      </div>
+      <blockquote className="law-quote" data-testid="report-quote">{report.modelQuote}</blockquote>
+      <div className="toolbar">
+        <button type="button" className="btn-primary" data-testid="download-md-btn" onClick={() => downloadTextFile(`rule-sandbox-report-${report.draftTitle}.md`, markdown, 'text/markdown;charset=utf-8')}>
+          下载 Markdown 报告
+        </button>
+        <button type="button" className="btn" data-testid="download-json-btn" onClick={() => downloadTextFile('rule-sandbox-report.json', jsonText, 'application/json')}>
+          下载 JSON 报告
+        </button>
+      </div>
+      <h3>Markdown 内容</h3>
+      <textarea className="code-area" rows={16} readOnly data-testid="report-md-text" value={markdown} />
+      <h3>JSON 数据</h3>
+      <textarea className="code-area" rows={10} readOnly data-testid="report-json-text" value={jsonText} />
+    </section>
+  );
+}

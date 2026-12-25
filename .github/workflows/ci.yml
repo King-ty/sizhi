@@ -1,0 +1,64 @@
+name: CI
+
+# Only runs on GitHub if pushed to a remote repository by the owner. Not active locally.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Init pinned submodule (fixed commit from upstream.json)
+        run: |
+          git submodule init upstream/lean-cn-law
+          TARGET_SHA=$(node -e "process.stdout.write(require('./config/upstream.json').commit)")
+          git -C upstream/lean-cn-law fetch --depth 1 https://github.com/lean-cn-law/lean-cn-law "$TARGET_SHA"
+          git -C upstream/lean-cn-law checkout --detach "$TARGET_SHA"
+      - name: Install Lean toolchain matching upstream
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH"
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+            sh /tmp/elan-init.sh -y --default-toolchain "$(cat upstream/lean-cn-law/lean-toolchain)"
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - name: Build real upstream model bridge data
+        run: npm run build:models
+      - name: Build WASM model module (when emsdk available)
+        run: |
+          if command -v emcc >/dev/null 2>&1; then
+            npm run build:wasm
+          else
+            echo "emcc not present in runner image; build:wasm skipped in generic CI"
+          fi
+      - name: Verify and unit tests
+        run: |
+          npm run check
+          npm run lint
+          npm test
+          npm run privacy:check
+      - name: Build static web bundle
+        run: npm run build
+      - name: Playwright end-to-end tests
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e

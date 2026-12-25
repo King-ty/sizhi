@@ -1,0 +1,63 @@
+name: Deploy static web app to GitHub Pages
+
+# Manual only: deploying publishes a website and must always be an explicit action.
+# Never enabled automatically; the repository is kept private/local until owner opts in.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Init pinned upstream submodule
+        run: |
+          git submodule init upstream/lean-cn-law
+          TARGET_SHA=$(node -e "process.stdout.write(require('./config/upstream.json').commit)")
+          git -C upstream/lean-cn-law fetch --depth 1 https://github.com/lean-cn-law/lean-cn-law "$TARGET_SHA"
+          git -C upstream/lean-cn-law checkout --detach "$TARGET_SHA"
+      - name: Install Lean toolchain for build-time bridge
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain "$(cat upstream/lean-cn-law/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - name: Build upstream precomputed model bundles
+        run: npm run build:models
+      - name: Build model WASM bundles if emsdk is available
+        run: |
+          if command -v emcc >/dev/null 2>&1; then
+            npm run build:wasm
+          fi
+      - name: Build static web app for project pages
+        env:
+          SANDBOX_WEB_BASE: /${{ github.event.repository.name }}/
+        run: npm run build
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist-web
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
