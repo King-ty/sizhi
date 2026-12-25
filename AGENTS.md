@@ -15,10 +15,15 @@
    - 生成的预计算 JSON 数据包与 `.wasm` 构建产物放在构建输出目录（已加入 `.gitignore`），**不提交进 git 历史**；
    - 测试用草案与案情数据全部虚构。
 5. **架构分层**：
-   - `lib/ir`、`lib/collide` 是纯函数核心层，严禁 import `web/`、浏览器全局 API 或上游 `upstream/` 文件路径；
+   - `lib/ir`、`lib/collide`、`lib/verify` 是纯函数核心层，严禁 import `web/`、Node 内置模块（如 `node:fs`）、浏览器全局 API 或上游 `upstream/` 文件路径；语料文本包通过参数注入（`corpus-bundle.json`），模型执行通过 `ModelBridge` 接口注入；
+   - Node 专属运行适配集中在 `cli/node-runtime.mjs`（供 `cli/verify.mjs` 与 `cli/mcp-server.mjs` 共用）；MCP 官方 SDK 与 `zod` 只准出现在 `cli/` 侧，不得 import 进 `lib/` 或 `web/`；
    - 页面与核心逻辑访问上游模型只能经过 `lib/bridge/` 的 `ModelBridge` 接口；
    - 只有 `bridge/lean/` 内的构建期代码可以直接接触上游 Lean 模块与元编程；元编程只用于签名解析和参数编解码包装生成。
-6. **上游依赖管理**：上游固定在 git submodule（`upstream/lean-cn-law`），版本与哈希记录在 `config/upstream.json`，只用显式脚本手动升级并生成差异报告，禁止自动跟随远端分支。
+6. **Agent 核验诚实红线**：
+   - `VerificationReport.overall` 三态语义固定：`rejected`（有 fail 项）、`partial`（无 fail 但有 skipped/partial 项）、`verified`（至少一项 pass 且全过无跳过）。不得把 `partial` 表述为全部通过或全域证明；
+   - MCP `legal_verify_claim` 遇到 `rejected` 必须作为正常结果返回（不标 `isError`），只有请求格式/schema 非法才标 `isError`；CLI 对应退出码分别为 `1`（rejected）与 `2`（请求/运行错误）；
+   - 核验器不做自动重试循环、不调用外部大模型 API；重试决策属于调用方 Agent。
+7. **上游依赖管理**：上游固定在 git submodule（`upstream/lean-cn-law`），版本与哈希记录在 `config/upstream.json`，只用显式脚本手动升级并生成差异报告，禁止自动跟随远端分支。
 
 ## 本地验证命令
 

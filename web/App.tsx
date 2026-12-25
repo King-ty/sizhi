@@ -14,12 +14,13 @@ import { loadWasmBridgeModule, makeWasmCallFn } from './wasm-loader.ts';
 import { ModelsPage } from './components/ModelsPage.tsx';
 import { WorkbenchPage } from './components/WorkbenchPage.tsx';
 import { ReportPage } from './components/ReportPage.tsx';
+import { AgentVerifyPage } from './components/AgentVerifyPage.tsx';
 
-type TabKey = 'models' | 'workbench' | 'report';
+type TabKey = 'models' | 'workbench' | 'report' | 'verify';
 
 function initialTab(): TabKey {
   const h = window.location.hash.replace(/^#/, '');
-  if (h === 'workbench' || h === 'report') return h;
+  if (h === 'workbench' || h === 'report' || h === 'verify') return h;
   return 'models';
 }
 
@@ -146,6 +147,7 @@ export function App() {
           <button type="button" className={tab === 'models' ? 'active' : ''} data-testid="nav-models" onClick={() => switchTab('models')}>模型库</button>
           <button type="button" className={tab === 'workbench' ? 'active' : ''} data-testid="nav-workbench" onClick={() => switchTab('workbench')}>对撞工作台</button>
           <button type="button" className={tab === 'report' ? 'active' : ''} data-testid="nav-report" onClick={() => switchTab('report')}>报告与导出</button>
+          <button type="button" className={tab === 'verify' ? 'active' : ''} data-testid="nav-verify" onClick={() => switchTab('verify')}>判断核验</button>
         </nav>
         <div className="engine-bar">
           <label htmlFor="engine-select">模型引擎</label>
@@ -190,6 +192,13 @@ export function App() {
           <ReportPage
             report={lastReport}
             markdown={lastReport ? (lastMarkdown || renderMarkdownReport(lastReport)) : ''}
+          />
+        )}
+        {tab === 'verify' && (
+          <AgentVerifyPage
+            bridge={activeBridge}
+            engine={effectiveEngine}
+            modelOptions={modelOptions}
           />
         )}
       </main>

@@ -29,3 +29,8 @@
 
 - 项目：Emscripten SDK（`emscripten-core/emsdk`）
 - 许可证：MIT / UIUC 双许可（以 emsdk 仓库内 `LICENSE` 为准）。仅用于构建阶段，不作为运行时依赖分发到最终网页产物之外的宿主环境。
+
+## 6. Agent 协议与校验依赖（CLI / MCP 工具侧）
+
+- `@modelcontextprotocol/sdk`（Model Context Protocol 官方 TypeScript SDK）：许可证 **MIT**，仅在本地 CLI/MCP stdio 服务端使用，不打包进浏览器网页产物。
+- `zod`（TypeScript schema 校验库）：许可证 **MIT**，用于 MCP 工具入参校验。具体版本由 `package-lock.json` 锁定。
