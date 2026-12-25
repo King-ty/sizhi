@@ -10,7 +10,7 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   use: {
-    baseURL: 'http://127.0.0.1:4179',
+    baseURL: 'http://127.0.0.1:4185',
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     trace: 'retain-on-failure',
@@ -18,8 +18,8 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: 'npm run build && node scripts/serve-dist.mjs --host 127.0.0.1 --port 4179',
-    url: 'http://127.0.0.1:4179/',
+    command: 'npm run build && node scripts/serve-dist.mjs --host 127.0.0.1 --port 4185',
+    url: 'http://127.0.0.1:4185/',
     reuseExistingServer: false,
     timeout: 180_000,
   },

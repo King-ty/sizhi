@@ -1,11 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../../lib/bridge/types.ts';
-import type { ResultExtract } from '../../lib/collide/mapping.ts';
-import type { Tri } from '../../lib/ir/types.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
 import { triToZh, unitToZh } from '../../lib/ir/print.ts';
 import { verifyClaim } from '../../lib/verify/engine.ts';
+import {
+  FORM_PRESETS,
+  PARAGRAPH_PRESETS,
+  PRESET_MODEL_ID,
+  QUOTE_PRESETS,
+  buildFormVerifyRequest,
+  buildJsonExample,
+  defaultFieldsForSpec,
+  exampleArgsForSpec,
+  type FormFields,
+  type FormPreset,
+  type JsonPresetKind,
+} from '../../lib/verify/presets.ts';
 import { diffChars, extractQuoteCandidates, matchQuoteText } from '../../lib/verify/quick.ts';
-import type { CorpusBundle, VerifyClaimRequest, VerifyReport } from '../../lib/verify/types.ts';
+import type { CorpusBundle, VerifyReport } from '../../lib/verify/types.ts';
 
 interface Props {
   bridge: ModelBridge;
@@ -15,66 +26,11 @@ interface Props {
 
 type SubTab = 'form' | 'quote' | 'extract' | 'json';
 
-function defaultParamRaw(p: ParamSpec): string {
-  switch (p.kind) {
-    case 'tri':
-      return 'negated';
-    case 'option-int':
-      return '25';
-    case 'int':
-      return '20';
-    case 'bool':
-      return 'true';
-    case 'struct': {
-      const obj: Record<string, JsonValue> = {};
-      for (const f of p.fields || []) {
-        obj[f.name] = f.kind === 'tri' ? 'negated' : f.kind === 'bool' ? false : 0;
-      }
-      return JSON.stringify(obj);
-    }
-    default:
-      return '';
-  }
-}
-
-function parseParamRaw(p: ParamSpec, raw: string): JsonValue {
-  const t = raw.trim();
-  if (p.kind === 'tri') {
-    if (t !== 'established' && t !== 'negated' && t !== 'undetermined') throw new Error(`参数 ${p.index + 1} 须为三值`);
-    return t;
-  }
-  if (p.kind === 'option-int') {
-    if (t === '' || t === 'null') return null;
-    const n = Number(t);
-    if (!Number.isFinite(n)) throw new Error(`参数 ${p.index + 1} 须为数字或留空（未知）`);
-    return n;
-  }
-  if (p.kind === 'int') {
-    const n = Number(t);
-    if (t === '' || !Number.isFinite(n)) throw new Error(`参数 ${p.index + 1} 须为有效数字`);
-    return n;
-  }
-  if (p.kind === 'bool') {
-    return t === 'true';
-  }
-  try {
-    return JSON.parse(t) as JsonValue;
-  } catch {
-    throw new Error(`参数 ${p.index + 1}（结构体）不是合法 JSON 对象`);
-  }
-}
-
-function parseCandidates(raw: string, kind: ParamSpec['kind']): JsonValue[] {
-  return raw.split(/[,，]/).map((s) => s.trim()).filter(Boolean).map((tok) => {
-    if (tok === 'null' || tok === '') return null;
-    if (tok === 'established' || tok === 'negated' || tok === 'undetermined') return tok;
-    if (tok === 'true') return true;
-    if (tok === 'false') return false;
-    const n = Number(tok);
-    if (!Number.isNaN(n)) return n;
-    throw new Error(`稳健性候选值「${tok}」无法识别（kind=${kind}）`);
-  });
-}
+const JSON_PRESETS: { kind: JsonPresetKind; key: string; label: string }[] = [
+  { kind: 'ok', key: 'ok', label: '✓ Agent 结论与引用都对（应全绿）' },
+  { kind: 'bad-model', key: 'bad-model', label: '✗ Agent 结论与模型真值相反（应打回）' },
+  { kind: 'bad-quote', key: 'bad-quote', label: '✗ Agent 编造法条原文（应打回）' },
+];
 
 export function AgentVerifyPage(props: Props) {
   const { bridge, engine, modelOptions } = props;
@@ -95,8 +51,8 @@ export function AgentVerifyPage(props: Props) {
     return () => { cancelled = true; };
   }, []);
 
-  // A. Quote quick typing state
-  const [quickText, setQuickText] = useState('');
+  // A. Quote quick typing (pre-filled with real statute quote on first paint)
+  const [quickText, setQuickText] = useState<string>(QUOTE_PRESETS[0].text);
   const quickMatch = useMemo(
     () => (corpus ? matchQuoteText(quickText, corpus) : null),
     [quickText, corpus],
@@ -106,29 +62,24 @@ export function AgentVerifyPage(props: Props) {
     [quickMatch, quickText],
   );
 
-  // B. Paragraph candidate extraction state
-  const [extractText, setExtractText] = useState('');
+  // B. Paragraph candidate extraction (pre-filled with mixed true/false example)
+  const [extractText, setExtractText] = useState<string>(PARAGRAPH_PRESETS[0].text);
   const extractResults = useMemo(() => {
     if (!corpus || !extractText.trim()) return [];
     return extractQuoteCandidates(extractText).map((s) => ({ text: s, m: matchQuoteText(s, corpus) }));
   }, [extractText, corpus]);
 
-  // C. Form-based verification state
+  // C. Form-based verification (pre-filled with green preset)
   const defaultModelId = useMemo(() => {
-    const known = modelOptions.find((m) => m.id.endsWith('art42GeneralTimeLimit'));
-    return known?.id || modelOptions[0]?.id || '';
+    if (modelOptions.some((m) => m.id === PRESET_MODEL_ID)) return PRESET_MODEL_ID;
+    return modelOptions[0]?.id || '';
   }, [modelOptions]);
   const [formModelId, setFormModelId] = useState('');
   const effectiveModelId = formModelId || defaultModelId;
   const [spec, setSpec] = useState<ModelSpec | null>(null);
-  const [paramRaws, setParamRaws] = useState<Record<number, string>>({});
-  const [evidenceRaws, setEvidenceRaws] = useState<Record<number, string>>({});
-  const [extractSel, setExtractSel] = useState('direct');
-  const [expectedSel, setExpectedSel] = useState('established');
-  const [materialText, setMaterialText] = useState('');
-  const [robOn, setRobOn] = useState(false);
-  const [robArg, setRobArg] = useState(0);
-  const [robCands, setRobCands] = useState('negated,established');
+  const [form, setForm] = useState<FormFields>(() => FORM_PRESETS[1].fields);
+  const [presetHint, setPresetHint] = useState<string>(FORM_PRESETS[1].hint);
+  const pendingFieldsRef = useRef<{ modelId: string; fields: FormFields } | null>({ modelId: PRESET_MODEL_ID, fields: FORM_PRESETS[1].fields });
 
   useEffect(() => {
     let cancelled = false;
@@ -137,58 +88,17 @@ export function AgentVerifyPage(props: Props) {
       .then((s) => {
         if (cancelled) return;
         setSpec(s);
-        const raws: Record<number, string> = {};
-        for (const p of s.params) raws[p.index] = defaultParamRaw(p);
-        setParamRaws(raws);
-        setEvidenceRaws({});
-        if (s.result.kind === 'tri') setExtractSel('direct');
-        else if (s.result.kind === 'tuple-tri') setExtractSel('index:0');
-        else if (s.result.fields?.length) setExtractSel(`field:${s.result.fields[0]}`);
-        else setExtractSel('direct');
-        setRobArg(s.params.find((p) => p.kind === 'tri')?.index ?? 0);
-        setRobCands(s.params.some((p) => p.kind === 'tri') ? 'negated,undetermined,established' : '10,25,50');
+        const pending = pendingFieldsRef.current;
+        if (pending && pending.modelId === s.id) {
+          setForm(pending.fields);
+          pendingFieldsRef.current = null;
+        } else {
+          setForm(defaultFieldsForSpec(s));
+        }
       })
       .catch(() => { if (!cancelled) setSpec(null); });
     return () => { cancelled = true; };
   }, [bridge, effectiveModelId]);
-
-  const parseExtractSel = (): ResultExtract => {
-    if (extractSel.startsWith('index:')) return { kind: 'index', index: Number(extractSel.slice(6)) };
-    if (extractSel.startsWith('field:')) return { kind: 'field', field: extractSel.slice(6) };
-    return { kind: 'direct' };
-  };
-
-  const buildFormRequest = async (): Promise<VerifyClaimRequest> => {
-    if (!spec) throw new Error('模型参数尚未加载完成');
-    const args: JsonValue[] = spec.params.map((p) => parseParamRaw(p, paramRaws[p.index] ?? ''));
-    const evList = Object.entries(evidenceRaws)
-      .map(([k, v]) => ({ argIndex: Number(k), excerpt: v }))
-      .filter((x) => x.excerpt.trim() !== '');
-    const claim: NonNullable<VerifyClaimRequest['claims']>[number] = {
-      modelId: spec.id,
-      args,
-    };
-    if (expectedSel !== '') {
-      claim.expectedConclusion = expectedSel as Tri;
-      claim.resultExtract = parseExtractSel();
-    }
-    if (evList.length > 0) claim.evidence = evList;
-
-    if (robOn) {
-      const candidates = parseCandidates(robCands, spec.params[robArg]?.kind || 'tri');
-      if (candidates.length === 0) throw new Error('稳健性候选值不能为空');
-      const rb = await bridge.run(spec.id, args);
-      if (rb.status !== 'ok' || rb.result === undefined) throw new Error(`无法计算稳健性基准结果：${rb.message || rb.status}`);
-      claim.robustness = {
-        expectedResult: rb.result,
-        vary: [{ argIndex: robArg, candidates }],
-      };
-    }
-
-    const req: VerifyClaimRequest = { format: 'rule-sandbox-verify', claims: [claim] };
-    if (materialText.trim()) req.caseMaterials = [{ id: 'material-1', title: '用户输入卷宗材料', text: materialText }];
-    return req;
-  };
 
   // Report & JSON mode state
   const [report, setReport] = useState<VerifyReport | null>(null);
@@ -196,6 +106,7 @@ export function AgentVerifyPage(props: Props) {
   const [runErr, setRunErr] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [copiedTip, setCopiedTip] = useState('');
+  const jsonPrefilledRef = useRef(false);
 
   const doVerify = async (req: unknown) => {
     if (!corpus) throw new Error(corpusError || '语料包尚未加载完成');
@@ -204,6 +115,7 @@ export function AgentVerifyPage(props: Props) {
     try {
       const rep = await verifyClaim(req, { bridge, corpus });
       setReport(rep);
+      setCopiedTip('');
       return rep;
     } finally {
       setRunning(false);
@@ -212,7 +124,24 @@ export function AgentVerifyPage(props: Props) {
 
   const runForm = async () => {
     try {
-      const req = await buildFormRequest();
+      if (!spec) throw new Error('模型参数尚未加载完成');
+      const req = await buildFormVerifyRequest(spec, form, bridge);
+      await doVerify(req);
+    } catch (e) {
+      setRunErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const applyFormPreset = async (p: FormPreset) => {
+    try {
+      if (!corpus) throw new Error('语料包尚未加载完成');
+      setRunErr('');
+      setPresetHint(p.hint);
+      pendingFieldsRef.current = { modelId: p.modelId, fields: p.fields };
+      setForm(p.fields);
+      setFormModelId(p.modelId);
+      const s = await bridge.getModelSpec(p.modelId);
+      const req = await buildFormVerifyRequest(s, p.fields, bridge);
       await doVerify(req);
       document.getElementById('verify-report-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (e) {
@@ -231,43 +160,48 @@ export function AgentVerifyPage(props: Props) {
     }
   };
 
-  const fillExampleJson = async () => {
+  const applyJsonPreset = async (kind: JsonPresetKind) => {
     try {
-      const targetId = modelOptions.some((m) => m.id.endsWith('art42GeneralTimeLimit'))
-        ? 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit'
-        : defaultModelId;
+      setRunErr('');
+      const targetId = modelOptions.some((m) => m.id === PRESET_MODEL_ID) ? PRESET_MODEL_ID : defaultModelId;
       const s = await bridge.getModelSpec(targetId);
-      const args = s.params.map((p) => (p.kind === 'tri' ? 'negated' : p.kind === 'option-int' ? 25 : 25));
-      const runOnce = await bridge.run(s.id, args);
-      const example: VerifyClaimRequest = {
-        format: 'rule-sandbox-verify',
-        quotes: [{ text: s.quote.slice(0, 30), lawId: s.lawId, article: s.article }],
-        claims: [{
-          modelId: s.id,
-          args,
-          ...(runOnce.status === 'ok' && runOnce.result !== undefined ? { expectedResult: runOnce.result } : {}),
-        }],
-      };
-      setJsonText(JSON.stringify(example, null, 2));
+      const args = exampleArgsForSpec(s);
+      const r = await bridge.run(s.id, args);
+      const obj = buildJsonExample(s, r.result ?? null, kind);
+      const text = JSON.stringify(obj, null, 2);
+      setJsonText(text);
       setSubTab('json');
+      await runJson(text);
+      document.getElementById('verify-report-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (e) {
       setRunErr(e instanceof Error ? e.message : String(e));
     }
   };
 
-  const fillQuoteDemo = () => {
-    if (!corpus) return;
-    const f = corpus.files[0];
-    setQuickText(f.text.replace(/\s+/g, '').slice(0, 28) || f.text.slice(0, 28));
-  };
+  // Prefill JSON editor once modelOptions are ready (never overwrites later user edits).
+  useEffect(() => {
+    if (jsonPrefilledRef.current || modelOptions.length === 0) return;
+    jsonPrefilledRef.current = true;
+    void (async () => {
+      try {
+        const targetId = modelOptions.some((m) => m.id === PRESET_MODEL_ID) ? PRESET_MODEL_ID : modelOptions[0].id;
+        const s = await bridge.getModelSpec(targetId);
+        const r = await bridge.run(s.id, exampleArgsForSpec(s));
+        const obj = buildJsonExample(s, r.result ?? null, 'ok');
+        setJsonText(JSON.stringify(obj, null, 2));
+      } catch {
+        // Preset buttons still available once clicked.
+      }
+    })();
+  }, [bridge, modelOptions]);
 
   return (
     <div className="agent-verify-page" data-testid="agent-verify-page">
       <section className="panel">
         <div className="row-between wrap">
           <div>
-            <h2>判断核验（本地离线）</h2>
-            <p className="muted small">核验断案 Agent 或你自己的判断：法条是不是原文、模型真算结果是否一致、证据摘录是否真在卷宗里、结论对未定事实稳不稳。</p>
+            <h2>判断核验（本地离线 · 点按钮即可测试）</h2>
+            <p className="muted small">下面所有输入框都已预填好内容；直接点「一键测试场景」按钮，或随便改几个字再点核验。</p>
           </div>
           <span className="tag tag-ok">当前模型引擎：{engine === 'wasm' ? 'WASM 现场直调' : '预计算表'}</span>
         </div>
@@ -283,12 +217,15 @@ export function AgentVerifyPage(props: Props) {
 
         {subTab === 'quote' && (
           <div data-testid="panel-quote">
-            <label className="block-label">直接打字或粘贴一句法条（空格/换行忽略，文字和标点严格比对）</label>
-            <textarea className="code-area" rows={3} data-testid="quick-quote-input" value={quickText} onChange={(e) => setQuickText(e.target.value)} placeholder="例如：行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定" />
-            <div className="toolbar">
-              <button type="button" className="btn-small" data-testid="quick-quote-demo" onClick={fillQuoteDemo}>填入真实原文示例</button>
-              <span className="muted small">已锁定语料文件：{corpus?.files.length ?? '加载中'} 个</span>
+            <div className="muted small">一键测试场景（点击立即填入并出结果）：</div>
+            <div className="toolbar wrap">
+              {QUOTE_PRESETS.map((q) => (
+                <button type="button" key={q.key} className="btn-small" data-testid={`q-preset-${q.key}`} onClick={() => setQuickText(q.text)}>{q.label}</button>
+              ))}
             </div>
+            <label className="block-label">法条文字（已预填，可直接改任意字/标点；空格换行忽略，文字标点严格比对）</label>
+            <textarea className="code-area" rows={3} data-testid="quick-quote-input" value={quickText} onChange={(e) => setQuickText(e.target.value)} />
+            <div className="muted small">已锁定语料文件：{corpus?.files.length ?? '加载中'} 个</div>
             {quickMatch && quickMatch.status !== 'empty' && (
               <div className="quick-result" data-testid="quick-quote-result" data-status={quickMatch.status}>
                 <div className={quickMatch.status === 'hit' ? 'tag tag-ok' : 'tag tag-bad'} data-testid="quick-quote-status">
@@ -297,7 +234,7 @@ export function AgentVerifyPage(props: Props) {
                 <div className="small" data-testid="quick-quote-file">{quickMatch.message}{quickMatch.matchedFile ? `（文件：${quickMatch.matchedFile}）` : ''}</div>
                 {quickDiff.length > 0 && quickMatch.referenceSnippet && (
                   <div className="diff-box" data-testid="quick-quote-diff">
-                    <div className="muted small">差异对照（红删除线＝你多写/写错的字；绿底＝原文有但你漏写的字）：</div>
+                    <div className="muted small">差异对照（红删除线＝多写/写错的字；绿底＝原文有但你漏写的字）：</div>
                     <div className="diff-line">
                       {quickDiff.map((s, i) => (
                         s.type === 'same' ? <span key={i}>{s.text}</span> : s.type === 'del'
@@ -314,8 +251,14 @@ export function AgentVerifyPage(props: Props) {
 
         {subTab === 'extract' && (
           <div data-testid="panel-extract">
-            <label className="block-label">输入或粘贴一段中文法律分析（自动挑出引号片段与带条号句子核对）</label>
-            <textarea className="code-area" rows={5} data-testid="extract-input" value={extractText} onChange={(e) => setExtractText(e.target.value)} placeholder="例如：某文章称「行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定」，还说「处罚期限一律不得超过十日」。" />
+            <div className="muted small">一键测试段落：</div>
+            <div className="toolbar wrap">
+              {PARAGRAPH_PRESETS.map((p) => (
+                <button type="button" key={p.key} className="btn-small" data-testid={`p-preset-${p.key}`} onClick={() => setExtractText(p.text)}>{p.label}</button>
+              ))}
+            </div>
+            <label className="block-label">中文法律分析段落（已预填，可直接编辑）</label>
+            <textarea className="code-area" rows={5} data-testid="extract-input" value={extractText} onChange={(e) => setExtractText(e.target.value)} />
             <div className="muted small">共识别 {extractResults.length} 个候选片段（最多取前 20 个）：</div>
             <div data-testid="extract-results">
               {extractResults.map((item, i) => (
@@ -329,107 +272,127 @@ export function AgentVerifyPage(props: Props) {
           </div>
         )}
 
-        {subTab === 'form' && spec && (
+        {subTab === 'form' && (
           <div data-testid="panel-form">
-            <div className="toolbar wrap">
-              <label>上游模型：</label>
-              <select data-testid="v-model-select" value={effectiveModelId} onChange={(e) => setFormModelId(e.target.value)}>
-                {modelOptions.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-              </select>
-            </div>
-            <blockquote className="law-quote small-quote">{spec.quote}</blockquote>
-
-            <h4>1. 事实参数（打字/点选，不用写 JSON）</h4>
-            <div className="form-param-list">
-              {spec.params.map((p) => (
-                <div className="form-param-row" key={p.index}>
-                  <div className="small"><strong>参数 {p.index + 1}</strong>（{p.typeLabel}{p.unit && p.unit !== 'none' ? ` · ${unitToZh(p.unit)}` : ''}）</div>
-                  {p.kind === 'tri' ? (
-                    <select data-testid={`v-param-${p.index}`} value={paramRaws[p.index] ?? 'negated'} onChange={(e) => setParamRaws({ ...paramRaws, [p.index]: e.target.value })}>
-                      <option value="established">成立 (established)</option>
-                      <option value="negated">不成立 (negated)</option>
-                      <option value="undetermined">不确定 (undetermined)</option>
-                    </select>
-                  ) : p.kind === 'option-int' ? (
-                    <input type="number" data-testid={`v-param-${p.index}`} value={paramRaws[p.index] ?? ''} onChange={(e) => setParamRaws({ ...paramRaws, [p.index]: e.target.value })} placeholder="数字；留空表示未知 null" />
-                  ) : p.kind === 'int' ? (
-                    <input type="number" data-testid={`v-param-${p.index}`} value={paramRaws[p.index] ?? ''} onChange={(e) => setParamRaws({ ...paramRaws, [p.index]: e.target.value })} />
-                  ) : p.kind === 'bool' ? (
-                    <select data-testid={`v-param-${p.index}`} value={paramRaws[p.index] ?? 'true'} onChange={(e) => setParamRaws({ ...paramRaws, [p.index]: e.target.value })}>
-                      <option value="true">true</option>
-                      <option value="false">false</option>
-                    </select>
-                  ) : (
-                    <input type="text" className="const-input" data-testid={`v-param-${p.index}`} value={paramRaws[p.index] ?? ''} onChange={(e) => setParamRaws({ ...paramRaws, [p.index]: e.target.value })} />
-                  )}
-                  <input
-                    type="text"
-                    className="evidence-inline-input"
-                    data-testid={`v-evidence-${p.index}`}
-                    value={evidenceRaws[p.index] ?? ''}
-                    onChange={(e) => setEvidenceRaws({ ...evidenceRaws, [p.index]: e.target.value })}
-                    placeholder="（可选）卷宗里支持该参数的原文摘录（≥6字）"
-                  />
-                </div>
-              ))}
+            <div className="preset-panel" data-testid="form-presets">
+              <div className="muted small"><strong>一键测试场景（点击自动填表并立即核验）</strong>——每个按钮的结果都已通过真实模型测试校验：</div>
+              <div className="toolbar wrap">
+                {FORM_PRESETS.map((p) => (
+                  <button type="button" key={p.key} className="btn-small" data-testid={`form-preset-${p.key}`} disabled={running || !corpus} onClick={() => applyFormPreset(p)}>{p.label}</button>
+                ))}
+              </div>
+              <div className="preset-hint" data-testid="preset-hint">{presetHint}</div>
             </div>
 
-            <h4>2. 我认为的结论</h4>
-            <div className="toolbar wrap">
-              {spec.result.kind !== 'tri' && (
-                <select data-testid="v-extract" value={extractSel} onChange={(e) => setExtractSel(e.target.value)}>
-                  <option value="direct">整体（不提取三值）</option>
-                  <option value="index:0">元组第 1 项</option>
-                  <option value="index:1">元组第 2 项</option>
-                  <option value="index:2">元组第 3 项</option>
-                  {(spec.result.fields || []).map((f) => <option key={f} value={`field:${f}`}>字段 {f}</option>)}
-                </select>
-              )}
-              <select data-testid="v-expected-conclusion" value={expectedSel} onChange={(e) => setExpectedSel(e.target.value)}>
-                <option value="established">我认为结论：成立</option>
-                <option value="negated">我认为结论：不成立</option>
-                <option value="undetermined">我认为结论：未定</option>
-                <option value="">只算给我看，不比对结论</option>
-              </select>
-            </div>
-
-            <h4>3. 卷宗原文（可选，用于核对上方证据摘录）</h4>
-            <textarea className="code-area" rows={3} data-testid="v-material-text" value={materialText} onChange={(e) => setMaterialText(e.target.value)} placeholder="粘贴或打字输入卷宗材料原文；不填则证据锚点标为未核验（skipped）。" />
-
-            <div className="rob-box">
-              <label className="inline-label">
-                <input type="checkbox" data-testid="v-rob-toggle" checked={robOn} onChange={(e) => setRobOn(e.target.checked)} />
-                加测稳健性：以当前参数算出的结果为准，变动一个参数看结论会不会变
-              </label>
-              {robOn && (
+            {spec && (
+              <>
                 <div className="toolbar wrap">
-                  <label>变动参数：</label>
-                  <select data-testid="v-rob-arg" value={robArg} onChange={(e) => setRobArg(Number(e.target.value))}>
-                    {spec.params.map((p) => <option key={p.index} value={p.index}>参数 {p.index + 1}（{p.typeLabel}）</option>)}
+                  <label>上游模型：</label>
+                  <select data-testid="v-model-select" value={effectiveModelId} onChange={(e) => { pendingFieldsRef.current = null; setFormModelId(e.target.value); }}>
+                    {modelOptions.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
                   </select>
-                  <label>测试取值（逗号分隔）：</label>
-                  <input type="text" data-testid="v-rob-cands" value={robCands} onChange={(e) => setRobCands(e.target.value)} placeholder="如 21,25,30 或 negated,established" />
                 </div>
-              )}
-            </div>
+                <blockquote className="law-quote small-quote">{spec.quote}</blockquote>
 
-            <div className="toolbar">
-              <button type="button" className="btn-primary" data-testid="run-form-verify-btn" disabled={running || !corpus} onClick={runForm}>{running ? '核验中…' : '开始核验'}</button>
-              <button type="button" className="btn" data-testid="form-to-json-btn" onClick={async () => {
-                try { setJsonText(JSON.stringify(await buildFormRequest(), null, 2)); setSubTab('json'); }
-                catch (e) { setRunErr(e instanceof Error ? e.message : String(e)); }
-              }}>转成 JSON 查看/微调</button>
-            </div>
+                <h4>1. 事实参数（打字/点选，不用写 JSON）</h4>
+                <div className="form-param-list">
+                  {spec.params.map((p) => (
+                    <div className="form-param-row" key={p.index}>
+                      <div className="small"><strong>参数 {p.index + 1}</strong>（{p.typeLabel}{p.unit && p.unit !== 'none' ? ` · ${unitToZh(p.unit)}` : ''}）</div>
+                      {p.kind === 'tri' ? (
+                        <select data-testid={`v-param-${p.index}`} value={form.paramRaws[p.index] ?? 'negated'} onChange={(e) => setForm({ ...form, paramRaws: { ...form.paramRaws, [p.index]: e.target.value } })}>
+                          <option value="established">成立 (established)</option>
+                          <option value="negated">不成立 (negated)</option>
+                          <option value="undetermined">不确定 (undetermined)</option>
+                        </select>
+                      ) : p.kind === 'option-int' ? (
+                        <input type="number" data-testid={`v-param-${p.index}`} value={form.paramRaws[p.index] ?? ''} onChange={(e) => setForm({ ...form, paramRaws: { ...form.paramRaws, [p.index]: e.target.value } })} placeholder="数字；留空表示未知 null" />
+                      ) : p.kind === 'int' ? (
+                        <input type="number" data-testid={`v-param-${p.index}`} value={form.paramRaws[p.index] ?? ''} onChange={(e) => setForm({ ...form, paramRaws: { ...form.paramRaws, [p.index]: e.target.value } })} />
+                      ) : p.kind === 'bool' ? (
+                        <select data-testid={`v-param-${p.index}`} value={form.paramRaws[p.index] ?? 'true'} onChange={(e) => setForm({ ...form, paramRaws: { ...form.paramRaws, [p.index]: e.target.value } })}>
+                          <option value="true">true</option>
+                          <option value="false">false</option>
+                        </select>
+                      ) : (
+                        <input type="text" className="const-input" data-testid={`v-param-${p.index}`} value={form.paramRaws[p.index] ?? ''} onChange={(e) => setForm({ ...form, paramRaws: { ...form.paramRaws, [p.index]: e.target.value } })} />
+                      )}
+                      <input
+                        type="text"
+                        className="evidence-inline-input"
+                        data-testid={`v-evidence-${p.index}`}
+                        value={form.evidenceRaws[p.index] ?? ''}
+                        onChange={(e) => setForm({ ...form, evidenceRaws: { ...form.evidenceRaws, [p.index]: e.target.value } })}
+                        placeholder="（可选）卷宗里支持该参数的原文摘录（≥6字）"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <h4>2. 我认为的结论</h4>
+                <div className="toolbar wrap">
+                  {spec.result.kind !== 'tri' && (
+                    <select data-testid="v-extract" value={form.extractSel} onChange={(e) => setForm({ ...form, extractSel: e.target.value })}>
+                      <option value="direct">整体（不提取三值）</option>
+                      <option value="index:0">元组第 1 项</option>
+                      <option value="index:1">元组第 2 项</option>
+                      <option value="index:2">元组第 3 项</option>
+                      {(spec.result.fields || []).map((f) => <option key={f} value={`field:${f}`}>字段 {f}</option>)}
+                    </select>
+                  )}
+                  <select data-testid="v-expected-conclusion" value={form.expectedSel} onChange={(e) => setForm({ ...form, expectedSel: e.target.value })}>
+                    <option value="established">我认为结论：成立</option>
+                    <option value="negated">我认为结论：不成立</option>
+                    <option value="undetermined">我认为结论：未定</option>
+                    <option value="">只算给我看，不比对结论</option>
+                  </select>
+                </div>
+
+                <h4>3. 卷宗原文（用于核对上方证据摘录）</h4>
+                <textarea className="code-area" rows={3} data-testid="v-material-text" value={form.materialText} onChange={(e) => setForm({ ...form, materialText: e.target.value })} />
+
+                <div className="rob-box">
+                  <label className="inline-label">
+                    <input type="checkbox" data-testid="v-rob-toggle" checked={form.robOn} onChange={(e) => setForm({ ...form, robOn: e.target.checked })} />
+                    加测稳健性：以当前参数算出的结果为准，变动一个参数看结论会不会变
+                  </label>
+                  {form.robOn && (
+                    <div className="toolbar wrap">
+                      <label>变动参数：</label>
+                      <select data-testid="v-rob-arg" value={form.robArg} onChange={(e) => setForm({ ...form, robArg: Number(e.target.value) })}>
+                        {spec.params.map((p) => <option key={p.index} value={p.index}>参数 {p.index + 1}（{p.typeLabel}）</option>)}
+                      </select>
+                      <label>测试取值（逗号分隔）：</label>
+                      <input type="text" data-testid="v-rob-cands" value={form.robCands} onChange={(e) => setForm({ ...form, robCands: e.target.value })} />
+                    </div>
+                  )}
+                </div>
+
+                <div className="toolbar">
+                  <button type="button" className="btn-primary" data-testid="run-form-verify-btn" disabled={running || !corpus} onClick={runForm}>{running ? '核验中…' : '按当前表单核验'}</button>
+                  <button type="button" className="btn" data-testid="form-to-json-btn" onClick={async () => {
+                    try { setJsonText(JSON.stringify(await buildFormVerifyRequest(spec, form, bridge), null, 2)); setSubTab('json'); }
+                    catch (e) { setRunErr(e instanceof Error ? e.message : String(e)); }
+                  }}>转成 JSON 查看/微调</button>
+                </div>
+              </>
+            )}
           </div>
         )}
 
         {subTab === 'json' && (
           <div data-testid="panel-json">
-            <label className="block-label">VerifyClaimRequest JSON（带 <code>format: &quot;rule-sandbox-verify&quot;</code>）</label>
-            <textarea className="code-area" rows={12} data-testid="verify-json-input" value={jsonText} onChange={(e) => setJsonText(e.target.value)} placeholder='粘贴断案 Agent 输出的核验请求 JSON，或点击「填入示例」…' />
+            <div className="muted small">一键测试 Agent 输出：</div>
+            <div className="toolbar wrap">
+              {JSON_PRESETS.map((jp) => (
+                <button type="button" key={jp.key} className="btn-small" data-testid={`j-preset-${jp.key}`} disabled={running || !corpus} onClick={() => applyJsonPreset(jp.kind)}>{jp.label}</button>
+              ))}
+            </div>
+            <label className="block-label">VerifyClaimRequest JSON（已预填，可编辑或粘贴 Agent 输出）</label>
+            <textarea className="code-area" rows={12} data-testid="verify-json-input" value={jsonText} onChange={(e) => setJsonText(e.target.value)} />
             <div className="toolbar wrap">
               <button type="button" className="btn-primary" data-testid="run-json-verify-btn" disabled={running || !corpus || !jsonText.trim()} onClick={() => runJson()}>核验这段 JSON</button>
-              <button type="button" className="btn" data-testid="v-fill-example" onClick={fillExampleJson}>填入示例</button>
+              <button type="button" className="btn" data-testid="v-fill-example" onClick={() => applyJsonPreset('ok')}>重置为全绿示例</button>
               <input type="file" accept="application/json" data-testid="verify-json-file" onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (f) {

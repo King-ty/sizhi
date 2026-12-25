@@ -1,77 +1,91 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('Agent 判断核验页（纯本地打字与 JSON 核验）', () => {
-  test('法条打字速查：输入原文命中、打错天数显示差异高亮', async ({ page }) => {
+test.describe('Agent 判断核验页（预填 + 一键场景按钮）', () => {
+  test('打开页面默认已预填内容，法条速查无需打字点按钮即出结果与差异高亮', async ({ page }) => {
     await page.goto('/');
     await page.getByTestId('nav-verify').click();
     await expect(page.getByTestId('agent-verify-page')).toBeVisible();
     await page.getByTestId('verify-sub-quote').click();
 
-    await page.getByTestId('quick-quote-input').fill('行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定');
+    // Pre-filled from first paint: immediately hit
+    await expect(page.getByTestId('quick-quote-input')).not.toHaveValue('');
     await expect(page.getByTestId('quick-quote-result')).toHaveAttribute('data-status', 'hit');
-    await expect(page.getByTestId('quick-quote-status')).toContainText('逐字命中');
 
-    await page.getByTestId('quick-quote-input').fill('行政机关应当自受理行政许可申请之日起三十日内作出行政许可决定');
+    await page.getByTestId('q-preset-typo-num').click();
     await expect(page.getByTestId('quick-quote-result')).not.toHaveAttribute('data-status', 'hit');
     await expect(page.getByTestId('quick-quote-diff')).toBeVisible();
-    expect((await page.getByTestId('quick-quote-diff').locator('del.diff-del').allInnerTexts()).join('')).toContain('三');
-    expect((await page.getByTestId('quick-quote-diff').locator('ins.diff-add').allInnerTexts()).join('')).toContain('二');
+
+    await page.getByTestId('q-preset-drop-not').click();
+    await expect(page.getByTestId('quick-quote-result')).not.toHaveAttribute('data-status', 'hit');
+    expect((await page.getByTestId('quick-quote-diff').locator('ins.diff-add').allInnerTexts()).join('')).toContain('不');
+
+    await page.getByTestId('q-preset-fabricated').click();
+    await expect(page.getByTestId('quick-quote-result')).toHaveAttribute('data-status', 'miss');
+
+    await page.getByTestId('q-preset-orig').click();
+    await expect(page.getByTestId('quick-quote-result')).toHaveAttribute('data-status', 'hit');
   });
 
-  test('中文段落自动挑引文：真引文命中、编造引文标红', async ({ page }) => {
+  test('段落自动挑引文：默认预填即一绿一红，预设按钮一键切换', async ({ page }) => {
     await page.goto('#verify');
     await page.getByTestId('verify-sub-extract').click();
-    await page.getByTestId('extract-input').fill('某文章称「行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定」，但又说「所有许可一律应当在十分钟内办完不得延长」。');
-    await expect(page.getByTestId('extract-item').first()).toBeVisible();
+    await expect(page.getByTestId('extract-input')).not.toHaveValue('');
     await expect(page.getByTestId('extract-results').locator('[data-status="hit"]').first()).toBeVisible();
-    const badCount = await page.getByTestId('extract-results').locator('[data-status]:not([data-status="hit"])').count();
-    expect(badCount).toBeGreaterThan(0);
+    expect(await page.getByTestId('extract-results').locator('[data-status]:not([data-status="hit"])').count()).toBeGreaterThan(0);
+
+    await page.getByTestId('p-preset-all-true').click();
+    expect(await page.getByTestId('extract-results').locator('[data-status="hit"]').count()).toBeGreaterThanOrEqual(2);
+    expect(await page.getByTestId('extract-results').locator('[data-status]:not([data-status="hit"])')).toHaveCount(0);
+
+    await page.getByTestId('p-preset-all-fake').click();
+    await expect(page.getByTestId('extract-results').locator('[data-status="hit"]')).toHaveCount(0);
   });
 
-  test('打字填表核验：真值一致全绿、改错结论打回并给修正反馈；JSON 示例与导入一致', async ({ page }) => {
+  test('打字填表页五个一键场景按钮：全绿/三类打回/稳健性反例全部一键即现', async ({ page }) => {
     await page.goto('#verify');
     await page.getByTestId('engine-select').selectOption('wasm');
     await expect(page.getByTestId('active-engine')).toHaveText('wasm', { timeout: 45_000 });
     await page.getByTestId('nav-verify').click();
 
-    await page.getByTestId('v-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
-    await expect(page.getByTestId('v-param-0')).toBeVisible();
-    await page.getByTestId('v-param-0').fill('25');
-    await page.getByTestId('v-param-1').selectOption('negated');
-    await page.getByTestId('v-expected-conclusion').selectOption('established');
+    for (const [key, expected] of [
+      ['ok-ontime', 'verified'],
+      ['ok-overdue', 'verified'],
+      ['bad-conclusion', 'rejected'],
+      ['bad-evidence', 'rejected'],
+      ['bad-robustness', 'rejected'],
+    ] as const) {
+      await page.getByTestId(`form-preset-${key}`).click();
+      await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', expected);
+    }
 
-    const materialSentence = '虚构卷宗记载该申请于周一受理，办理天数已达二十五天，且未有负责人签字批准延长。';
-    await page.getByTestId('v-material-text').fill(materialSentence);
-    await page.getByTestId('v-evidence-0').fill('办理天数已达二十五天');
+    // Last preset is robustness counterexample: verify counterexample row is visible
+    await expect(page.getByTestId('robustness-item')).toHaveAttribute('data-status', 'fail');
+    await expect(page.getByTestId('verify-feedback')).toBeVisible();
 
-    await page.getByTestId('v-rob-toggle').check();
-    await page.getByTestId('v-rob-arg').selectOption('0');
-    await page.getByTestId('v-rob-cands').fill('21,25,30');
-
-    await page.getByTestId('run-form-verify-btn').click();
+    // Manual typing tweak on top of preset still works
+    await page.getByTestId('form-preset-ok-overdue').click();
     await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'verified');
-    await expect(page.getByTestId('verify-overall')).toContainText('全部核验通过');
-    await expect(page.getByTestId('robustness-item')).toHaveAttribute('data-status', 'pass-exhaustive');
-
-    // 改错结论后打回
     await page.getByTestId('v-expected-conclusion').selectOption('negated');
     await page.getByTestId('run-form-verify-btn').click();
     await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
-    await expect(page.getByTestId('verify-feedback')).toBeVisible();
-    const fbVal = await page.getByTestId('feedback-textarea').inputValue();
-    expect(fbVal).toContain('模型结论核验未通过');
 
-    // 点击复制按钮不报错并给出提示
     await page.getByTestId('copy-feedback-btn').click();
     await expect(page.getByTestId('copy-feedback-tip')).toBeVisible();
+  });
 
-    // 表单转 JSON 与 JSON 示例核验
-    await page.getByTestId('v-expected-conclusion').selectOption('established');
-    await page.getByTestId('form-to-json-btn').click();
-    expect(await page.getByTestId('verify-json-input').inputValue()).toContain('rule-sandbox-verify');
-    await page.getByTestId('v-fill-example').click();
-    await page.getByTestId('run-json-verify-btn').click();
+  test('Agent JSON 模式：预填非空、三个一键预设按钮与 JSON 导入工作正常', async ({ page }) => {
+    await page.goto('#verify');
+    await page.getByTestId('verify-sub-json').click();
+    await expect(page.getByTestId('verify-json-input')).not.toHaveValue('');
+
+    await page.getByTestId('j-preset-ok').click();
     await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'verified');
+
+    await page.getByTestId('j-preset-bad-model').click();
+    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
+
+    await page.getByTestId('j-preset-bad-quote').click();
+    await expect(page.getByTestId('verify-report')).toHaveAttribute('data-overall', 'rejected');
   });
 
   test('卷宗原文与打字输入不写入 localStorage（隐私核查）', async ({ page }) => {
