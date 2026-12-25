@@ -302,6 +302,28 @@ export function buildModelData(opts = {}) {
   const resolvedVectors = verificationVectors.map((v) => ({ modelId: v.modelId, args: v.args, result: byKey.get(v.key) }));
   fs.writeFileSync(path.join(outDir, 'verification-vectors.json'), JSON.stringify(resolvedVectors), 'utf8');
 
+  // Locked corpus bundle for offline Agent verification (statute quotes checked verbatim against
+  // SHA-256-pinned corpus files; bundle is generated, never committed to git).
+  const anchorByFile = new Map((cfg.sourceAnchors || []).map((a) => [a.file, a.sha256]));
+  const corpusFiles = [...anchorByFile.keys()].sort().map((relFile) => {
+    const p = path.join(subRoot, relFile);
+    if (!fs.existsSync(p)) throw new Error(`锁定语料文件不存在（fail-closed）：${relFile}`);
+    const buf = fs.readFileSync(p);
+    const digest = sha256(buf);
+    if (anchorByFile.get(relFile) !== digest) {
+      throw new Error(`生成语料包时哈希与 upstream.json 不符（fail-closed）：${relFile}`);
+    }
+    const lawId = Object.keys(cfg.lawTitles || {}).find((id) => relFile.split('/').includes(id));
+    const am = /第0*(\d+)条/.exec(path.basename(relFile));
+    const article = am ? String(Number(am[1])) : undefined;
+    return { file: relFile, sha256: digest, lawId, article, text: buf.toString('utf8') };
+  });
+  fs.writeFileSync(path.join(outDir, 'corpus-bundle.json'), JSON.stringify({
+    format: 'rule-sandbox-corpus-bundle',
+    upstreamCommit: cfg.commit,
+    files: corpusFiles,
+  }), 'utf8');
+
   const manifestModels = selected.map((m) => {
     const copy = { ...m };
     delete copy.exhaustive;

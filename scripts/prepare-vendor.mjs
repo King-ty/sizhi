@@ -13,13 +13,15 @@ const required = [
   'public/wasm/bridge_models.wasm',
   'public/wasm-z3/z3_bridge.mjs',
   'public/wasm-z3/z3_bridge.wasm',
+  'public/model-data/manifest.json',
+  'public/model-data/corpus-bundle.json',
 ];
 
 const missing = required.filter((rel) => !fs.existsSync(path.join(root, rel)));
 if (missing.length > 0) {
   console.error('[vendor] 缺少本地交叉编译的 WASM 产物：');
   for (const m of missing) console.error(`  - ${m}`);
-  console.error('[vendor] 请先运行 npm run build:wasm 与 npm run build:z3-wasm（需 Emscripten 环境变量）。');
+  console.error('[vendor] 请先运行 npm run build:models（生成模型数据与语料包），以及带 Emscripten 环境变量的 npm run build:wasm / build:z3-wasm。');
   process.exit(1);
 }
 

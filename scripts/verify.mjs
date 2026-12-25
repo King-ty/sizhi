@@ -33,10 +33,12 @@ run(process.execPath, ['--experimental-strip-types', '--test', ...unitFiles]);
 run(process.execPath, ['--experimental-strip-types', 'scripts/smoke-bridge.mjs']);
 run(process.execPath, ['scripts/check-wasm-native.mjs']);
 run('npm', ['run', 'build']);
+run('npm', ['run', 'verify:claim', '--', 'verify', 'skills/legal-verifier/examples/claim.example.json', '--compact']);
 
 const builtArtifacts = [
   'dist-web/index.html',
   'dist-web/model-data/manifest.json',
+  'dist-web/model-data/corpus-bundle.json',
   'dist-web/wasm/bridge_models.wasm',
   'dist-web/wasm/bridge_models.mjs',
   'dist-web/wasm-z3/z3_bridge.wasm',
@@ -50,4 +52,4 @@ for (const rel of builtArtifacts) {
 if (fs.existsSync(path.join(ROOT, 'dist-web/wasm-z3/z3-built.wasm'))) {
   throw new Error('dist-web 中不应包含 pthread 版 z3-built.wasm');
 }
-console.log('\n[verify] 全部通过（类型、lint、单测、隐私历史检查、桥接与语料核验、WASM/原生对拍、静态构建）。');
+console.log('\n[verify] 全部通过（类型、lint、单测、隐私历史检查、桥接与语料核验、WASM/原生对拍、Agent 核验 CLI 示例与静态构建）。');

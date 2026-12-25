@@ -12,6 +12,8 @@
     "build": "node scripts/prepare-vendor.mjs && vite build",
     "start": "node scripts/prepare-vendor.mjs && vite preview",
     "preview:static": "node scripts/serve-dist.mjs",
+    "verify:claim": "node --experimental-strip-types cli/verify.mjs",
+    "mcp": "node --experimental-strip-types cli/mcp-server.mjs",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt",
     "check": "tsc --noEmit",
@@ -26,8 +28,10 @@
     "prepare:vendor": "node scripts/prepare-vendor.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0",
