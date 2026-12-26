@@ -47,8 +47,33 @@ jobs:
             sh "${{ runner.temp }}/elan-init.sh" -y --default-toolchain "$(cat third_party/lean-cn-law/lean-toolchain)"
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Cache upstream Lake build artifacts (.olean/.c)
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - run: npm ci
+      - name: Restore Emscripten SDK cache
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: /tmp/emsdk
+          key: emsdk-${{ runner.os }}-3.1.74
+          restore-keys: |
+            emsdk-${{ runner.os }}-
+      - name: Install pinned Emscripten SDK 3.1.74
+        run: |
+          if [ ! -x /tmp/emsdk/upstream/emscripten/emcc ]; then
+            rm -rf /tmp/emsdk
+            git clone --branch 3.1.74 --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+            python3 /tmp/emsdk/emsdk.py install 3.1.74
+          fi
+          python3 /tmp/emsdk/emsdk.py activate 3.1.74
+          test -x /tmp/emsdk/upstream/emscripten/emcc
+      - name: Save Emscripten SDK cache immediately
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: /tmp/emsdk
+          key: emsdk-${{ runner.os }}-3.1.74
+      - name: Restore upstream Lake build artifacts
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             third_party/lean-cn-law/.lake/build
@@ -56,8 +81,9 @@ jobs:
           key: upstream-lake-${{ runner.os }}-${{ hashFiles('config/upstream.json', 'third_party/lean-cn-law/lean-toolchain') }}
           restore-keys: |
             upstream-lake-${{ runner.os }}-
-      - name: Cache bridge native objects and generated shards
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore bridge native objects and generated shards
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             .cache/bridge/native-obj
@@ -67,38 +93,48 @@ jobs:
           key: bridge-native-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'config/upstream.json', 'bridge/lean/*.lean', 'bridge/lean/*.txt') }}
           restore-keys: |
             bridge-native-${{ runner.os }}-
-      - run: npm ci
-      - name: Fetch pinned prebuilt Release artifacts (WASM z3 & base archive check)
-        run: npm run fetch:artifacts
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build full-library native bridge & model data on Linux
-        run: npm run build:models
-      - name: Cache Emscripten SDK
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: /tmp/emsdk
-          key: emsdk-${{ runner.os }}-1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5
-      - name: Install pinned Emscripten SDK
-        run: |
-          if [ ! -x /tmp/emsdk/upstream/emscripten/emcc ]; then
-            git clone https://github.com/emscripten-core/emsdk.git /tmp/emsdk
-            git -C /tmp/emsdk checkout --detach 1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5
-            python3 /tmp/emsdk/emsdk.py install 1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5
-          fi
-          python3 /tmp/emsdk/emsdk.py activate 1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5
-          test -x /tmp/emsdk/upstream/emscripten/emcc
-      - name: Cache Emscripten WASM build objects and runtime libs
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Restore Emscripten WASM build objects and runtime libs
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: .cache/wasm-build
           key: wasm-objs-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'bridge/lean/*.lean', 'bridge/wasm/*', 'scripts/build-wasm.mjs', 'config/upstream.json') }}
           restore-keys: |
             wasm-objs-${{ runner.os }}-
+      - name: Fetch pinned prebuilt Release artifacts
+        run: npm run fetch:artifacts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build full-library native bridge & model data on Linux
+        run: npm run build:models
+      - name: Save upstream Lake build cache immediately after native data build
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            third_party/lean-cn-law/.lake/build
+            !third_party/lean-cn-law/.lake/build/**/*.ilean
+          key: upstream-lake-${{ runner.os }}-${{ hashFiles('config/upstream.json', 'third_party/lean-cn-law/lean-toolchain') }}
+      - name: Save bridge native cache immediately after native data build
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            .cache/bridge/native-obj
+            .cache/bridge/gen-olean
+            .cache/bridge/gen-c
+            .cache/bridge/shards
+          key: bridge-native-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'config/upstream.json', 'bridge/lean/*.lean', 'bridge/lean/*.txt') }}
       - name: Build model WASM packs on Linux
         run: npm run build:wasm
         env:
           EMSDK_ROOT: /tmp/emsdk
+      - name: Save Emscripten WASM build cache immediately after WASM build
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .cache/wasm-build
+          key: wasm-objs-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'bridge/lean/*.lean', 'bridge/wasm/*', 'scripts/build-wasm.mjs', 'config/upstream.json') }}
       - name: Verify and unit tests (includes native vs WASM parity)
         run: npm run verify
       - name: Playwright end-to-end tests
