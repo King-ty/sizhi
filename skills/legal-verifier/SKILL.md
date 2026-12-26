@@ -58,6 +58,28 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
   - `{"op":"implies","a":<节点>,"b":<节点>}`（按 `¬a ∨ b`）
   - `{"op":"cmp","cmpOp":"<=","a":<节点>,"b":<节点>}`（`cmpOp` 支持 `== != < <= > >=`，对论据三值序 `negated=0, undetermined=1, established=2` 比较）
 
+### 参数 `kind` 与 `args` JSON 格式速查
+
+先用 `legal_get_model_spec` 读 `params` 数组（按 `index` 顺序对应 `args` 位置）。各 `kind` 的 JSON 值写法：
+
+| `kind` | `args` 元素格式 | 说明 |
+| --- | --- | --- |
+| `tri` | `"established"` / `"negated"` / `"undetermined"` | 三值参数；未核实事实填 `"undetermined"` 参与消元 |
+| `int` / `fin` | 整数（`fin` 须 `0 ≤ v < size`） | `Nat` 不可为负 |
+| `option-int` | 非负整数或 `null` | `null` 表示未知并参与消元 |
+| `bool` | `true` / `false` | |
+| `string` | 字符串 | |
+| `option` | `null` 或 `item` 描述的合法值 | `null` 参与消元 |
+| `list` | JSON 数组（元素符合 `element`） | |
+| `tuple` | JSON 数组（依次符合 `items`） | |
+| `struct` | `{ "字段名": 值, ... }` | 字段定义见 `fields` |
+| `enum` | 字符串，取 `values` 中某一个（如 `"platoon"`） | 枚举分支值；非三值，自证须附卷宗原话 `evidence` |
+| `adt` | `{ "tag": "<cases 中的 tag>", "fields": { ... } }` | 多分支类型，每个分支字段见 `cases[].fields` |
+| `sum` | `{ "tag": "inl", "value": ... }` 或 `{ "tag": "inr", "value": ... }` | 左/右二选一 |
+| `fun-table` | 完整真值表对象（键须含 `domainKeys` 全部键名） | 例 `{"alpha":"established","beta":"negated"}`；系统会把它还原为真实 Lean 函数传入原版模型，缺键会被拒 |
+
+注意：部分返回函数类型的模型已由构建器做「参数外提」——`params` 末尾追加的参数就是原模型返回函数所需的输入参数。你只需按 `params` 顺序传普通 JSON 值，`args` 长度等于 `params` 长度即可，无需理解内部函数结构。
+
 ## 三、调用方式
 
 前提：`sizhi` 仓库根目录 `<REPO>` 已有构建产物。使用者最简方式是在 `<REPO>` 运行 `npm run fetch:artifacts` 从公开 Release 一键拉取预编译 WASM 分包与全语料分包（公开仓免登录、无需 Lean 或 `gh`）。也可自行 `npm run build:models` 与 `npm run build:wasm`。

@@ -132,3 +132,30 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     expect(unsupportedCountBefore).toBeGreaterThan(0);
   });
 });
+
+test('模型库：含 enum 枚举参数的可算模型可填枚举字符串并用原版 WASM 真算成功', async ({ page }) => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const manifestPath = path.join(process.cwd(), 'public/model-data/manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const candidates = (manifest.models || []).filter((m: { supported?: boolean; params?: Array<{ kind?: string; values?: string[] }> }) =>
+    m.supported === true && Array.isArray(m.params) && m.params.length === 1 && m.params[0].kind === 'enum' && Array.isArray(m.params[0].values) && m.params[0].values.length > 0,
+  );
+  test.skip(candidates.length === 0, '当前产物尚无单参数 enum 模型');
+  const target = candidates[0] as { id: string; params: Array<{ values: string[] }> };
+  const enumValue = target.params[0].values[0];
+
+  await page.goto('/');
+  await page.getByTestId('nav-library').click();
+  await page.getByTestId('lib-search').fill(target.id);
+  const item = page.locator(`[data-testid="lib-model-item"][data-model-id="${target.id}"]`);
+  await expect(item).toBeVisible({ timeout: 20_000 });
+  await item.click();
+  await expect(page.getByTestId('lib-model-id')).toHaveText(target.id);
+  await expect(page.getByTestId('lib-supported-tag')).toHaveText('可现场真算');
+  await expect(page.getByTestId('param-enum-hint-0')).toBeVisible();
+
+  await page.getByTestId('param-input-0').fill(enumValue);
+  await page.getByTestId('run-model-trial-btn').click();
+  await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 90_000 });
+});

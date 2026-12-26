@@ -282,6 +282,12 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                     参数 {i + 1}：<code>{p.typeLabel}</code>
                     <span className="muted small">（{p.kind}{p.unit && p.unit !== 'none' ? `，单位 ${unitToZh(p.unit)}` : ''}）</span>
                     {p.factHint && <div className="muted small">{p.factHint}</div>}
+                    {p.kind === 'enum' && p.values && (
+                      <div className="muted small" data-testid={`param-enum-hint-${i}`}>可选枚举字符串：{p.values.join(' / ')}</div>
+                    )}
+                    {p.kind === 'fun-table' && p.domainKeys && (
+                      <div className="muted small">真值表 JSON 对象，须包含全部键：{p.domainKeys.join(', ')}</div>
+                    )}
                   </label>
                   <input
                     type="text"

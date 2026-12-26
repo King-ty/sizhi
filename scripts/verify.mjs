@@ -54,6 +54,7 @@ if (fs.existsSync(rejectExample)) {
 const builtArtifacts = [
   'dist-web/index.html',
   'dist-web/model-data/manifest.json',
+  'dist-web/model-data/summary.json',
   'dist-web/model-data/catalog.json',
   'dist-web/model-data/corpus-bundle.json',
   'dist-web/model-data/corpus-registry.json',

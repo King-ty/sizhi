@@ -59,7 +59,60 @@ export function domainForParam(p) {
     case 'struct': {
       const fs = Array.isArray(p.fields) ? p.fields : [];
       if (fs.length === 0) return [{}];
-      return cartesian(fs.map((f) => domainForParam(f)), 32);
+      const rows = cartesian(fs.map((f) => domainForParam(f)), 32);
+      return dedupeJsonList(rows.map((vals) => {
+        const o = {};
+        fs.forEach((f, i) => { o[f.name] = vals[i]; });
+        return o;
+      }));
+    }
+    case 'enum':
+      return Array.isArray(p.values) && p.values.length > 0 ? p.values : ['__missing_enum_value'];
+    case 'fin': {
+      const n = Number.isInteger(p.size) && p.size > 0 ? p.size : 1;
+      const vals = [0, 1, 2, 3, 4, 5].filter((x) => x < n);
+      return vals.length > 0 ? vals : [0];
+    }
+    case 'adt': {
+      const cs = Array.isArray(p.cases) ? p.cases : [];
+      const out = [];
+      for (const c of cs) {
+        const fs = Array.isArray(c.fields) ? c.fields : [];
+        const rows = fs.length === 0 ? [[]] : cartesian(fs.map((f) => domainForParam(f)), 4);
+        for (const vals of rows) {
+          const fieldsObj = {};
+          fs.forEach((f, i) => { fieldsObj[f.name] = vals[i]; });
+          out.push({ tag: c.tag, fields: fieldsObj });
+        }
+      }
+      return out.length > 0 ? dedupeJsonList(out).slice(0, 64) : [{ tag: '__unknown', fields: {} }];
+    }
+    case 'sum': {
+      const ls = domainForParam(p.left || { kind: 'tri' }).slice(0, 4);
+      const rs = domainForParam(p.right || { kind: 'tri' }).slice(0, 4);
+      return dedupeJsonList([
+        ...ls.map((v) => ({ tag: 'inl', value: v })),
+        ...rs.map((v) => ({ tag: 'inr', value: v })),
+      ]);
+    }
+    case 'fun-table': {
+      const keys = Array.isArray(p.domainKeys) ? p.domainKeys : [];
+      const rDom = domainForParam(p.ret || { kind: 'tri' });
+      if (keys.length === 0) return [{}];
+      const variants = [];
+      const pushObj = (fn) => {
+        const o = {};
+        keys.forEach((k, i) => { o[k] = fn(i); });
+        variants.push(o);
+      };
+      const count = Math.max(3, Math.min(rDom.length, 6));
+      for (let v = 0; v < count; v += 1) {
+        pushObj(() => rDom[v % rDom.length]);
+      }
+      for (let shift = 1; shift <= 2; shift += 1) {
+        pushObj((i) => rDom[(i + shift) % rDom.length]);
+      }
+      return dedupeJsonList(variants);
     }
     default:
       return [0, 1, 2];
@@ -157,6 +210,42 @@ function checkValueAgainstParam(p, v, path) {
       for (const f of p.fields || []) {
         if (!(f.name in v)) return err(`缺少字段 ${f.name}`);
         const e = checkValueAgainstParam(f, v[f.name], `${path}.${f.name}`);
+        if (e) return e;
+      }
+      return null;
+    }
+    case 'enum':
+      if (typeof v !== 'string' || !(p.values || []).includes(v)) return err(`应为枚举值之一 [${(p.values || []).join(', ')}]`);
+      return null;
+    case 'fin': {
+      const n = Number.isInteger(p.size) ? p.size : 1;
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v >= n) return err(`应为 0 到 ${n - 1} 之间的整数`);
+      return null;
+    }
+    case 'adt': {
+      if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.tag !== 'string') return err('应为含 tag 字符串的对象');
+      const cs = (p.cases || []).find((c) => c.tag === v.tag);
+      if (!cs) return err(`未知分支 tag: ${v.tag}`);
+      const fv = v.fields;
+      if (!fv || typeof fv !== 'object' || Array.isArray(fv)) return err('fields 应为对象');
+      for (const f of cs.fields || []) {
+        if (!(f.name in fv)) return err(`分支 ${cs.tag} 缺少字段 ${f.name}`);
+        const e = checkValueAgainstParam(f, fv[f.name], `${path}.${f.name}`);
+        if (e) return e;
+      }
+      return null;
+    }
+    case 'sum': {
+      if (!v || typeof v !== 'object' || Array.isArray(v) || !('value' in v)) return err('应为 { tag: inl/inr, value } 对象');
+      if (v.tag === 'inl') return checkValueAgainstParam(p.left || { kind: 'tri' }, v.value, `${path}.value`);
+      if (v.tag === 'inr') return checkValueAgainstParam(p.right || { kind: 'tri' }, v.value, `${path}.value`);
+      return err('tag 应为 inl 或 inr');
+    }
+    case 'fun-table': {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return err('真值表参数应为 JSON 对象');
+      for (const k of p.domainKeys || []) {
+        if (!(k in v)) return err(`真值表缺少定义域键 ${k}`);
+        const e = checkValueAgainstParam(p.ret || { kind: 'tri' }, v[k], `${path}[${k}]`);
         if (e) return e;
       }
       return null;

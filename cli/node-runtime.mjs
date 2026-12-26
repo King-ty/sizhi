@@ -155,40 +155,57 @@ function getNativeBridge(root = REPO_ROOT) {
   return bridge;
 }
 
+const wasmPackIndexCache = new Map();
+
 function loadWasmPackIndex(root) {
+  if (wasmPackIndexCache.has(root)) return wasmPackIndexCache.get(root);
   const wasmDir = path.join(root, 'public/wasm');
   const idxPath = path.join(wasmDir, 'wasm-packs.json');
+  let result;
   if (fs.existsSync(idxPath)) {
     const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
-    return {
+    result = {
       packs: idx.packs || [],
       modelToPack: new Map(Object.entries(idx.modelToPack || {}).map(([k, v]) => [k, Number(v)])),
     };
+  } else {
+    result = { packs: [{ mjs: 'bridge_models.mjs', wasm: 'bridge_models.wasm' }], modelToPack: null };
   }
-  return { packs: [{ mjs: 'bridge_models.mjs', wasm: 'bridge_models.wasm' }], modelToPack: null };
+  wasmPackIndexCache.set(root, result);
+  return result;
 }
+
+const PACK_MODULE_CACHE_LIMIT = 8;
 
 async function getPackModule(root, packIndex) {
   const key = `${root}::pack::${packIndex}`;
-  if (!packModuleCache.has(key)) {
-    const promise = (async () => {
-      const wasmDir = path.join(root, 'public/wasm');
-      const idx = loadWasmPackIndex(root);
-      const pack = idx.packs[packIndex] || idx.packs[0];
-      if (!pack) throw new Error('wasm-packs.json 中没有可用分包');
-      const mjsPath = path.join(wasmDir, pack.mjs);
-      const wasmPath = path.join(wasmDir, pack.wasm || 'bridge_models.wasm');
-      if (!fs.existsSync(mjsPath) || !fs.existsSync(wasmPath)) {
-        throw new Error(`缺少 WASM 分包产物 ${pack.mjs} / ${pack.wasm}`);
-      }
-      const factory = (await import(pathToFileURL(mjsPath).href)).default;
-      const mod = await factory({ locateFile: (file) => path.join(wasmDir, file) });
-      if (mod._bridge_init_c() !== 1) throw new Error(`模型 WASM 分包 ${pack.mjs} 初始化失败`);
-      return mod;
-    })();
-    packModuleCache.set(key, promise);
+  if (packModuleCache.has(key)) {
+    const existing = packModuleCache.get(key);
+    packModuleCache.delete(key);
+    packModuleCache.set(key, existing);
+    return existing;
   }
-  return packModuleCache.get(key);
+  const promise = (async () => {
+    const wasmDir = path.join(root, 'public/wasm');
+    const idx = loadWasmPackIndex(root);
+    const pack = idx.packs[packIndex] || idx.packs[0];
+    if (!pack) throw new Error('wasm-packs.json 中没有可用分包');
+    const mjsPath = path.join(wasmDir, pack.mjs);
+    const wasmPath = path.join(wasmDir, pack.wasm || 'bridge_models.wasm');
+    if (!fs.existsSync(mjsPath) || !fs.existsSync(wasmPath)) {
+      throw new Error(`缺少 WASM 分包产物 ${pack.mjs} / ${pack.wasm}`);
+    }
+    const factory = (await import(pathToFileURL(mjsPath).href)).default;
+    const mod = await factory({ locateFile: (file) => path.join(wasmDir, file) });
+    if (mod._bridge_init_c() !== 1) throw new Error(`模型 WASM 分包 ${pack.mjs} 初始化失败`);
+    return mod;
+  })();
+  packModuleCache.set(key, promise);
+  if (packModuleCache.size > PACK_MODULE_CACHE_LIMIT) {
+    const oldestKey = packModuleCache.keys().next().value;
+    if (oldestKey && oldestKey !== key) packModuleCache.delete(oldestKey);
+  }
+  return promise;
 }
 
 async function resolvePackIndex(root, modelId) {
@@ -255,5 +272,6 @@ export const PARAM_FORMAT_HINT = [
   'args 数组顺序对应 ModelSpec.params：tri 取 "established"/"negated"/"undetermined"（bool 也可作三值参数）；',
   'option-int / option 未知填 null，int（Nat）取非负整数，bool 取 true/false，string 取字符串；',
   'list 取 JSON 数组，tuple 取固定长度数组，struct 取按字段名组织的 JSON 对象；',
+  'enum 取 values 数组中的字符串，adt 取 {tag, fields:{字段名:值}}，fin 取 0..size-1 整数，sum 取 {tag:"inl"|"inr", value}，fun-table 取含全部 domainKeys 的真值表对象（系统还原为真实 Lean 函数）；params 末尾若含返回函数外提参数，按顺序传普通值即可；',
   'selfcheck 的 logic AST：{op:"var",id:"论据id",extract?:{field:"字段名"}|{index:0}} | {op:"lit",value:"established"} | {op:"not",arg} | {op:"and"/"or",args:[...]} | {op:"implies",a,b} | {op:"cmp",cmpOp:"<=",a,b}。',
 ].join('');

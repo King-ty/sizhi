@@ -15,6 +15,7 @@ import { buildStarterForModel } from '../starter.ts';
 import { makeBackup, parseBackupJson } from '../state.ts';
 import type { WorkspaceSnapshot } from '../state.ts';
 import { ParamMappingRow } from './ParamMappingRow.tsx';
+import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 import { ConditionRow } from './ConditionRow.tsx';
 import { downloadTextFile } from './ReportPage.tsx';
 
@@ -457,22 +458,7 @@ export function WorkbenchPage(props: Props) {
 }
 
 function sampleJsonForParam(p: ParamSpec): JsonValue {
-  switch (p.kind) {
-    case 'tri':
-      return 'established';
-    case 'bool':
-      return true;
-    case 'int':
-    case 'option-int':
-      return 21;
-    case 'struct': {
-      const obj: { [k: string]: JsonValue } = {};
-      for (const f of p.fields || []) obj[f.name] = sampleJsonForParam(f as ParamSpec);
-      return obj;
-    }
-    default:
-      return null;
-  }
+  return defaultArgForParam(p);
 }
 
 function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: ModelBridge; engine: 'precompute' | 'wasm' }) {
@@ -526,7 +512,7 @@ function describeMappingLine(b: MappingBinding, vars: VarDecl[]): string {
 async function getUpstreamCommit(): Promise<string> {
   // Read from manifest fetch through StaticRunner source or fallback marker fetched from static manifest.
   try {
-    const resp = await fetch(`${import.meta.env.BASE_URL || './'}model-data/manifest.json`.replace(/([^:]\/)\/+/g, '$1'));
+    const resp = await fetch(`${import.meta.env.BASE_URL || './'}model-data/summary.json`.replace(/([^:]\/)\/+/g, '$1'));
     const j = await resp.json();
     return String(j.upstreamCommit || 'unknown');
   } catch {

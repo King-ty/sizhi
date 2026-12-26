@@ -45,8 +45,20 @@ export function loadWasmPackIndex(): Promise<WasmPackIndex> {
   return indexPromise;
 }
 
+const MAX_CACHED_WASM_PACKS = 8;
+
 export function loadWasmPackModule(packIndex = 0): Promise<EmscriptenBridgeModule> {
-  if (!packModuleCache.has(packIndex)) {
+  const existing = packModuleCache.get(packIndex);
+  if (existing) {
+    packModuleCache.delete(packIndex);
+    packModuleCache.set(packIndex, existing);
+    return existing;
+  }
+  if (packModuleCache.size >= MAX_CACHED_WASM_PACKS) {
+    const oldestKey = packModuleCache.keys().next().value;
+    if (oldestKey !== undefined) packModuleCache.delete(oldestKey);
+  }
+  {
     const promise = (async () => {
       const idx = await loadWasmPackIndex();
       const entry = idx.packs[packIndex] || idx.packs[0];

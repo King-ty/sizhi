@@ -1,5 +1,5 @@
 import { canonicalKey } from './json-key.ts';
-import type { JsonValue, ModelBridge, ModelSpec, ModelSummary, PrecomputeFile, RunResult } from './types.ts';
+import type { JsonValue, ModelBridge, ModelSpec, ModelSummary, PrecomputeFile, ResultSpec, ParamSpec, RunResult } from './types.ts';
 
 export interface StaticDataSource {
   manifestUrl: string;
@@ -11,6 +11,8 @@ interface ManifestShape {
   upstreamCommit: string;
   lawFiles: { lawId: string; file: string; count: number }[];
   models: ModelSpec[];
+  specPacks?: string[];
+  modelToSpecPack?: Record<string, number>;
 }
 
 interface LawCache {
@@ -23,6 +25,8 @@ export class StaticRunner implements ModelBridge {
   private lawCache = new Map<string, LawCache>();
   private source: StaticDataSource;
   private modelsIndex = new Map<string, ModelSpec>();
+  private resolvedSpecCache = new Map<string, ModelSpec>();
+  private specPackCache = new Map<number, Record<string, { params: ParamSpec[]; result: ResultSpec }>>();
 
   constructor(source: StaticDataSource) {
     this.source = source;
@@ -84,10 +88,27 @@ export class StaticRunner implements ModelBridge {
   }
 
   async getModelSpec(modelId: string): Promise<ModelSpec> {
-    await this.ensureManifest();
+    const manifest = await this.ensureManifest();
     const spec = this.modelsIndex.get(modelId);
     if (!spec) throw new Error(`未找到模型：${modelId}`);
-    return spec;
+    if (Array.isArray(spec.params)) return spec;
+    const cached = this.resolvedSpecCache.get(modelId);
+    if (cached) return cached;
+    const packIdx = manifest.modelToSpecPack ? manifest.modelToSpecPack[modelId] : undefined;
+    const packFile = packIdx !== undefined && manifest.specPacks ? manifest.specPacks[packIdx] : undefined;
+    if (packIdx === undefined || !packFile) throw new Error(`模型缺少参数分包索引：${modelId}`);
+    let pack = this.specPackCache.get(packIdx);
+    if (!pack) {
+      const raw = (await this.source.fetchJson(this.resolveUrl(packFile))) as { models?: Record<string, { params: ParamSpec[]; result: ResultSpec }> };
+      if (!raw || typeof raw.models !== 'object') throw new Error(`参数分包格式错误：${packFile}`);
+      pack = raw.models;
+      this.specPackCache.set(packIdx, pack);
+    }
+    const extra = pack[modelId];
+    if (!extra) throw new Error(`参数分包 ${packFile} 中未找到模型：${modelId}`);
+    const fullSpec: ModelSpec = { ...spec, params: extra.params, result: extra.result };
+    this.resolvedSpecCache.set(modelId, fullSpec);
+    return fullSpec;
   }
 
   async run(modelId: string, args: JsonValue[]): Promise<RunResult> {

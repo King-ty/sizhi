@@ -25,9 +25,37 @@ const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENV = leanEnv();
 const SHARD_SIZE = 100;
-const EXTRACT_VERSION = 'sizhi-bridge-extract-v3';
+const EXTRACT_VERSION = 'sizhi-bridge-extract-v4';
 const PRECOMPUTE_SAMPLE_LIMIT = 32;
 const PRECOMPUTE_EXHAUSTIVE_LIMIT = 512;
+
+export const SPEC_PACK_SIZE = 200;
+
+export function exportSpecSummaryFiles(outDir, manifestObj, fullModels) {
+  fs.mkdirSync(path.join(outDir, 'spec-packs'), { recursive: true });
+  const specPacks = [];
+  const modelToSpecPack = {};
+  const summaryModels = [];
+  const packCount = Math.ceil(fullModels.length / SPEC_PACK_SIZE);
+  for (let p = 0; p < packCount; p += 1) {
+    const slice = fullModels.slice(p * SPEC_PACK_SIZE, (p + 1) * SPEC_PACK_SIZE);
+    const models = {};
+    for (const m of slice) models[m.id] = { params: m.params || [], result: m.result || { kind: 'other', typeLabel: 'unknown' } };
+    const fname = `spec-packs/spec-pack-${p}.json`;
+    fs.writeFileSync(path.join(outDir, fname), JSON.stringify({ format: 'sizhi-spec-pack', models }), 'utf8');
+    specPacks.push(fname);
+    for (const m of slice) modelToSpecPack[m.id] = p;
+  }
+  for (const m of fullModels) {
+    const copy = { ...m };
+    delete copy.params;
+    delete copy.result;
+    summaryModels.push(copy);
+  }
+  const summary = { ...manifestObj, models: summaryModels, specPacks, modelToSpecPack };
+  fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(summary), 'utf8');
+  return { specPackCount: specPacks.length, summaryModelCount: summaryModels.length };
+}
 
 export function normWs(s) {
   return String(s).replace(/[\s\u3000\u00a0\u200b]+/g, '');
@@ -193,9 +221,12 @@ function balancedConcat(parts) {
 }
 
 function generateRootWrapperSource(entries, cliTailText, opts = {}) {
-  const sorted = [...entries].sort((a, b) => a.id.localeCompare(b.id));
+  const sorted = [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (!(sorted[i - 1].id < sorted[i].id)) throw new Error(`dispatch 表排序不满足码元严格递增：${sorted[i - 1].id} vs ${sorted[i].id}`);
+  }
   const batchMods = [...new Set(sorted.map((e) => e.wrapperModule || `Batch_${e.batchTag}`))].sort();
-  const imports = ['import BJson', 'import BridgeRuntime', ...batchMods.map((m) => `import ${m}`), 'set_option maxRecDepth 200000'].join('\n');
+  const imports = ['import BJson', 'import BridgeRuntime', ...batchMods.map((m) => `import ${m}`), 'set_option maxRecDepth 200000', 'set_option maxHeartbeats 8000000'].join('\n');
   const lines = sorted.map((e) => {
     const ns = e.wrapperNamespace || `RuleSandbox.Batch_${e.batchTag}`;
     const fnName = e.runFnName || `run_${e.localRunIdx}`;
@@ -347,9 +378,123 @@ export async function buildModelData(opts = {}) {
   }
   const dedupMetaMap = new Map();
   for (const m of allMeta) if (!dedupMetaMap.has(m.id)) dedupMetaMap.set(m.id, m);
-  const mergedMeta = [...dedupMetaMap.values()];
-  const typeSupported = mergedMeta.filter((m) => m.typeSupported === true);
+  let mergedMeta = [...dedupMetaMap.values()];
+  let typeSupported = mergedMeta.filter((m) => m.typeSupported === true);
   console.log(`[bridge] 元程序扫描到 LegalModel 常量 ${mergedMeta.length} 个，类型支持 ${typeSupported.length} 个。`);
+
+  const moduleOfId = new Map(mergedMeta.map((m) => [m.id, m.module]));
+  const isoMetaDir = path.join(cacheDir, 'iso-meta');
+  fs.mkdirSync(isoMetaDir, { recursive: true });
+  let isoCounter = 0;
+
+  const compileOneTag = async (tag, useCache) => {
+    try {
+      await leanCompileFile({
+        leanFile: path.join(srcDir, `Batch_${tag}.lean`),
+        moduleName: `Batch_${tag}`,
+        rootDir: srcDir,
+        oleanDir,
+        cDir,
+        env: bridgeEnv,
+        useCache,
+        cacheDeps: [path.join(oleanDir, 'BridgeRuntime.olean'), path.join(oleanDir, 'BJson.olean')],
+      });
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e.message || e) };
+    }
+  };
+
+  const cleanErrorSummary = (msg) => {
+    const errLines = String(msg).split('\n').filter((l) => l.includes('error'));
+    return (errLines.length ? errLines : [String(msg).split('\n')[0]]).slice(0, 4).join(' | ').slice(0, 700);
+  };
+
+  const initialBatchTags = [...new Set(typeSupported.map((m) => m.batchTag))].sort();
+  console.log(`[bridge] 首轮并行编译小粒度 wrapper 模块 ${initialBatchTags.length} 个（每批 ≤50 模型）...`);
+  const firstResults = await mapPool(initialBatchTags, 6, (tag) => compileOneTag(tag, true));
+  const failedInitial = initialBatchTags.filter((_, i) => !firstResults[i].ok);
+  console.log(`[bridge] 首轮编译失败子批 ${failedInitial.length} 个，开始二分自动隔离重生成...`);
+
+  const passedById = new Map();
+  const failedById = new Map();
+  let isolatedGroupsOk = 0;
+
+  const extractGroup = async (groupIds, isoTag) => {
+    const modList = [...new Set(groupIds.map((id) => moduleOfId.get(id)).filter(Boolean))].sort();
+    const mOut = path.join(isoMetaDir, `${isoTag}.json`);
+    const exFile = path.join(extractDir, `IsoExtract_${isoTag}.lean`);
+    const modsLit = `[${modList.map((m) => JSON.stringify(m)).join(', ')}]`;
+    const idsLit = `[${groupIds.map((id) => JSON.stringify(id)).join(', ')}]`;
+    const code = `import BridgeMeta\n${modList.map((m) => `import ${m}`).join('\n')}\nopen Lean.Elab.Command\nrun_cmd Lean.Elab.Command.liftTermElabM (RuleSandbox.BridgeMeta.runModelListExtraction ${modsLit} ${idsLit} ${JSON.stringify(isoTag)} ${JSON.stringify(mOut)} ${JSON.stringify(srcDir)})\n`;
+    fs.writeFileSync(exFile, code, 'utf8');
+    await execFileAsync('lean', [`--root=${extractDir}`, exFile], { env: bridgeEnv, timeout: 30 * 60 * 1000 });
+    return JSON.parse(fs.readFileSync(mOut, 'utf8'));
+  };
+
+  const isolateGroup = async (baseTag, groupIds) => {
+    if (groupIds.length === 0) return;
+    const isoTag = `${baseTag}_s${isoCounter++}`;
+    let groupMeta = null;
+    let comp = null;
+    try {
+      groupMeta = await extractGroup(groupIds, isoTag);
+      comp = await compileOneTag(isoTag, false);
+    } catch (e) {
+      comp = { ok: false, error: String(e.message || e) };
+    }
+    if (comp && comp.ok && groupMeta) {
+      const ts = groupMeta.filter((r) => r.typeSupported);
+      const okIds = new Set(ts.map((r) => r.id));
+      for (const r of ts) passedById.set(r.id, r);
+      for (const r of groupMeta.filter((x) => !x.typeSupported)) {
+        failedById.set(r.id, `wrapper 隔离重提取判定类型不支持：${r.skipReason || '未知原因'}`);
+      }
+      for (const id of groupIds) if (!okIds.has(id) && !failedById.has(id)) failedById.set(id, 'wrapper 隔离重生成未产出该模型');
+      isolatedGroupsOk += 1;
+      return;
+    }
+    if (groupIds.length === 1) {
+      failedById.set(groupIds[0], cleanErrorSummary(comp ? comp.error : 'unknown'));
+      return;
+    }
+    const mid = Math.floor(groupIds.length / 2);
+    await isolateGroup(baseTag, groupIds.slice(0, mid));
+    await isolateGroup(baseTag, groupIds.slice(mid));
+  };
+
+  await mapPool(failedInitial, 4, async (tag) => {
+    const ids = typeSupported.filter((m) => m.batchTag === tag).map((m) => m.id);
+    await isolateGroup(tag, ids);
+  });
+
+  if (failedInitial.length > 0) {
+    const failedInitialSet = new Set(failedInitial);
+    const nextMerged = [];
+    for (const m of mergedMeta) {
+      if (!m.typeSupported || !failedInitialSet.has(m.batchTag)) { nextMerged.push(m); continue; }
+      const rep = passedById.get(m.id);
+      if (rep) nextMerged.push(rep);
+      else {
+        nextMerged.push({
+          ...m,
+          typeSupported: false,
+          skipReason: `自动生成 wrapper 编译失败（已隔离剔除，不阻塞其他模型）：${failedById.get(m.id) || '未通过编译'}`,
+        });
+      }
+    }
+    mergedMeta = nextMerged;
+    typeSupported = mergedMeta.filter((m) => m.typeSupported === true);
+  }
+  console.log(`[bridge] wrapper 隔离完成：原失败批内救回 ${passedById.size} 个模型，隔离剔除 ${failedById.size} 个；当前类型与 wrapper 双通过 ${typeSupported.length} 个。`);
+  fs.writeFileSync(path.join(cacheDir, 'isolation-report.json'), JSON.stringify({
+    initialBatches: initialBatchTags.length,
+    failedInitialBatches: failedInitial.length,
+    isolatedGroupsOk,
+    rescuedCount: passedById.size,
+    excludedCount: failedById.size,
+    excluded: [...failedById.entries()].slice(0, 200),
+  }, null, 2), 'utf8');
 
   const neededBatchTags = new Set(typeSupported.map((m) => m.batchTag));
   const compileBatchTags = [...neededBatchTags].sort();
@@ -365,18 +510,11 @@ export async function buildModelData(opts = {}) {
       }
     }
   }
-  console.log(`[bridge] 编译小粒度 wrapper 模块 ${compileBatchTags.length} 个（每个 ≤50 模型）...`);
+  console.log(`[bridge] 最终确认编译 wrapper 模块 ${compileBatchTags.length} 个...`);
   await mapPool(compileBatchTags, 8, async (tag) => {
-    return leanCompileFile({
-      leanFile: path.join(srcDir, `Batch_${tag}.lean`),
-      moduleName: `Batch_${tag}`,
-      rootDir: srcDir,
-      oleanDir,
-      cDir,
-      env: bridgeEnv,
-      useCache: true,
-      cacheDeps: [path.join(oleanDir, 'BridgeRuntime.olean'), path.join(oleanDir, 'BJson.olean')],
-    });
+    const r = await compileOneTag(tag, true);
+    if (!r.ok) throw new Error(`最终 wrapper 编译失败（隔离后不应发生）：${tag}: ${r.error.slice(-1500)}`);
+    return r;
   });
 
   const cliTailText = fs.readFileSync(path.join(ROOT, 'bridge/lean/cli_tail.lean.txt'), 'utf8');
@@ -601,7 +739,7 @@ export async function buildModelData(opts = {}) {
     return copy;
   });
 
-  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({
+  const manifestPayload = {
     format: 'rule-sandbox-manifest',
     upstreamCommit: cfg.commit,
     generatedFrom: 'native-lean-bridge',
@@ -610,7 +748,9 @@ export async function buildModelData(opts = {}) {
     totalCatalogCount: catalogModels.length,
     supportedLawCount: supportedLawSet.size,
     models: catalogModels.filter((m) => m.supported === true),
-  }), 'utf8');
+  };
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifestPayload), 'utf8');
+  exportSpecSummaryFiles(outDir, manifestPayload, manifestPayload.models);
 
   fs.writeFileSync(path.join(outDir, 'catalog.json'), JSON.stringify({
     format: 'sizhi-model-catalog',

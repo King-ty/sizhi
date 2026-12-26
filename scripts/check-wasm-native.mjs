@@ -76,9 +76,16 @@ async function main() {
   }
 
   const wasmBridge = await getNodeBridge('wasm', ROOT);
+  const packIdxJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/wasm/wasm-packs.json'), 'utf8'));
+  const modelToPack = packIdxJson.modelToPack || {};
+  const order = vectors.map((_, i) => i).sort((a, b) => {
+    const pa = modelToPack[vectors[a].modelId] ?? -1;
+    const pb = modelToPack[vectors[b].modelId] ?? -1;
+    return pa !== pb ? pa - pb : a - b;
+  });
   let modelErrors = 0;
   let mismatches = 0;
-  for (let i = 0; i < vectors.length; i += 1) {
+  for (const i of order) {
     const v = vectors[i];
     const n = nativeByKey.get(`v${i}`);
     const w = await wasmBridge.run(v.modelId, v.args);
@@ -101,18 +108,25 @@ async function main() {
 
   // 2. Sample precompute entries against WASM (StaticRunner tables must match live WASM too).
   let precompChecked = 0;
+  const preTasks = [];
   for (const lf of manifest.lawFiles) {
     const bundle = JSON.parse(fs.readFileSync(path.join(dataDir, lf.file), 'utf8'));
     for (const [modelId, payload] of Object.entries(bundle.models)) {
       if (!supportedIds.has(modelId)) continue;
-      for (const entry of payload.entries.slice(0, 2)) {
-        const w = await wasmBridge.run(modelId, entry.args);
-        if (w.status !== 'ok' || canonical(w.result) !== canonical(entry.result)) {
-          throw new Error(`预计算表与 WASM 不一致：${modelId} -> native=${JSON.stringify(entry.result)} wasm=${JSON.stringify(w.result)}`);
-        }
-        precompChecked += 1;
-      }
+      for (const entry of payload.entries.slice(0, 2)) preTasks.push({ modelId, entry });
     }
+  }
+  preTasks.sort((a, b) => {
+    const pa = modelToPack[a.modelId] ?? -1;
+    const pb = modelToPack[b.modelId] ?? -1;
+    return pa - pb;
+  });
+  for (const t of preTasks) {
+    const w = await wasmBridge.run(t.modelId, t.entry.args);
+    if (w.status !== 'ok' || canonical(w.result) !== canonical(t.entry.result)) {
+      throw new Error(`预计算表与 WASM 不一致：${t.modelId} -> native=${JSON.stringify(t.entry.result)} wasm=${JSON.stringify(w.result)}`);
+    }
+    precompChecked += 1;
   }
 
   // 3. Lean formula evaluator parity: native --logic-batch vs WASM logic_eval_c.

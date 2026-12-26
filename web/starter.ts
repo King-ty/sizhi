@@ -2,6 +2,7 @@ import type { DraftRule, VarDecl, VarValue } from '../lib/ir/types.ts';
 import type { JsonValue, ParamSpec, ModelSpec } from '../lib/bridge/types.ts';
 import type { MappingBinding, ModelInputMapping } from '../lib/collide/mapping.ts';
 import { defaultExtractForSpec } from '../lib/collide/mapping.ts';
+import { defaultArgForParam } from '../lib/bridge/param-defaults.ts';
 
 function defaultJsonForParam(p: ParamSpec): JsonValue {
   switch (p.kind) {
@@ -21,7 +22,7 @@ function defaultJsonForParam(p: ParamSpec): JsonValue {
       return obj;
     }
     default:
-      return null;
+      return defaultArgForParam(p);
   }
 }
 

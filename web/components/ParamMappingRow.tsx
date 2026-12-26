@@ -4,6 +4,7 @@ import type { JsonValue } from '../../lib/bridge/types.ts';
 import type { VarDecl, VarValue } from '../../lib/ir/types.ts';
 import type { MappingBinding } from '../../lib/collide/mapping.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
+import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 
 interface Props {
   param: ParamSpec;
@@ -18,24 +19,34 @@ function compatibleVars(p: ParamSpec, vars: VarDecl[]): VarDecl[] {
   return [];
 }
 
+function isJsonTextParam(kind: ParamSpec['kind']): boolean {
+  return kind === 'struct' || kind === 'list' || kind === 'tuple' || kind === 'option'
+    || kind === 'adt' || kind === 'sum' || kind === 'fun-table';
+}
+
 export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) {
   const canBindVar = param.kind === 'tri' || param.kind === 'int' || param.kind === 'option-int';
   const compat = compatibleVars(param, draftVars);
   const [rawConst, setRawConst] = useState<string>(() =>
-    param.kind === 'struct' ? JSON.stringify(binding.constValue ?? {}, null, 0) : String(binding.constValue ?? ''),
+    isJsonTextParam(param.kind) ? JSON.stringify(binding.constValue ?? defaultArgForParam(param), null, 0) : String(binding.constValue ?? ''),
   );
   const [constError, setConstError] = useState<string>('');
 
   useEffect(() => {
-    if (param.kind === 'struct') {
-      setRawConst(JSON.stringify(binding.constValue ?? {}, null, 0));
+    if (isJsonTextParam(param.kind)) {
+      setRawConst(JSON.stringify(binding.constValue ?? defaultArgForParam(param), null, 0));
     }
-  }, [binding.constValue, param.kind]);
+  }, [binding.constValue, param]);
 
   const handleConstText = (text: string) => {
     setRawConst(text);
     setConstError('');
     try {
+      if (param.kind === 'enum') {
+        const t = text.trim();
+        onChange({ ...binding, constValue: t.startsWith('"') ? JSON.parse(t) : t });
+        return;
+      }
       if (param.kind === 'tri') {
         const v = text.trim();
         if (v !== 'established' && v !== 'negated' && v !== 'undetermined') throw new Error('须为 established/undetermined/negated');
@@ -48,7 +59,7 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
         else throw new Error('须为 true 或 false');
         return;
       }
-      if (param.kind === 'int' || param.kind === 'option-int') {
+      if (param.kind === 'int' || param.kind === 'option-int' || param.kind === 'fin') {
         if (param.kind === 'option-int' && text.trim() === 'null') {
           onChange({ ...binding, constValue: null });
           return;

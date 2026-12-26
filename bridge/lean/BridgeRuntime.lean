@@ -88,6 +88,31 @@ def parseProd (fa : Val → Except String α) (fb : Val → Except String β) (j
 def serProd (sa : α → Val) (sb : β → Val) (p : α × β) : Val :=
   Val.arr #[sa p.1, sb p.2]
 
+def parseFin (n : Nat) (j : Val) : Except String (Fin n) := do
+  let v ← parseNat j
+  if h : v < n then pure ⟨v, h⟩ else .error ("Fin " ++ toString n ++ " 参数须为非负整数且 < " ++ toString n ++ "，实收 " ++ toString v)
+
+def serFin {n : Nat} (f : Fin n) : Val := serNat f.val
+
+def parseSum (fa : Val → Except String α) (fb : Val → Except String β) (j : Val) : Except String (Sum α β) := do
+  let tag ← parseString (← RuleSandbox.BJson.getField j "tag")
+  let valJ ← RuleSandbox.BJson.getField j "value"
+  if tag == "inl" then
+    let a ← fa valJ
+    pure (Sum.inl a)
+  else if tag == "inr" then
+    let b ← fb valJ
+    pure (Sum.inr b)
+  else
+    .error ("Sum 参数 tag 须为 inl 或 inr，实收: " ++ tag)
+
+def serSum (sa : α → Val) (sb : β → Val) (s : Sum α β) : Val :=
+  match s with
+  | Sum.inl a => Val.obj [("tag", Val.str "inl"), ("value", sa a)]
+  | Sum.inr b => Val.obj [("tag", Val.str "inr"), ("value", sb b)]
+
+def serSubtype {α : Type} {p : α → Prop} (sa : α → Val) (s : Subtype p) : Val := sa s.val
+
 def objField (j : Val) (key : String) : Except String Val :=
   RuleSandbox.BJson.getField j key
 

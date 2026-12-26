@@ -27,7 +27,7 @@ function initialTab(): TabKey {
 
 export function App() {
   const staticBridge = useMemo<ModelBridge>(() => new StaticRunner({
-    manifestUrl: `${import.meta.env.BASE_URL || './'}model-data/manifest.json`.replace(/([^:]\/)\/+/g, '$1'),
+    manifestUrl: `${import.meta.env.BASE_URL || './'}model-data/summary.json`.replace(/([^:]\/)\/+/g, '$1'),
     fetchJson: async (url: string) => {
       const r = await fetch(url);
       if (!r.ok) throw new Error(`加载模型数据失败（HTTP ${r.status}）`);

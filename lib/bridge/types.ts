@@ -12,7 +12,17 @@ export type ParamKind =
   | 'tuple'
   | 'string'
   | 'struct'
+  | 'enum'
+  | 'adt'
+  | 'fin'
+  | 'sum'
+  | 'fun-table'
   | 'other';
+
+export interface AdtCaseSpec {
+  tag: string;
+  fields: ParamFieldSpec[];
+}
 
 export interface ParamFieldSpec {
   name: string;
@@ -26,6 +36,13 @@ export interface ParamFieldSpec {
   element?: ParamFieldSpec;
   items?: ParamFieldSpec[];
   factHint?: string;
+  values?: string[];
+  cases?: AdtCaseSpec[];
+  size?: number;
+  left?: ParamFieldSpec;
+  right?: ParamFieldSpec;
+  domainKeys?: string[];
+  ret?: ParamFieldSpec;
 }
 
 export interface ParamSpec extends ParamFieldSpec {
@@ -44,6 +61,10 @@ export type ResultKind =
   | 'tuple'
   | 'tuple-tri'
   | 'struct'
+  | 'enum'
+  | 'adt'
+  | 'sum'
+  | 'fun-table'
   | 'other';
 
 export interface ResultSpec {
@@ -55,6 +76,8 @@ export interface ResultSpec {
   item?: ResultSpec;
   element?: ResultSpec;
   items?: ResultSpec[];
+  values?: string[];
+  ret?: ResultSpec;
 }
 
 export interface ModelSummary {

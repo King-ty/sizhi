@@ -295,3 +295,56 @@ test('代码中不再存在关键词计数核验或旧关键词工具逻辑', ()
   for (const r of roots) walk(r);
   assert.deepEqual(hits, [], `禁用关键词残留：${hits.join(', ')}`);
 });
+
+test('新类型接入：含 enum 参数的可算模型自证可 pass，篡改声称后被打回 rejected', async () => {
+  const deps = await getDeps();
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const candidates = (manifest.models || []).filter((m) =>
+    m.supported === true && m.result && m.result.kind === 'tri' && Array.isArray(m.params)
+    && m.params.length >= 1 && m.params.length <= 4 && m.params.some((p) => p.kind === 'enum'),
+  );
+  assert.ok(candidates.length > 0, '应存在含 enum 参数且返回三值的可算模型');
+
+  const matText = '虚构卷宗核查台账记载：本案相关事实已逐项核对并登记在案，承办人员核对签名确认无误，记录完整可查。';
+  const baseExcerpt = '本案相关事实已逐项核对';
+  let passedOnce = false;
+
+  for (const m of candidates.slice(0, 150)) {
+    const samples = generateSchemaSamples(m, 8);
+    for (const sv of samples) {
+      const r = await deps.bridge.run(m.id, sv.args);
+      if (r.status !== 'ok' || r.result !== 'established') continue;
+      const evidence = m.params
+        .map((_, idx) => ({ argIndex: idx, excerpt: baseExcerpt, materialId: 'mat-enum-1' }));
+      const req = {
+        conclusion: 'established',
+        claims: [{
+          id: 'c1', modelId: m.id, args: sv.args,
+          expectedResult: 'established', expectedConclusion: 'established', evidence,
+        }],
+        logic: { op: 'var', id: 'c1' },
+        quotes: [{
+          citation: '《中华人民共和国行政许可法》第四十二条',
+          lawTitle: '中华人民共和国行政许可法',
+          article: '42',
+          text: '除可以当场作出行政许可决定的外，行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定。',
+        }],
+        caseMaterials: [{ id: 'mat-enum-1', title: '虚构核查台账', text: matText }],
+      };
+      const rep = await runSelfCheck(req, deps);
+      assert.equal(rep.overall, 'pass', `enum 参数模型 ${m.id} 真实参数自证应通过：${rep.textDiagnostic}`);
+      assertConsistency(rep);
+
+      const badReq = structuredClone(req);
+      badReq.claims[0].expectedResult = 'negated';
+      badReq.claims[0].expectedConclusion = 'negated';
+      const repBad = await runSelfCheck(badReq, deps);
+      assert.equal(repBad.overall, 'rejected', '篡改 expectedResult/expectedConclusion 后必须被打回');
+      assertConsistency(repBad);
+      passedOnce = true;
+      break;
+    }
+    if (passedOnce) break;
+  }
+  assert.ok(passedOnce, '至少应找到一个能以 established 通过的 enum 参数模型完成自证闭环');
+});

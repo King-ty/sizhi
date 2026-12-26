@@ -18,7 +18,7 @@
    - `lib/ir`、`lib/collide`、`lib/verify`（引文核对等纯函数工具）、`lib/selfcheck` 是纯函数核心层，严禁 import `web/`、Node 内置模块（如 `node:fs`）、浏览器全局 API 或上游文件路径；语料文本包与 `corpusResolver` 通过参数注入，模型执行通过 `ModelBridge` 接口注入，公式求值通过 `LogicEvalFn` 注入；
    - Node 专属运行适配集中在 `cli/node-runtime.mjs`（供 `cli/verify.mjs` 与 `cli/mcp-server.mjs` 共用）；MCP 官方 SDK 与 `zod` 只准出现在 `cli/` 侧，不得 import 进 `lib/` 或 `web/`；
    - 页面与核心逻辑访问上游模型只能经过 `lib/bridge/` 的 `ModelBridge` 接口；WASM 分包（`public/wasm/wasm-packs.json`）加载与路由在 `web/wasm-loader.ts` 与 `cli/node-runtime.mjs` 适配；
-   - 只有 `bridge/lean/` 与 `scripts/build-*.mjs` 内的构建期代码可以直接接触上游 Lean 模块与元编程；`BridgeMeta.lean` 元编程只用于签名解析、类型描述与递归 JSON 编解码 wrapper 生成，`BridgeRuntime.lean` 只用 prelude/基础类型不引入 `Lean` 元编程依赖。
+   - 只有 `bridge/lean/` 与 `scripts/build-*.mjs` 内的构建期代码可以直接接触上游 Lean 模块与元编程；`BridgeMeta.lean` 元编程只用于签名解析、类型描述与递归 JSON 编解码 wrapper 生成（含枚举/多分支/带参类型/有限真值表函数参数编解码与返回值函数参数外提源码生成，外加失败子批二分隔离重生成辅助接口），`BridgeRuntime.lean` 只用 prelude/基础类型不引入 `Lean` 元编程依赖。dispatch 根表（原生 `GeneratedWrappers` 与各 WASM `PackRoot`）必须按与 Lean `String` `<` 一致的码元顺序排序（禁止用 `localeCompare`），保证二分查找不漏链。
 6. **论据自证诚实契约与抗刷绿红线**：
    - `SelfCheckReport.overall` 只有 `'pass'` 与 `'rejected'` 两态（网页文案为「验证通过」「打回重写」），**禁止 `partial` 模糊结论态**；
    - 四项硬指标任一不符即 `rejected` 且每项给中文 `reason` 与可执行 `help`：① 每条论据原版模型真算输出与 `expectedResult`/`expectedConclusion` 一致（`logic` 代入只使用模型实算值）；② `logic` 由 Lean 求值结果 `== conclusion` 且不得为 `undetermined`；③ `quotes` 逐字命中锁定语料且法名/条号/版次一致；④ 非 `undetermined`/`null` 参数的证据摘录在卷宗原文去空白逐字存在（≥6 字），数值参数的值出现在摘录数字（含中文数字解析）中。参数显式填 `undetermined`/`null` 豁免原话要求并进入消元；
