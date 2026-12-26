@@ -1,19 +1,23 @@
 // Shared Node runtime for CLI and MCP server: runs original Lean model functions via cross-compiled
-// WASM (default) or StaticRunner precomputed tables. Never writes to stdout (safe for MCP stdio).
+// WASM packs (default) or StaticRunner precomputed tables. Never writes to stdout (safe for MCP stdio).
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { StaticRunner } from '../lib/bridge/static-runner.ts';
 import { WasmRunner } from '../lib/bridge/wasm-runner.ts';
+import { makeWasmLogicEvalFn } from '../lib/bridge/logic-eval.ts';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const cache = new Map();
+const bridgeCache = new Map();
+const logicCache = new Map();
+const packModuleCache = new Map();
 
 export function loadCorpusBundle(root = REPO_ROOT) {
   const p = path.join(root, 'public/model-data/corpus-bundle.json');
-  if (!fs.existsSync(p)) throw new Error('缺少 public/model-data/corpus-bundle.json，请先运行 npm run build:models');
+  if (!fs.existsSync(p)) throw new Error('缺少 public/model-data/corpus-bundle.json，请先运行 npm run build:models 或 npm run fetch:artifacts');
   const bundle = JSON.parse(fs.readFileSync(p, 'utf8'));
   if (!bundle || bundle.format !== 'rule-sandbox-corpus-bundle' || !Array.isArray(bundle.files)) {
     throw new Error('corpus-bundle.json 格式不正确');
@@ -71,37 +75,141 @@ export function loadNodeCorpusResolver(root = REPO_ROOT) {
   return resolver;
 }
 
+const catalogCache = new Map();
+
+export function loadCatalogModels(root = REPO_ROOT) {
+  if (catalogCache.has(root)) return catalogCache.get(root);
+  const p = path.join(root, 'public/model-data/catalog.json');
+  if (!fs.existsSync(p)) return null;
+  const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+  const models = Array.isArray(j.models) ? j.models : [];
+  catalogCache.set(root, models);
+  return models;
+}
+
+export function listCatalogModels(filter = {}, root = REPO_ROOT) {
+  const cat = loadCatalogModels(root);
+  if (!cat || !filter.includeUnsupported) {
+    const st = loadStaticBridge(root);
+    return st.listModels(filter);
+  }
+  const q = String(filter.text || '').trim().toLowerCase();
+  return Promise.resolve(cat.filter((m) => {
+    if (!filter.includeUnsupported && m.supported === false) return false;
+    if (filter.lawId && m.lawId !== filter.lawId) return false;
+    if (!q) return true;
+    return [m.id, m.name, m.lawTitle || '', String(m.article), m.quote || '', m.conclusion || ''].join(' ').toLowerCase().includes(q);
+  }));
+}
+
 export function loadStaticBridge(root = REPO_ROOT) {
   const dataDir = path.join(root, 'public/model-data');
   const manifestPath = path.join(dataDir, 'manifest.json');
-  if (!fs.existsSync(manifestPath)) throw new Error('缺少 public/model-data/manifest.json，请先运行 npm run build:models');
-  return new StaticRunner({
+  if (!fs.existsSync(manifestPath)) throw new Error('缺少 public/model-data/manifest.json，请先运行 npm run build:models 或 npm run fetch:artifacts');
+  const inner = new StaticRunner({
     manifestUrl: manifestPath,
-    fetchJson: async (url) => {
-      const p = String(url);
-      return JSON.parse(fs.readFileSync(p, 'utf8'));
-    },
+    fetchJson: async (url) => JSON.parse(fs.readFileSync(String(url), 'utf8')),
   });
+  return {
+    listModels: (filter) => inner.listModels(filter),
+    async getModelSpec(modelId) {
+      try {
+        return await inner.getModelSpec(modelId);
+      } catch (e) {
+        const cat = loadCatalogModels(root);
+        const hit = cat?.find((m) => m.id === modelId);
+        if (hit) return hit;
+        throw e;
+      }
+    },
+    run: (modelId, args) => inner.run(modelId, args),
+  };
+}
+
+function nativeBinPath(root) {
+  const p = path.join(root, '.cache/bridge/bin/bridge_native');
+  if (!fs.existsSync(p)) throw new Error(`找不到原生桥接可执行文件：${p}，请先运行 npm run build:models`);
+  return p;
+}
+
+function getNativeBridge(root = REPO_ROOT) {
+  const key = `${root}::native`;
+  if (bridgeCache.has(key)) return bridgeCache.get(key);
+  const staticBridge = loadStaticBridge(root);
+  const bin = nativeBinPath(root);
+  const bridge = {
+    listModels: (filter) => staticBridge.listModels(filter),
+    getModelSpec: (id) => staticBridge.getModelSpec(id),
+    async run(modelId, args) {
+      try {
+        const out = execFileSync(bin, ['--eval', modelId, JSON.stringify(args)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        const parsed = JSON.parse(out.trim());
+        if (!parsed.ok) return { status: 'error', message: parsed.error || '原生模型执行报错', engine: 'native', exhaustive: false };
+        return { status: 'ok', result: parsed.result, engine: 'native', exhaustive: false };
+      } catch (e) {
+        return { status: 'error', message: String(e.stdout || e.message || e), engine: 'native', exhaustive: false };
+      }
+    },
+  };
+  bridgeCache.set(key, bridge);
+  return bridge;
+}
+
+function loadWasmPackIndex(root) {
+  const wasmDir = path.join(root, 'public/wasm');
+  const idxPath = path.join(wasmDir, 'wasm-packs.json');
+  if (fs.existsSync(idxPath)) {
+    const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+    return {
+      packs: idx.packs || [],
+      modelToPack: new Map(Object.entries(idx.modelToPack || {}).map(([k, v]) => [k, Number(v)])),
+    };
+  }
+  return { packs: [{ mjs: 'bridge_models.mjs', wasm: 'bridge_models.wasm' }], modelToPack: null };
+}
+
+async function getPackModule(root, packIndex) {
+  const key = `${root}::pack::${packIndex}`;
+  if (!packModuleCache.has(key)) {
+    const promise = (async () => {
+      const wasmDir = path.join(root, 'public/wasm');
+      const idx = loadWasmPackIndex(root);
+      const pack = idx.packs[packIndex] || idx.packs[0];
+      if (!pack) throw new Error('wasm-packs.json 中没有可用分包');
+      const mjsPath = path.join(wasmDir, pack.mjs);
+      const wasmPath = path.join(wasmDir, pack.wasm || 'bridge_models.wasm');
+      if (!fs.existsSync(mjsPath) || !fs.existsSync(wasmPath)) {
+        throw new Error(`缺少 WASM 分包产物 ${pack.mjs} / ${pack.wasm}`);
+      }
+      const factory = (await import(pathToFileURL(mjsPath).href)).default;
+      const mod = await factory({ locateFile: (file) => path.join(wasmDir, file) });
+      if (mod._bridge_init_c() !== 1) throw new Error(`模型 WASM 分包 ${pack.mjs} 初始化失败`);
+      return mod;
+    })();
+    packModuleCache.set(key, promise);
+  }
+  return packModuleCache.get(key);
+}
+
+async function resolvePackIndex(root, modelId) {
+  const idx = loadWasmPackIndex(root);
+  if (idx.modelToPack && idx.modelToPack.has(modelId)) return idx.modelToPack.get(modelId);
+  if (idx.packs.length === 1) return 0;
+  throw new Error(`WASM 分包索引未收录模型 ${modelId}（该模型可能未接入可算集合）`);
 }
 
 export async function getNodeBridge(engine = 'wasm', root = REPO_ROOT) {
   const key = `${root}::${engine}`;
-  if (cache.has(key)) return cache.get(key);
+  if (bridgeCache.has(key)) return bridgeCache.get(key);
   const promise = (async () => {
     const staticBridge = loadStaticBridge(root);
     if (engine === 'precompute') return staticBridge;
-    if (engine !== 'wasm') throw new Error(`未知模型引擎：${engine}（支持 wasm / precompute）`);
-    const wasmDir = path.join(root, 'public/wasm');
-    const mjsPath = path.join(wasmDir, 'bridge_models.mjs');
-    const wasmPath = path.join(wasmDir, 'bridge_models.wasm');
-    if (!fs.existsSync(mjsPath) || !fs.existsSync(wasmPath)) {
-      throw new Error('缺少模型 WASM 产物（public/wasm/bridge_models.*），请先运行 npm run build:wasm 或用 --engine precompute');
-    }
-    const factory = (await import(pathToFileURL(mjsPath).href)).default;
-    const mod = await factory({ locateFile: (file) => path.join(wasmDir, file) });
-    if (mod._bridge_init_c() !== 1) throw new Error('模型 WASM 初始化失败');
-    const callWasm = async (_modelId, argsJson) => {
-      const ptr = Number(mod.ccall('bridge_call_c', 'number', ['string', 'string'], [_modelId, argsJson]));
+    if (engine === 'native') return getNativeBridge(root);
+    if (engine !== 'wasm') throw new Error(`未知模型引擎：${engine}（支持 wasm / precompute / native）`);
+    const callWasm = async (modelId, argsJson) => {
+      const pi = await resolvePackIndex(root, modelId);
+      const mod = await getPackModule(root, pi);
+      const ptr = Number(mod.ccall('bridge_call_c', 'number', ['string', 'string'], [modelId, argsJson]));
       if (!ptr) return JSON.stringify({ ok: false, error: 'WASM 返回空指针' });
       try {
         return mod.UTF8ToString(ptr);
@@ -111,11 +219,41 @@ export async function getNodeBridge(engine = 'wasm', root = REPO_ROOT) {
     };
     return new WasmRunner(staticBridge, callWasm);
   })();
-  cache.set(key, promise);
+  bridgeCache.set(key, promise);
   return promise;
 }
 
+export function getNodeLogicEval(engine = 'wasm', root = REPO_ROOT) {
+  const key = `${root}::${engine}`;
+  if (logicCache.has(key)) return logicCache.get(key);
+  if (engine === 'wasm') {
+    const fn = async (logic, results) => {
+      const mod = await getPackModule(root, 0);
+      return makeWasmLogicEvalFn(mod)(logic, results);
+    };
+    logicCache.set(key, fn);
+    return fn;
+  }
+  if (engine === 'native') {
+    const bin = nativeBinPath(root);
+    const fn = async (logic, results) => {
+      const out = execFileSync(bin, ['--logic', JSON.stringify(logic), JSON.stringify(results)], {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+      });
+      const parsed = JSON.parse(out.trim());
+      if (!parsed.ok) throw new Error(parsed.error || '原生 Lean 公式求值报错');
+      return parsed.result;
+    };
+    logicCache.set(key, fn);
+    return fn;
+  }
+  throw new Error(`logicEval 不支持的引擎：${engine}（支持 wasm / native）`);
+}
+
 export const PARAM_FORMAT_HINT = [
-  'args 数组顺序对应 ModelSpec.params：tri 取 "established"/"negated"/"undetermined"；',
-  'option-int / int 取整数（option-int 未知填 null）；bool 取 true/false；struct 取按键名组织的 JSON 对象。',
+  'args 数组顺序对应 ModelSpec.params：tri 取 "established"/"negated"/"undetermined"（bool 也可作三值参数）；',
+  'option-int / option 未知填 null，int（Nat）取非负整数，bool 取 true/false，string 取字符串；',
+  'list 取 JSON 数组，tuple 取固定长度数组，struct 取按字段名组织的 JSON 对象；',
+  'selfcheck 的 logic AST：{op:"var",id:"论据id",extract?:{field:"字段名"}|{index:0}} | {op:"lit",value:"established"} | {op:"not",arg} | {op:"and"/"or",args:[...]} | {op:"implies",a,b} | {op:"cmp",cmpOp:"<=",a,b}。',
 ].join('');

@@ -1,35 +1,31 @@
 # 当前状态与验收分层
 
-本文件按「真实执行到哪一层」如实记录，不将编译通过或样本测试表述为全域保证。项目正式名为 **sizhi（司直）**（原临时名 `rule-sandbox`，JSON 协议字段 `format` 标识为兼容保持不变）。当前为早期预览版。
+本文件按「真实执行到哪一层」如实记录，不把编译通过或样本测试表述为全域保证。项目名 **sizhi（司直）**，许可证 MITNC-1.1（`Copyright (c) 2026 King-ty`）。v0.2.0 形态为「Agent 论据自证 + 草案对撞 + 全库模型目录/法条核对」。
 
-## 已接入并实测
+## v0.2.0 已落地的架构与本地真跑结果
 
-- 仓库治理：`LICENSE`（MITNC-1.1，版权 `Copyright (c) 2026 King-ty`）、`THIRD_PARTY_NOTICES.md`、`SECURITY.md`、`.gitignore`（排除 `node_modules`、`.cache`、构建产物与生成模型数据）与隐私检查脚本 `npm run privacy:check`（支持工作区与全部本地 git commit 历史扫描）。
-- 上游锁定：git submodule 固定 commit（见 `config/upstream.json`），锚点语料文件 `SHA-256` 锁定。
-- 构建期 Lean 桥接：自动提取上游 `LegalModel` 类型签名，生成参数 JSON 解析与结果编码包装，编译为原生可执行程序并真实执行上游 `m.expected`。
-- 模型接入规模：4 部法律共 28 个逐字核对通过的 `LegalModel`（行政处罚法 7、监察法 7、行政许可法 11、人民警察法 3），其中 17 个为纯三值输入的全组合穷举模型，其余为含数值参数或结构体的明确标注边界样本模型。
-- 逐字引文门禁：只有 `quote` 逐字命中上游语料文件（去空白、标点严格）且文件哈希匹配的模型才进入已核对目录；非逐字候选被自动排除并计数。
-- 双模型桥接：`StaticRunner`（预计算表，按法律分包懒加载）与 `WasmRunner`（浏览器加载交叉编译的 `bridge_models.wasm` 现场直调原版模型函数）实现同一 `ModelBridge` 接口；`scripts/check-wasm-native.mjs` 对全部预计算条目、全部表外验证向量以及一批表外新数值与原生可执行程序做 0 不一致对拍。
-- Z3 帮出题：单线程 Z3 WASM（官方 Z3 源码 `Z3_SINGLE_THREADED` + `Z3_POLLING_TIMER` 交叉编译，非共享内存）在 ES Web Worker 中运行，生成场景后经 `ModelBridge`（WASM 或预计算）真实执行上游模型做闭环对撞。
-- Core IR 与对撞核心：Kleene 三值求值、例外优先、参数与单位映射、结果提取、对撞批处理（可取消）、反例最小化与 Markdown/JSON 报告生成；草稿 `localStorage` 持久化与带 `format: "rule-sandbox"` 标识的 JSON 备份导入导出。
-- 本地隐私：无账号、无数据库、无服务端计算 API，所有草案数据只在浏览器本地处理；`localStorage` 不上传任何服务器；「判断核验」页的卷宗与打字输入只存页面内存。
-- Agent 判断核验（Skill / MCP / CLI / Web 四端共用 `lib/verify/` 纯函数核心）：
-  - **引文与版次核验（已扩全语料）**：构建期逐文件核对上游 `source.json` `files_sha256` 与 `manifest.json` 哈希（fail-closed），打包 `corpus-registry.json` 与 400+ 按法律分包（覆盖全部非清单 README 语料 `.md` 文件）；支持中文法名/简称与中文条号（`citation` 或 `lawTitle` + `article`），含在整法单文件内定位引文真实所属条号防止错条误判通过。Node 端支持全库深度检索（约百毫秒级），Web 端按法律分包懒加载。
-  - **模型真值核验**：Node/浏览器调 `bridge_models.wasm` 原版模型真算（仍限 4 部法律 28 个模型）。
-  - **证据锚点抗刷绿**：仅「原文在卷宗逐字存在 + 数值参数值出现在摘录数字（含中文数字解析）中」计 `pass`；其它原文定位（含三值参数语义未核、数值不符/缺数字）一律 `partial`；未命中/过短 `fail`。
-  - **稳健性防窄域**：三值参数由核验器自动补全完整三值域，全部真跑一致才 `pass-exhaustive`；数值候选点集即便全过也只给 `partial`；找到反例立即 `fail`。
-  - **整段回答核验 `verifyAgentAnswer`（防选择性提交）**：直接接收自然语言回答原文，自动抽引文核验并用启发式列出未机器核验结论句；存在未核结论句或无引文时 `overall` 最高为 `partial`。
-  - 已实测：CLI `verify`/`verify-text`（stdin/文件、退出码 0/1/2）；MCP 5 个工具经官方 SDK `Client` stdio 真实调用；Web 含整段回答默认 Tab 与一键预设的 Playwright e2e 通过。
+- **上游锁定与全库扫描**：submodule 固定 `config/upstream.json` 的 commit（`c1f95ab…`）。桥接扫描 `CnLaw`（含子目录）与 `CnLawNational` 共 3,647 个模块，全部编译出 `.olean`/`.c`（0 失败；`CnLawNormVerify` 下含顶层 `main` 的审查脚本目录不导入提取进程，但被引用的 `.c` 仍按闭包链接）。全库共提取到 **24,503** 个公开 `LegalModel` 常量，按类型递归规则初判可转换 9,525 个。
+- **原生 schema 样本筛选**：对每个初判可转换模型生成 8 组按参数 schema 构造的测试参数（含边界值、Nat/Option Nat 非负、合法结构体/List/元组/字符串），连同预计算组合共 450,982 个任务在原生可执行 `bridge_native` 上真跑。全部样本与预计算组合 `ok:true` 的模型为 **4,965 个**（覆盖 **358** 个法律 ID，远超 ≥200 模型 / ≥8 部法律目标）；其余 4,560 个在目录中标 `supported: false` 并写明样本报错原因（不靠跳过失败对拍向量凑通过）。
+- **目录与预计算**：`manifest.json` 只含可算模型（约 7.9MB，首屏轻量），`catalog.json` 收录全部 24,503 条目录（含 `supported`、`skipReason`、`quoteVerbatim`、`factHint` 中文参数提示等）。预计算按法律拆分为 `precompute-*.json` 懒加载文件（`precomputeMode` 对纯三值/bool 且组合 ≤512 标 `exhaustive`，其余标 `sample` 样本）。
+- **引文标记与锁定原文分离**：模型自带 `quote` 逐字命中语料的标 `quoteVerbatim: true`（记录 `quoteSourceFile` 与 `quoteFileSha256`，`smoke-bridge.mjs` 对每一条 `true` 做 SHA-256 与内容 fail-closed 复核）；非逐字 `quote` 标 `quoteVerbatim: false` 且只作摘要展示。全语料注册表覆盖 **428 个法律/规范实体、21,082 个 `.md` 文件**（`corpus-registry.json` + 428 个分包），构建期核对上游 `files_sha256`/`manifest` 哈希 fail-closed，合计约 101MB 数据目录。
+- **Lean 原生与 WASM 执行底座**：`BridgeMeta.lean` 递归生成参数解析与结果序列化 wrapper（每 ≤50 个模型拆成独立小 wrapper 文件 `Batch_<shard>_w<i>.lean`，每个 wrapper 只 import 自身模型所在的上游模块，避免分片级闭包互相拖入；根模块用平衡数组字面量 + 纯 prelude 二分查找分发，避免 `Std.HashMap` 运行时初始化依赖）。`BridgeRuntime.lean` 含纯 prelude 三值逻辑 AST 求值器 `evalLogic`（K3 `and/or/not`、K3 语义 `implies`、三值序 `cmp`、论据字段 `extract` 提取）与模型调用统一 JSON 外壳。每个 WASM 分包与原生可执行均导出/支持公式求值入口。
+- **WASM 分包懒加载**：`build:wasm` 复用 `.cache/wasm-build/lib` 的 `libleanrt_wasm.a` 与一次性带 `-DLEAN_EMSCRIPTEN` 编译缓存的 `libinit_wasm_leanems.a`（stamp 命中后不重编 runtime/Init）；所有模型/桥接/工具链 `.c` 统一带 `-DLEAN_EMSCRIPTEN` 交 `emcc`（该宏决定 `LEAN_SCALAR_PTR_LITERAL` 在 32 位指针数组中占两个 `uint32` 槽位，漏传会让标量字段超过 4 个的结构体字面量截断，曾导致 116 组结构体结果对拍不一致，修复后由对拍门禁把关）；分包按小 wrapper 粒度分组，产出多个懒加载分包（首包 `bridge_models.wasm`，其余 `bridge_models_pN.wasm`）并写 `wasm-packs.json`（含 `modelToPack` 索引），单包实测 >15MB 自动细分。链接阶段对 `Lean.Meta`/`Parser` 中跨模块内联出的纯特化 `_spec` 叶子函数（仅引用 `lean_*` 运行时 API、无静态数据依赖）按 `.c` 函数体闭包抽取成弱符号 `extractedSpecs.o` 补齐，elaborator 初始化器用弱桩隔离，构建末尾对每包真实样本与公式做冒烟自检（fail-closed）。CI 首轮自行在 Linux 构建原生桥接和 WASM 分包并做跨平台/现场原生与现场 WASM 对拍（不依赖尚未发布的 Release WASM 版本一致）。
+- **论据自证内核 `lib/selfcheck/`（纯函数层）**：
+  - 输入 `{ conclusion, claims, logic, quotes, caseMaterials }`；模型真值与消元重算调 `ModelBridge.run`（WASM 或原生），连接公式只交给注入的 `LogicEvalFn`（Lean `evalLogic` 编译代码）计算，TS 不自行算公式真值。
+  - 只有 `pass` / `rejected` 两态；四类硬指标（`model-truth`、`logic-entailment`、`quote-verbatim`、`evidence-anchor`）任一不过给中文 `reason` 与 `help`，`undetermined` 结论永不通过。已移除旧 `verifyClaim`/`verifyAgentAnswer`/`presets`/`quick` 与关键词核验逻辑，MCP 移除 `legal_verify_answer_text`。
+  - 通过后逐个把可未知参数改为未知（`tri`→`undetermined`、`option-int`/`option`→`null`）重跑模型与公式，产出 `keyFacts.irrelevant`（无需核对）与 `keyFacts.critical`（关键前提，附原话 `excerpt` 与 `materialId`）。
+  - `textDiagnostic` 由 `formatDiagnosticText(report)` 纯函数从同一 `report` 生成（单测断言逐字相等及所有 `reason`/`help`/原话均出现在文本中）。
+- **接入端**：MCP 只有 4 个只读工具（`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`）；CLI `selfcheck`（别名 `verify`）支持 `--stdin`、`--compact`、`--text`（输出纯文本诊断）与退出码 `0/1/2`；Skill `skills/legal-verifier/SKILL.md` 教「自证→按 help 改→复检→说明关键前提」闭环。
+- **网页 3 个画面**：默认首页「Agent 自证演示」（2 个由 `gen-demo-stories.mjs` 实跑生成并验证的故事脚本、5 步状态机与一键播放、手动 JSON 自证通过/打回）；「草案对撞」（原工作台含 Z3 帮出题，报告导出内嵌同页）；「法条与模型库」（全库目录搜索、锁定真实原文、手动 WASM 试算、单句全语料核对）。
 
-## 证据等级定义
+## 证据等级定义（草案对撞）
 
-- `已穷举全域（该输入域全部组合均已验证）`：仅当对撞输入模式为全组合穷举（`exhaustive`）且未超出采样上限时使用。注意这里的「全域」指**当前映射后的输入参数组合域**，不等于该法律条文在现实世界的全部事实情形。
-- `反例已确认（非全域无冲突证明）`：找到了至少一组让草案与上游模型结论冲突的具体输入，且该输入已由真实模型执行确认；找不到反例时不代表不存在反例。
-- `本轮未发现冲突`：本轮测试输入范围内未发现满足当前冲突口径的组合，**不构成「无冲突」的数学证明**。
+- `已穷举全域（该输入域全部组合均已验证）`：仅当对撞输入模式为全组合穷举且未超出采样上限；这里的「全域」指当前映射后的输入参数组合域，不等于条文在现实世界的全部事实情形。
+- `反例已确认（非全域无冲突证明）`：找到了至少一组让草案与模型结论冲突的具体输入并由真实模型执行确认。
+- `本轮未发现冲突`：本轮测试范围内未发现冲突组合，不构成无冲突数学证明。
 
-## 边界说明
+## 诚实边界
 
-- 预计算模式下的含数值参数模型为「边界样本表」，超出表范围的输入在预计算模式下会被明确标记为未覆盖（不会编造输出）；切到 WASM 现场直调模式可对任意合法类型输入实时计算原版模型输出。
-- Z3 用于生成候选测试场景（求解器 `sat`/`unsat`），不翻译上游 Lean 函数体给 Z3；所有冲突结论都以真实模型执行结果为准，绝不把 Z3 的 `unsat` 称为「Lean 内核证明」或「无冲突证明」。
-- 本工具不证明「上游模型等于中文法律条文的意思」；上游模型未与原文建立机器绑定之处，结论仅作机器模型口径对照参考。法文到 Lean 的语义映射仍需领域专家审阅。
-- Agent 核验补充边界：引文核验覆盖上游全部打包语料 `.md` 文件（`corpus-registry.json` 与分包记录，哈希 fail-closed 核对）；但**模型真值计算只覆盖 4 部法律 28 个接入模型**；证据锚点的数值匹配只是字面一致性信号（例如排除同段其它数字干扰有限，仍不能证明语义因果）；「未核结论句数」为关键词启发式估算；核验器不做自动重试。
+- 参数改未知重算与公式代入虽由 Lean 实算，但「参数与卷宗事实的语义对应」机器只核「摘录逐字在卷宗且数值一致」，不替代人核对语义证明力；`keyFacts.critical` 必须如实告知用户。
+- `supported` 模型只保证其参数/结果类型可转换且所列 schema 测试向量通过原生与 WASM 对拍，不保证任意极端构造输入下都没有模型自身的运行时 panic（合法类型输入超出模型预期边界的行为由模型代码决定）。消元只处理可标未知的参数类型（`tri`、`Option` 系列），非 Option 的纯数值/bool 参数无未知表示不参与改未知。
+- 本工具不证明上游 Lean 模型等于中文法条现实语义，不构成正式法律意见；验证器不自动重试、不调用外部大模型 API。

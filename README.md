@@ -1,144 +1,88 @@
-# sizhi（司直）— 法律判断核验与规则对撞工作台
+# sizhi（司直）— Agent 法律论据自证与规则对撞工作台
 
-> **早期预览版（Early Preview）与 Source-Available 声明（请务必先读）**
-> - 本仓库以**源码可见（Source-Available）**方式公开，许可证为 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，非 OSI 定义的开源许可证），版权 `Copyright (c) 2026 King-ty`，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
-> - 当前为早期预览版本，功能与核验范围有明确边界：
->   1. **模型真值核验**当前只接入 **4 部法律、28 个**逐字核对通过的 Lean 模型；其他法律问题暂不能做原版模型真值比对。
->   2. **法条引文核验**已覆盖上游**全量锁定语料分包**（`corpus-registry.json` 所列 400+ 部法律/规范实体、2 万余个语料文件，逐文件哈希核对），支持中文法名/简称与中文条号（如「《劳动合同法》第十条」）；未命中的含义是「未命中锁定语料」，不等于全世界不存在该表述。
->   3. **证据锚点核验（已做抗刷绿分级）**：只有「摘录逐字在卷宗中存在，且**数值参数的数值在摘录数字（含中文数字）中出现**」才计 `pass`；只找到原文但数值不符、未含数值或属三值/结构参数的，一律记 `partial`（弱关联）而非强通过。语义关联与证据法律效力仍需人工判断。
->   4. **稳健性核验（防窄域刷分）**：三值参数由核验器**自动补齐完整三值域**，全部组合真跑一致才给 `pass-exhaustive`；数值参数的有限候选点集即便全部一致也只记 `partial`（数值域非有限集合），找到反例直接 `fail`。
->   5. **整段自然语言回答核验（防选择性提交）**：支持直接把 Agent 回答原文交给验证器自动挑引文核对，并启发式列出未机器核验的法律结论句；只要还有未机器核验的结论句，`overall` 最高只能为 `partial`（未核句数为启发式估算）。
->   6. 本工具不替代律师、法官或立法审查人员的专业判断，所有结果仅作辅助核查线索，不构成正式法律意见。
-> - 历史沿用的 JSON 协议标识（`format: "rule-sandbox"`、`"rule-sandbox-verify"`）为保持数据兼容**不随项目改名而变更**。
+> **许可证与边界（先读）**
+> - 许可证为 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，源码可见许可，非 OSI 开源定义），版权 `Copyright (c) 2026 King-ty`，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。上游模型库 `lean-cn-law` 以 git submodule 固定版本引用并保持其 Apache-2.0 授权，不把上游源码复制进本仓库。
+> - 司直**不是断案大模型**，也不靠关键词猜中文。它让法律 Agent 交论据包自证，并用**原版 Lean 模型编译代码、纯 Lean 三值公式求值器与哈希锁定全语料**独立核验。它不替代律师、法官或立法审查人员的专业判断。
+> - 证据边界：模型真值、参数改未知后的消元重算、连接公式代入求值全部由 Lean 代码执行；**法条引文核对属于文本逐字核验**（去空白严格比对锁定语料并核对法名/条号/版次），不冒充 Lean 内核数学证明。本工具不证明「上游 Lean 模型与中文条文现实语义完全等价」，法条映射仍需法学专家审阅。
 
-两条核心能力，共享同一套上游 `lean-cn-law` 真实 Lean 法律模型底座（本地运行，不调用外部大模型）：
+## 核心用法
 
-1. **草案 vs 上游模型对撞（立法/规则预检）**：把一段新规则草案（用表单生成规则 IR）与上游真实 Lean 法律模型对照，找两边结论冲突的具体场景，输出中文白话反例与上位法逐字原文。
-2. **Agent 判断可信核验（Skill / MCP / CLI / Web）**：不做断案大脑，专门核验断案 Agent（或你自己打字输入的判断）的四类一致性——法条引文与版次、原版模型真值、卷宗证据原文锚点、稳健性反例；返回精确 `feedbackForAgent` 供 Agent 自行修正重试。
+### 1. Agent 论据自证（主打能力，Skill / MCP / CLI / Web 共用内核）
 
-- 本地优先：所有规则编辑与对撞计算都在浏览器内完成，草案文本不上传到任何服务器；草稿自动保存在本机浏览器 `localStorage`，也可导出带 `format: "rule-sandbox"` 标识的 JSON 备份。**备份文件未加密，请自行妥善保管**。
-- 双引擎真实执行：既可用构建期原生 Lean 跑出的预计算表（`StaticRunner`），也可在浏览器内通过 WebAssembly 现场调用原版编译的上游模型函数（`WasmRunner`），支持预计算表之外的任意数值参数输入。
-- Z3 帮出题：浏览器 Web Worker 内运行单线程 Z3 WASM 求解器生成满足草案目标/边界的场景，再由上游模型真实执行结果做闭环对撞（不把 SMT 结果称为 Lean 内核证明）。
-- 法源可核：每个接入模型的引文都在构建期逐字核对上游锁定语料（仅去空白、标点严格），语料文件 `SHA-256` 锁定在 `config/upstream.json`；不一致时构建失败（fail-closed）。
-- 诚实分级：报告明确区分「已穷举全域」「反例已确认（非全域无冲突证明）」「本轮未发现冲突」，不把未证明的范围写成已证明。
+场景：人和 Agent 聊法律问题，Agent 给结论可能算错或引错法条。Agent 把「结论 `C` + 模型论据 `claims` + 三值连接公式 `logic` + 引文 `quotes` + 卷宗原话 `caseMaterials`」提交给司直：
 
-## 当前状态
+- **四项硬指标（任一不过即整体 `rejected` 打回重写，每项附中文 `reason` 与可执行 `help`，没有 `partial` 模糊态）**：
+  1. **模型真值一致**：每条论据用原版 Lean 模型真算，输出与 `expectedResult`/`expectedConclusion` 一致（公式代入也只使用模型实算值）。
+  2. **Lean 公式代入**：`logic` 由纯 Lean 实现的 `evalLogic`（编译进 WASM 与原生程序）代入各论据实算值求值，结果 `== conclusion` 且不为 `undetermined`（未定不算成立）。
+  3. **法条引文逐字**：`quotes` 逐字命中锁定全语料，中文 `citation` 或 `lawTitle`+`article` 定位与真实条号、版次一致。
+  4. **卷宗证据锚点**：非 `undetermined`/`null` 参数必须有证据摘录在卷宗原文去空白逐字存在（≥6 字），数值参数的值须出现在摘录数字（含中文数字解析）中。证据不足的参数显式标 `undetermined`/`null` 可豁免原话并进入消元。
+- **通过后自动消元**：把每个可标未知的参数逐个改为未知重跑原版模型与公式，把参数分成 `keyFacts.irrelevant`（无需核对：改未知后结论不变）与 `keyFacts.critical`（关键前提：改未知后结论变化，附原话与出处）。
+- **双格式输出**：机器可读 JSON 报告（含 `checks`、`keyFacts`、`help`）+ 预排版编译器风文本 `textDiagnostic`（含 `↳` 定位、`^` 标记、`help`、`note` 关键前提区），MCP/CLI 原样返回。
+- **完整 Agent 闭环**：查模型目录/spec → 组装论据包 → 自证被打回按 `help` 自主修正重试（验证器不做自动重试、不调外部大模型）→ 通过后向用户给准确回答并如实说明关键前提。详见 `skills/legal-verifier/SKILL.md`。
 
-本项目当前处于**早期预览版**阶段，许可采用 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，源码可见许可，非 OSI 定义开源，见 `LICENSE`），GitHub Pages 未启用（请使用下方预编译产物下载或本地运行）。第三方与上游声明见 `THIRD_PARTY_NOTICES.md` 与 `SECURITY.md`。具体已验证项与边界见 `docs/STATUS.md`。
+模型覆盖口径：
+- 桥接扫描上游全库 `CnLaw` 与 `CnLawNational` 源码模块（非白名单、按 100 模块分片提取、支持断点续跑），递归生成参数 JSON 编解码（支持 `FactStatus`/`Bool`/`Nat`/`Int`/`String`/`Option`/`List`/元组/含支持字段的结构体，隐式参数由 Lean 推断，0 参模型支持）。
+- 模型自带 `quote` 是否逐字不再作为能否接入的条件，统一标 `quoteVerbatim`；给用户看的原文一律由全语料核验器查锁定语料。类型可转换但通用样本在原生真跑中报错的模型在目录标 `supported: false` 和具体原因，不靠跳过失败对拍样本凑数。
+- 当前构建实测可算模型规模与覆盖法律数以 `manifest.json` / `catalog.json` 为准（v0.2.0 构建为 4,965 个可算模型、覆盖 358 个法律 ID；全库目录收录 24,503 个公开 `LegalModel` 常量）。法条逐字核对语料覆盖上游 428 个法律/规范实体、21,082 个语料 `.md` 文件。
 
-## 三种使用与部署方式（同一份静态构建产物）
+### 2. 草案对撞（立法预检演示）
 
-1. **纯静态网页（GitHub Pages 等）**：执行 `npm run build` 得到 `dist-web/` 静态目录，发布到 GitHub Pages（`.github/workflows/pages.yml` 手动触发）或任意静态托管；
-2. **本地使用**：`npm ci` 后执行 `npm run dev`（开发预览）或 `npm run build && npm start`（构建后本地预览），无需后端服务；
-3. **自有服务器 / 内网静态部署**：把 `dist-web/` 放到任意静态 Web 服务器（如 Nginx），只需确保 `.wasm` 文件的 `Content-Type` 为 `application/wasm`（默认单线程 WASM 不需要特殊 COOP/COEP 头）。
+把规则草案（IR 编辑器）映射到上游 Lean 模型参数，真跑模型找两边结论冲突的具体反例；支持 Z3 单线程 WASM 在 Web Worker 里帮出题（不把 SMT `unsat` 称为 Lean 内核证明）、反例最小化、Markdown/JSON 报告下载与 JSON 备份导入导出。报告明确区分「已穷举全域（当前输入组合域）」「反例已确认」「本轮未发现冲突」。
 
-## 开发与验证
+## 网页三个画面（纯静态、本地优先，无后端 API）
 
-环境要求：Node.js ≥ 22.13（本工程在 Node 24 上开发验证）与上游工具链对应的 Lean 4（读取上游 `third_party/lean-cn-law/lean-toolchain`；仅构建期桥接需要 Lean，运行网页不需要）。
+在线地址（手动触发 `pages.yml` 部署）：`https://king-ty.github.io/sizhi/`
 
-### 外部用户最快跑起来（无需安装 Lean 或 Emscripten）
+1. **Agent 自证演示**（默认首页）：两个真实脚本化演示故事——①「Agent 答错期限 → 打回重写 → 按 help 修正 → 再次自证验证通过 → 给用户准确回答」；②「前提消元：无需核对 vs 关键前提，改未知后仍通过」。支持「下一步」逐步或「一键播放」走完 5 步，旁边可直接粘贴/编辑真实论据包 JSON 现场自证。
+2. **草案对撞**：原对撞工作台（含 Z3 帮出题）与同页内嵌报告导出区。
+3. **法条与模型库**：全库目录检索（含可算与暂不可算项及原因）、锁定语料真实条文原文展示（非逐字 `quote` 单独标注不冒充原文）、手动填参 WASM 真值试算、单句法条中文原文核对。
 
-只要本机有 Node.js ≥ 22.13（本工程在 Node 24 上验证）：
+所有计算都在浏览器本地 WASM 与本地语料包内完成，不上传服务器；草案编辑草稿自动存本机 `localStorage`（可导出未加密 JSON 备份，自行保管）；自证 JSON 输入框内容不写入 `localStorage`。
+
+## 快速开始（无需 Lean 或 Emscripten）
 
 ```sh
 git clone https://github.com/King-ty/sizhi.git
 cd sizhi
 npm ci
-npm run fetch:artifacts   # 自动从锁定 Release 下载预编译 .wasm 与模型数据（带 SHA-256 校验）；npm run dev/build 缺产物时也会自动拉取
-npm run dev               # 或 npm run build && npm run preview:static
+npm run fetch:artifacts   # 免登录从锁定公开 Release 下载预编译 WASM 分包、模型与全语料分包（SHA-256 校验）
+npm run build && npm run preview:static
+# 或 npm run dev 本地开发预览
 ```
 
-> 上面下载的是原版 Lean 模型交叉编译好的 WASM 与原生执行预计算数据。注意「对撞工作台」里的本地重编模型脚本（`npm run build:models`）才需要安装 Lean 4 与上游 submodule；只用网页核验和对撞预编译模型不需要 Lean。
+## 开发者从源码全量构建与验证
 
-### 开发者自行从源码构建
+环境：Node.js ≥ 22.13（在 Node 24 上开发验证）、与上游一致的 Lean 4 工具链（`third_party/lean-cn-law/lean-toolchain`），交叉编译 WASM 还需 Emscripten。
 
 ```sh
-npm ci
-# 自行构建模型数据与上游 submodule（需要 Lean 4 与 git submodule）：
 git submodule update --init third_party/lean-cn-law
-npm run build:models     # 编译并执行上游真实模型，生成预计算结果包（输出在 public/model-data/，不进 git）
-# 若已有 Emscripten 环境，交叉编译模型 WASM 与单线程 Z3 WASM（首次构建 Z3 静态库需数分钟）：
-EMSDK_ROOT=/path/to/emsdk npm run build:wasm
+npm ci
+npm run build:models     # 分批补编缺失上游模块 .olean/.c + 全库分片提取 + 原生桥接可执行（.cache/bridge/bin/bridge_native）+ 模型/语料数据
+EMSDK_ROOT=/path/to/emsdk npm run build:wasm   # 复用 .cache 的 runtime/Init 静态库缓存，产出懒加载 WASM 分包（单包 ≤15MB）与 wasm-packs.json
 EMSDK_ROOT=/path/to/emsdk npm run build:z3-wasm
-npm run dev              # 本地开发
-npm run verify           # 类型、lint、单测、隐私检查、桥接冒烟、WASM/原生对拍与静态构建检查
-npm run test:e2e         # Playwright 端到端测试
+node scripts/gen-demo-stories.mjs              # 用真实 WASM 执行生成演示故事与 examples（会实跑校验通过/打回/消元预期）
+npm run verify           # 隐私与全历史检查、tsc、oxlint、全部单测、引文哈希核对、原生/WASM 全量向量对拍与 Lean 公式对拍、CLI 示例与静态构建
+npm run test:e2e         # Playwright 浏览器端到端（端口 4185）
 ```
 
-预生成的 WASM 与模型数据不入库；首次获取或自行构建上述产物的方式见 `CONTRIBUTING.md`。开工前约定与分阶段验收清单的逐项勾选情况见 [`docs/CHECKLIST.md`](docs/CHECKLIST.md)（也可直接运行 `node --experimental-strip-types cli/sandbox.mjs collide` 跑内置 3 组虚构对撞示例）。
+分层说明：
+- **编译层**：`build:models` 生成原生桥接可执行与模型/语料数据（`BridgeMeta.lean` 只做元数据提取与包装生成；`BridgeRuntime.lean` 含纯 Lean 参数编解码与 K3 求值器）；`build:wasm` 把可算模型编成多个懒加载 `.wasm` 分包（首包为 `bridge_models.wasm`，其余 `bridge_models_pN.wasm`），每个分包导出 `bridge_call_c`（跑模型）与 `logic_eval_c`（跑 Lean 公式求值）；`build:z3-wasm` 编 Z3 WASM。
+- **网页打包层**：`npm run build`（Vite）只把 `public/` 拷贝进 `dist-web/` 并打包前端代码，不编译 `.wasm`。
+- **运行时层**：网页 `web/wasm-loader.ts` 按 `wasm-packs.json` 把模型路由到对应分包懒加载，并用包 0 的 `logic_eval_c` 算连接公式；Node 的 CLI/MCP（`cli/node-runtime.mjs`）直接加载同一份 `.wasm` 分包，因此运行 CLI/MCP/网页都不需要安装 Lean。
 
-### WASM 是怎么来的（编译层 vs 网页打包层，避免混淆）
+上游版本固定在 `third_party/lean-cn-law` submodule，并记录在 `config/upstream.json`；升级用 `npm run upstream:sync -- --to <commit>` 手动执行并审阅差异，不直接改 submodule 内源文件。生成的模型 JSON、语料分包和 `.wasm` 不入 git，只通过 Release 产物包 `sizhi-artifacts-*.tar.gz` 分发。构建桥接与演示故事脚本见 `scripts/`，验收记录见 `docs/STATUS.md` 与 `docs/CHECKLIST.md`。
 
-项目把「把 Lean/C++ 编成 `.wasm`」和「Vite 打包网页」刻意拆成两层：
+## CLI 与 MCP 速查
 
-1. **编译层（重活，产 `.wasm` 文件）**：
-   - `npm run build:wasm` → 执行 `scripts/build-wasm.mjs`：用 `lean -c` 把 Lean `Init` 运行时生成 C 再交 `emcc` 编成静态库，用 `em++` 把 Lean C++ 运行时（`-DLEAN_EMSCRIPTEN`）编成静态库，再把上游 `.lake/build/ir/` 的模型 C 文件与 `bridge/lean/` 生成的桥接 C 文件以及 `bridge/wasm/shim.cpp`（导出 `bridge_call_c` 等接口）一起链接成 `public/wasm/bridge_models.wasm` 和加载壳 `bridge_models.mjs`。
-   - `npm run build:z3-wasm` → 执行 `scripts/build-z3-wasm.mjs`：编译官方 Z3 源码为单线程静态库（`Z3_SINGLE_THREADED`），链接 `bridge/z3/z3_bridge.cpp` 产出 `public/wasm-z3/z3_bridge.wasm` 和 `z3_bridge.mjs`。
-   - 另外 `npm run build:models`（`scripts/build-model-data.mjs`）负责运行上游原生 Lean 代码，产出预计算数据、参数签名清单和锁定语料包到 `public/model-data/`（它不产 `.wasm`，但生成的 `GeneratedWrappers.c` 会被上面的模型 WASM 编译使用）。
-   - 不想自己装 Emscripten 编译时，用 `npm run fetch:artifacts` 直接从锁定 Release 下载这三部分现成产物（SHA-256 校验），解压到 `public/`。
-2. **网页打包层（轻活，只是复制文件）**：`npm run build`（Vite）**不编译 `.wasm`**，只按 `vite.config.ts` 的 `publicDir` 规则把 `public/` 下的文件原样拷进 `dist-web/`。
-3. **运行时加载层（浏览器里真跑）**：网页上的 `web/wasm-loader.ts` 动态加载 `wasm/bridge_models.mjs` 并调用里面的 `bridge_call_c` 执行原版模型；Z3 在 Web Worker `lib/z3/worker.ts` 里加载 `wasm-z3/z3_bridge.mjs`。Node 端的 CLI/MCP（`cli/node-runtime.mjs`）也是直接加载这份 `.wasm` 模块跑原版模型，因此运行时不需要安装 Lean。
-
-上游版本通过 git submodule 固定（`third_party/lean-cn-law`）。升级上游请用 `npm run upstream:sync -- --to <commit>` 手动升级并审阅差异报告，不要直接修改 submodule 内文件。
-
-## Agent 可信核验接入指南（Skill / MCP / CLI / Web）
-
-前置准备：执行 `npm run fetch:artifacts`（自动下载锁定 Release 里的模型数据、锁定语料包 `corpus-bundle.json` 和 `.wasm` 模型模块，SHA-256 校验），或自行构建。**核验运行端在 Node 里直接调用交叉编译好的 `.wasm` 模型，不需要安装 Lean，也不联网、不调用大模型。**
-
-四类核验项（请求 JSON 的 `format` 固定为 `"rule-sandbox-verify"`；引文条目支持 `text` 配 `citation: "《劳动合同法》第十条"` 或 `lawTitle` + `article`（支持中文数字条号））：
-- **法条引文与版次**：全语料分包按需/全库检索逐字匹配，核对条号（含整法文件内定位真实所属条号）与版次，防编造或张冠李戴。
-- **模型真值**：把 Agent 给的参数代入原版模型真算，比对 `expectedResult`（完整输出）或 `expectedConclusion`（三值结论）。
-- **卷宗证据锚点（抗刷绿）**：原文逐字存在且数值参数的数值在摘录数字中出现才记 `pass`；其它仅原文存在的记 `partial`；找不到原文或摘录过短（去空白 <6 字）记 `fail`。
-- **稳健性反例（防窄域）**：三值参数自动补齐全三值域全测一致才 `pass-exhaustive`；数值有限点集记 `partial`；找到反例记 `fail`。
-
-报告三态：`verified`（所有提交项均通过）、`partial`（有未核验或抽样项，不得表述为全部证实）、`rejected`（有未通过项，读 `feedbackForAgent` 修正）。重试由调用方 Agent 自行决定，验证器不做自动重试循环。
-
-### 1) CLI（命令行 JSON 进出，任意 Agent 可调用）
+CLI（退出码 `0`=pass、`1`=rejected、`2`=格式/运行错误）：
 
 ```sh
-# 在仓库根目录执行（<modelId> 先通过 list 查到）：
-npm run verify:claim -- list 行政许可法 --compact
+npm run verify:claim -- list 行政许可法 --compact          # 默认列可算模型，--all 含全库目录不可算项
 npm run verify:claim -- spec <modelId> --compact
-npm run verify:claim -- run <modelId> '[25,"negated"]' --compact
-npm run verify:claim -- verify skills/legal-verifier/examples/claim.example.json --compact
-# 也支持管道标准输入：cat claim.json | npm run verify:claim -- --stdin --compact
-# 整段自然语言回答直接核验（不用组装 JSON）：
-cat agent-answer.txt | npm run verify:claim -- verify-text --stdin --compact
+npm run verify:claim -- run <modelId> '[35,"negated"]' --compact
+npm run verify:claim -- selfcheck skills/legal-verifier/examples/selfcheck.example.json --compact
+npm run verify:claim -- selfcheck <bundle.json> --text      # 直接打印编译器风 textDiagnostic
+cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 ```
 
-CLI 退出码：`0` = 报告为 `verified` 或 `partial`；`1` = 报告为 `rejected`（正常核验打回，stdout 里有完整报告）；`2` = 请求 JSON/schema 格式错误或缺构建产物。
-
-### 2) MCP Server（stdio，只读工具）
-
-在 MCP 客户端配置中加入（把 `<SIZHI_REPO>` 替换为本地 `sizhi` 仓库绝对路径；参数校验拒绝属于正常报告，不会标 `isError`）：
-
-```json
-{
-  "mcpServers": {
-    "rule-sandbox-legal-verifier": {
-      "command": "node",
-      "args": [
-        "--experimental-strip-types",
-        "<SIZHI_REPO>/cli/mcp-server.mjs"
-      ]
-    }
-  }
-}
-```
-
-提供 5 个工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_verify_claim`（结构化核验）、`legal_verify_answer_text`（整段自然语言回答核验，适合 Agent 回复用户前自检）。
-
-### 3) Agent Skill（SKILL.md）
-
-- 文件位于 `skills/legal-verifier/SKILL.md`（含完整字段说明、调用纪律和防幻觉要求），内置全虚构示例 `skills/legal-verifier/examples/claim.example.json`（该示例已纳入 `npm run verify` 自动实测）。
-- 使用方式：把 `skills/legal-verifier/` 目录复制（或软链）到你的 Agent skills 目录下，即可让 Agent 自动学会何时、如何调用核验工具并读 `feedbackForAgent` 改错。
-
-### 4) Web 网页「判断核验」标签页（打字即可，也可粘 JSON）
-
-保留原有模型库、对撞工作台、报告页不变，顶部有「判断核验」页：
-- **整段回答核验（默认首页）**：直接粘贴/打字一整段断案回答核验，展示未机器核验结论句预览与一键测试预设。
-- **打字填表核验**：下拉选模型、数字框输参数、点选结论、贴卷宗原文与证据摘录，不写 JSON。
-- **法条打字速查**：直接打字一句话实时核对原文，差异字符高亮。
-- **段落自动挑引文**：输入一段中文分析，本地规则自动挑出疑似法条引用核对。
-- **Agent JSON 模式**：粘贴 Agent 输出的 JSON 或导入 `.json` 文件核验，一键复制修正反馈给 Agent。
-- 该页所有输入只留在页面内存中，刷新即清空，不写 `localStorage`、不上传。
+MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。仅 4 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。

@@ -12,9 +12,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const required = [
   'public/wasm/bridge_models.mjs',
   'public/wasm/bridge_models.wasm',
+  'public/wasm/wasm-packs.json',
   'public/wasm-z3/z3_bridge.mjs',
   'public/wasm-z3/z3_bridge.wasm',
   'public/model-data/manifest.json',
+  'public/model-data/catalog.json',
   'public/model-data/corpus-bundle.json',
   'public/model-data/corpus-registry.json',
 ];

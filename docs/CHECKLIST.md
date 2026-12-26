@@ -5,6 +5,22 @@
 > - 未打勾 `[ ]` 的条目为**确实还没做**的子项，不虚勾。
 > - 回填时间：2026-12-26。仓库：`https://github.com/King-ty/sizhi`（公开）；在线工作台：`https://king-ty.github.io/sizhi/`；正式 Release：`v0.1.0`。仓库内同步副本见 `docs/CHECKLIST.md`。
 
+
+## 〇、v0.2.0「Agent 论据自证 + 全库模型桥接」验收清单（当前 Goal）
+
+- [x] 许可证保持官方 MITNC-1.1 仅版权行 `Copyright (c) 2026 King-ty`；上游 submodule 固定 commit 且源文件 `git status` 干净；用户主检出不触碰；不执行 `git worktree prune`。
+- [x] 上游全库模块扫描与非白名单桥接：扫描 `CnLaw` 与 `CnLawNational` 共 3,647 个模块并补齐 `.olean`/`.c`（0 失败），100 模块/片分片提取（断点续跑），得到 24,503 个公开 `LegalModel` 常量；参数/结果按 Lean 类型递归生成 JSON 编解码（支持 `FactStatus`/`Bool`/`Nat`/`Int`/`String`/`Option`/`List`/元组/支持字段结构体，隐式参数自动推断）。
+- [x] 原生 schema 样本真跑筛选：每初判可转换模型 8 组含边界合法参数 + 预计算组合共 450,982 个任务原生实跑；全部通过的 4,965 个可算模型覆盖 358 个法律 ID；其余如实标 `supported:false` 和原因（不靠跳过失败对拍样本）。
+- [x] `quoteVerbatim` 标记与全语料原文分离：逐字引文记录 `quoteSourceFile`/`quoteFileSha256` 并哈希+内容 fail-closed 复核；全语料 428 个实体、21,082 个 `.md` 分包哈希校验。
+- [x] 新自证内核 `lib/selfcheck/`（模型真值、纯 Lean `evalLogic` 公式求值、全语料引文、卷宗原话证据四类硬指标；`pass`/`rejected` 两态带中文 `help`；通过后消元区分无需核对与关键前提；JSON 与 `textDiagnostic` 同源）；删除关键词假核验 `verifyClaim`/`verifyAgentAnswer` 与 MCP `legal_verify_answer_text`。
+- [x] CLI（`selfcheck`/`--text`/`list`/`spec`/`run` 与退出码 0/1/2）、MCP（4 个只读工具）、`skills/legal-verifier/SKILL.md` 与 README/`AGENTS.md`/`STATUS.md`/`DEPLOY.md` 同步更新。
+- [x] WASM 分包懒加载构建与 `logic_eval_c` 导出（18 个分包全部 ≤15MB，最大约 8MB，复用 runtime/Init 静态库缓存），演示故事由真实 WASM 运行生成并实跑验证。
+- [x] `npm run verify` 全绿（含每模型 8 组 schema 向量、共 39,720 组现场原生 vs 现场 WASM 100% 一致、0 错误）与 Playwright e2e 8/8 全过（本地真实执行）。
+- [ ] 本地提交（显式路径 `git add --`、生成大产物不入 git、全历史隐私零命中）推送 `origin main` 后 GitHub CI `completed/success`。
+- [ ] 创建正式非 prerelease `v0.2.0` Release（Latest，不动 `v0.1.0`）上传产物，更新 `config/artifacts.json` SHA-256 再推且 CI 绿，免 token `fetch:artifacts` 成功。
+- [ ] 手动触发 `pages.yml` 部署新版 Pages 成功，无头浏览器在线上 `https://king-ty.github.io/sizhi/` 实测新 5 步自证演示与全语料法条核对通过。
+- 备注：未勾 `[ ]` 均表示截至本次写入尚未完成最终验证或执行，完成后才回填打勾。
+
 ## 一、开工前约定
 
 - [x] **1. 许可证**：采用 **MITNC-1.1** 官方全文，版权行 `Copyright (c) 2026 King-ty`，保留 `SPDX-License-Identifier: LicenseRef-MITNC-1.1` 头，其余条款不改。（已与官网当前原文逐字节核对）
@@ -67,7 +83,7 @@
 ### 阶段 4：React Web 工作台与三种部署验收
 
 - [x] 实现模型库页（按法律/条号/关键词搜索、看逐字引文与核对状态、看模型参数说明）。
-- [ ] 实现对撞工作台页全部子项：**已完成**草案表单/IR 编辑、变量映射面板、手动填参直调、批量对撞进度条（已加原生 `<progress>`）与取消按钮、白话反例卡片与判定表展示；**未做**「AI 自动预填（需人工确认生效）」子功能（草案由表单手动编辑或本地模板/一键预设生成，暂未接大模型自动预填）。
+- [ ] 实现对撞工作台页全部子项：**已完成**草案表单/IR 编辑、变量映射面板、手动填参直调、批量对撞进度条（已加原生 `<progress>`）与取消按钮、白话反例卡片与判定表展示；**未做**「AI 自动预填（需人工确认生效）」子功能（v0.2.0 新架构定位：由外部 Agent 负责断案/写草案并用司直论据自证，司直自身不接大模型做自动预填，故该早期子项按新形态明确不做、不虚勾）。
 - [x] 实现报告详情与导出页（Markdown / JSON 报告，报告内写明上游 commit、语料哈希、模型清单、测试方法与证据等级）。
 - [x] 草稿自动保存到 `localStorage`，支持带 `format: "rule-sandbox"` 标识的 JSON 备份导入/导出（导入做 schema 校验，拒绝非法文件）。
 - [x] 配好 `vite.config.ts`（`base` 支持 `./` 相对路径和环境变量前缀 `SANDBOX_WEB_BASE`，兼容 Pages 项目路径 `/sizhi/` 与本地/子路径部署，已实测）。

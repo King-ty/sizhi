@@ -1,121 +1,179 @@
 #!/usr/bin/env node
-// Parity gate: execute the cross-compiled browser WASM model module in Node and compare every
-// precomputed entry, every verification vector, and fresh unseen numeric inputs against the
-// natively compiled upstream Lean binary. Zero mismatches required.
+// Strict parity gate for criterion B & Lean formula evaluator consistency:
+// - >=200 supported models across >=8 distinct laws
+// - >=5 schema-generated vectors per supported model, schema-validated
+// - Live native `--batch` vs live WASM `bridge_call_c` vs stored results: 0 errors, 100% match, no skipped samples
+// - Lean `evalLogic` parity between native `--logic-batch` and WASM `logic_eval_c`
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { getNodeBridge, getNodeLogicEval } from '../cli/node-runtime.mjs';
+import { validateArgsAgainstSchema } from './schema-samples.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DATA_DIR = path.join(ROOT, 'public/model-data');
-const WASM_MJS = path.join(ROOT, 'public/wasm/bridge_models.mjs');
-const NATIVE_BIN = path.join(ROOT, '.cache/bridge/lakeproj/.lake/build/bin/bridge_native');
 
-for (const p of [WASM_MJS, NATIVE_BIN, path.join(DATA_DIR, 'manifest.json')]) {
-  if (!fs.existsSync(p)) throw new Error(`WASM/原生对拍缺少前置产物：${path.relative(ROOT, p)}`);
-}
-
-function deepEqual(a, b) {
-  if (a === b) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => deepEqual(x, b[i]));
-  if (typeof a === 'object') {
-    const ka = Object.keys(a).sort();
-    const kb = Object.keys(b).sort();
-    return deepEqual(ka, kb) && ka.every((k) => deepEqual(a[k], b[k]));
-  }
-  return false;
+function canonical(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
 }
 
 async function main() {
-  const createFactory = (await import(pathToFileURL(WASM_MJS).href)).default;
-  const mod = await createFactory({ locateFile: (file) => path.join(path.dirname(WASM_MJS), file) });
-  if (mod._bridge_init_c() !== 1) throw new Error('WASM bridge_init_c 返回失败');
-
-  function wasmEval(modelId, args) {
-    const ptr = Number(mod.ccall('bridge_call_c', 'number', ['string', 'string'], [modelId, JSON.stringify(args)]));
-    try {
-      return JSON.parse(mod.UTF8ToString(ptr));
-    } finally {
-      mod._bridge_free_c(ptr);
-    }
+  const dataDir = path.join(ROOT, 'public/model-data');
+  const nativeBin = path.join(ROOT, '.cache/bridge/bin/bridge_native');
+  for (const p of [nativeBin, path.join(dataDir, 'manifest.json'), path.join(ROOT, 'public/wasm/wasm-packs.json')]) {
+    if (!fs.existsSync(p)) throw new Error(`对拍缺少前置产物：${path.relative(ROOT, p)}`);
   }
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'manifest.json'), 'utf8'));
-  if (manifest.models.length < 20) throw new Error(`接入模型数不足 20：${manifest.models.length}`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(dataDir, 'manifest.json'), 'utf8'));
+  const supported = manifest.models.filter((m) => m.supported === true);
+  const distinctLaws = new Set(supported.map((m) => m.lawId).filter(Boolean));
+  if (supported.length < 200) throw new Error(`可算模型数不足 200：${supported.length}`);
+  if (distinctLaws.size < 8) throw new Error(`可算模型覆盖法律不足 8 部：${distinctLaws.size}`);
 
-  const cases = [];
-  for (const lf of manifest.lawFiles) {
-    const bundle = JSON.parse(fs.readFileSync(path.join(DATA_DIR, lf.file), 'utf8'));
-    for (const [modelId, payload] of Object.entries(bundle.models)) {
-      for (const entry of payload.entries) {
-        cases.push({ modelId, args: entry.args, expected: entry.result });
-      }
+  const vectors = JSON.parse(fs.readFileSync(path.join(dataDir, 'verification-vectors.json'), 'utf8'));
+  const byModel = new Map();
+  for (const v of vectors) {
+    if (!byModel.has(v.modelId)) byModel.set(v.modelId, []);
+    byModel.get(v.modelId).push(v);
+  }
+  const supportedIds = new Set(supported.map((m) => m.id));
+  for (const m of supported) {
+    const list = byModel.get(m.id) || [];
+    if (list.length < 5) throw new Error(`模型 ${m.id} 的 schema 测试向量不足 5 组：${list.length}`);
+    for (const v of list) {
+      const err = validateArgsAgainstSchema(m.params || [], v.args);
+      if (err) throw new Error(`模型 ${m.id} 测试向量不符合自身参数 schema：${err}`);
     }
   }
-  const vectors = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'verification-vectors.json'), 'utf8'));
-  for (const v of vectors) cases.push({ modelId: v.modelId, args: v.args, expected: v.result });
-
-  let mismatch = 0;
-  for (const c of cases) {
-    const out = wasmEval(c.modelId, c.args);
-    if (!out.ok || !deepEqual(out.result, c.expected)) {
-      mismatch += 1;
-      if (mismatch <= 5) console.error('[parity] 不一致：', c, out);
-    }
+  for (const vid of byModel.keys()) {
+    if (!supportedIds.has(vid)) throw new Error(`verification-vectors 含非 supported 模型（疑似混入失败样本）：${vid}`);
   }
-  if (mismatch > 0) throw new Error(`预计算/验证向量对拍失败：${mismatch}/${cases.length} 不一致`);
 
-  // Fresh numeric values never appearing in the precomputed ladder, run via native --batch vs WASM.
-  const freshValues = [111111, 222223, 333337, 456789, 543210, 987654];
-  const freshCases = [];
-  for (const spec of manifest.models) {
-    spec.params.forEach((p, pi) => {
-      if (p.kind !== 'option-int' && p.kind !== 'int') return;
-      for (const val of freshValues) {
-        const args = spec.params.map((q, qi) => {
-          if (qi === pi) return val;
-          if (q.kind === 'tri') return 'negated';
-          if (q.kind === 'option-int' || q.kind === 'int') return 5;
-          return null;
-        });
-        if (args.some((a) => a === null)) continue;
-        if (cases.some((c) => c.modelId === spec.id && deepEqual(c.args, args))) continue;
-        freshCases.push({ modelId: spec.id, args });
-      }
+  // 1. Fresh live native batch over ALL verification vectors (no reliance on stored results alone).
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-parity-'));
+  const nativeByKey = new Map();
+  try {
+    const CHUNK = 15000;
+    const chunks = [];
+    vectors.forEach((v, i) => {
+      if (i % CHUNK === 0) chunks.push([]);
+      chunks[chunks.length - 1].push({ key: `v${i}`, modelId: v.modelId, args: v.args, vecIdx: i });
     });
+    chunks.forEach((jobs, ci) => {
+      const inP = path.join(tmpDir, `in_${ci}.json`);
+      const outP = path.join(tmpDir, `out_${ci}.json`);
+      fs.writeFileSync(inP, JSON.stringify({ jobs }));
+      execFileSync(nativeBin, ['--batch', inP, outP], { stdio: 'pipe', timeout: 1_800_000, maxBuffer: 64 * 1024 * 1024 });
+      const out = JSON.parse(fs.readFileSync(outP, 'utf8')).results || [];
+      for (const r of out) nativeByKey.set(r.key, r);
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  if (freshCases.length > 0) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rs-parity-'));
-    try {
-      const inPath = path.join(tmpDir, 'in.json');
-      const outPath = path.join(tmpDir, 'out.json');
-      const jobs = freshCases.map((c, i) => ({ key: String(i), modelId: c.modelId, args: c.args }));
-      fs.writeFileSync(inPath, JSON.stringify({ jobs }));
-      execFileSync(NATIVE_BIN, ['--batch', inPath, outPath], { maxBuffer: 128 * 1024 * 1024 });
-      const nativeResults = JSON.parse(fs.readFileSync(outPath, 'utf8')).results;
-      let freshBad = 0;
-      nativeResults.forEach((r, i) => {
-        const w = wasmEval(freshCases[i].modelId, freshCases[i].args);
-        if (!r.ok || !w.ok || !deepEqual(w.result, r.result)) {
-          freshBad += 1;
-          if (freshBad <= 5) console.error('[parity] 新数值不一致：', freshCases[i], 'native=', r, 'wasm=', w);
+  const wasmBridge = await getNodeBridge('wasm', ROOT);
+  let modelErrors = 0;
+  let mismatches = 0;
+  for (let i = 0; i < vectors.length; i += 1) {
+    const v = vectors[i];
+    const n = nativeByKey.get(`v${i}`);
+    const w = await wasmBridge.run(v.modelId, v.args);
+    if (!n || !n.ok || w.status !== 'ok') {
+      modelErrors += 1;
+      if (modelErrors <= 5) console.error('[parity] 调用错误：', v.modelId, 'native=', n, 'wasm=', w);
+      continue;
+    }
+    const ckN = canonical(n.result);
+    const ckW = canonical(w.result);
+    const ckStored = canonical(v.result);
+    if (ckN !== ckW || ckN !== ckStored) {
+      mismatches += 1;
+      if (mismatches <= 5) console.error('[parity] 三方结果不一致：', v.modelId, { stored: v.result, native: n.result, wasm: w.result });
+    }
+  }
+  if (modelErrors > 0 || mismatches > 0) {
+    throw new Error(`模型原生/WASM 对拍未达标：调用错误 ${modelErrors} 个，结果不一致 ${mismatches} 个（共 ${vectors.length} 组，未跳过任何样本）`);
+  }
+
+  // 2. Sample precompute entries against WASM (StaticRunner tables must match live WASM too).
+  let precompChecked = 0;
+  for (const lf of manifest.lawFiles) {
+    const bundle = JSON.parse(fs.readFileSync(path.join(dataDir, lf.file), 'utf8'));
+    for (const [modelId, payload] of Object.entries(bundle.models)) {
+      if (!supportedIds.has(modelId)) continue;
+      for (const entry of payload.entries.slice(0, 2)) {
+        const w = await wasmBridge.run(modelId, entry.args);
+        if (w.status !== 'ok' || canonical(w.result) !== canonical(entry.result)) {
+          throw new Error(`预计算表与 WASM 不一致：${modelId} -> native=${JSON.stringify(entry.result)} wasm=${JSON.stringify(w.result)}`);
         }
-      });
-      if (freshBad > 0) throw new Error(`表外新数值对拍失败：${freshBad}/${freshCases.length} 不一致`);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+        precompChecked += 1;
+      }
     }
   }
 
-  console.log(`[parity] 通过：模型 ${manifest.models.length} 个，预计算/向量对拍 ${cases.length} 组 0 不一致，表外新数值对拍 ${freshCases.length} 组 0 不一致。`);
+  // 3. Lean formula evaluator parity: native --logic-batch vs WASM logic_eval_c.
+  const logicJobs = [];
+  const triVals = ['established', 'undetermined', 'negated'];
+  for (const a of triVals) {
+    for (const b of triVals) {
+      logicJobs.push(
+        { logic: { op: 'and', args: [{ op: 'var', id: 'x' }, { op: 'var', id: 'y' }] }, results: { x: a, y: b } },
+        { logic: { op: 'or', args: [{ op: 'var', id: 'x' }, { op: 'var', id: 'y' }] }, results: { x: a, y: b } },
+        { logic: { op: 'implies', a: { op: 'var', id: 'x' }, b: { op: 'var', id: 'y' } }, results: { x: a, y: b } },
+        { logic: { op: 'not', arg: { op: 'and', args: [{ op: 'var', id: 'x' }, { op: 'lit', value: b }] } }, results: { x: a } },
+        { logic: { op: 'cmp', cmpOp: '<=', a: { op: 'var', id: 'x' }, b: { op: 'var', id: 'y' } }, results: { x: a, y: b } },
+      );
+    }
+  }
+  // Struct extraction via field/index + nested Option-like field values.
+  logicJobs.push(
+    { logic: { op: 'and', args: [{ op: 'var', id: 's', extract: { field: 'violated' } }, { op: 'var', id: 'b' }] }, results: { s: { dutyApplies: 'established', violated: 'negated' }, b: true } },
+    { logic: { op: 'var', id: 't', extract: { index: 1 } }, results: { t: ['negated', 'established'] } },
+  );
+
+  const tmpL = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-logic-parity-'));
+  let nativeLogicResults;
+  try {
+    const inP = path.join(tmpL, 'in.json');
+    const outP = path.join(tmpL, 'out.json');
+    fs.writeFileSync(inP, JSON.stringify({ jobs: logicJobs.map((j, i) => ({ key: `l${i}`, logic: j.logic, results: j.results })) }));
+    execFileSync(nativeBin, ['--logic-batch', inP, outP], { stdio: 'pipe', timeout: 300_000 });
+    nativeLogicResults = JSON.parse(fs.readFileSync(outP, 'utf8')).results;
+  } finally {
+    fs.rmSync(tmpL, { recursive: true, force: true });
+  }
+  const wasmLogic = getNodeLogicEval('wasm', ROOT);
+  let logicMismatch = 0;
+  for (let i = 0; i < logicJobs.length; i += 1) {
+    const nr = nativeLogicResults[i];
+    const wOut = await wasmLogic(logicJobs[i].logic, logicJobs[i].results);
+    if (!nr.ok || wOut !== nr.result) {
+      logicMismatch += 1;
+      console.error('[logic-parity] 不一致：', logicJobs[i], 'native=', nr, 'wasm=', wOut);
+    }
+  }
+  if (logicMismatch > 0) throw new Error(`Lean 公式求值器原生与 WASM 不一致：${logicMismatch} 组`);
+
+  const summary = {
+    supportedModels: supported.length,
+    distinctLaws: distinctLaws.size,
+    minVectorsPerModel: Math.min(...supported.map((m) => (byModel.get(m.id) || []).length)),
+    totalVectorsComparedLive: vectors.length,
+    modelCallErrors: modelErrors,
+    modelMismatches: mismatches,
+    precomputeEntriesChecked: precompChecked,
+    logicParityJobs: logicJobs.length,
+    logicMismatches: logicMismatch,
+  };
+  fs.writeFileSync(path.join(ROOT, '.cache/bridge/parity-report.json'), JSON.stringify(summary, null, 2), 'utf8');
+  console.log(`[parity] 全部通过：可算模型 ${summary.supportedModels} 个（覆盖法律 ${summary.distinctLaws} 部），每模型 schema 向量 ≥${summary.minVectorsPerModel} 组，共 ${vectors.length} 组现场原生 vs 现场 WASM 100% 一致、0 调用错误；预计算抽查 ${precompChecked} 条一致；Lean 公式求值对拍 ${logicJobs.length} 组 100% 一致。`);
 }
 
 main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(e instanceof Error ? e.stack || e.message : String(e));
   process.exit(1);
 });

@@ -1,0 +1,62 @@
+import type { JsonValue } from '../bridge/types.ts';
+import type { KeyFactItem, SelfCheckReport } from './types.ts';
+
+function fmtVal(v: JsonValue): string {
+  if (typeof v === 'string') return v;
+  return JSON.stringify(v);
+}
+
+function shortId(id: string): string {
+  const parts = id.split('.');
+  return parts[parts.length - 1] || id;
+}
+
+function formatFactLine(f: KeyFactItem, kind: 'critical' | 'irrelevant'): string {
+  const loc = `${f.claimId} 参数#${f.argIndex + 1}（${f.paramName}，${shortId(f.modelId)}）`;
+  const src = f.materialId ? `出处 ${f.materialId}` : '出处见所附材料';
+  if (kind === 'critical') {
+    return `  - [关键前提] ${loc} 当前值=${fmtVal(f.value)}（改未知后结论变为 ${String(f.variantConclusion ?? '执行异常')}）；原话：「${f.excerpt}」（${src}）`;
+  }
+  return `  - [无需核对] ${loc} 当前值=${fmtVal(f.value)}（改为未知后结论不变，无需人核）${f.excerpt ? `；参考原话：「${f.excerpt}」` : ''}`;
+}
+
+export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnostic'> | SelfCheckReport): string {
+  const lines: string[] = [];
+  const head = report.overall === 'pass' ? '验证通过' : '打回重写';
+  lines.push(`司直论据核验报告 · ${head}`);
+  lines.push(`结论 C：${report.conclusion} ｜ Lean 公式实算结果：${report.computedConclusion ?? '未得出'} ｜ 上游底座：${report.upstreamCommit.slice(0, 12)}`);
+  lines.push(`检查统计：通过 ${report.stats.passed} 项 / 打回 ${report.stats.failed} 项（模型真跑 ${report.stats.modelRuns} 次，Lean 公式求值 ${report.stats.logicEvals} 次）`);
+  lines.push('');
+
+  report.checks.forEach((c, idx) => {
+    const mark = c.ok ? '✓' : '✗';
+    lines.push(`[${idx + 1}] ${mark} ${c.title} · ${c.target}`);
+    lines.push(`  ↳ 实得：${fmtVal(c.actual)}`);
+    lines.push(`  ↳ 期望：${fmtVal(c.expected)}`);
+    lines.push(`  ↳ ${c.reason}`);
+    if (!c.ok) {
+      lines.push('  ^');
+      lines.push(`  help: ${c.help}`);
+    } else if (c.help) {
+      lines.push(`  help: ${c.help}`);
+    }
+    lines.push('');
+  });
+
+  if (report.overall === 'pass') {
+    lines.push(`note: 关键前提（改未知后结论会变，回复用户时必须如实说明并核对原话，共 ${report.keyFacts.critical.length} 项）：`);
+    if (report.keyFacts.critical.length === 0) lines.push('  - 无');
+    for (const f of report.keyFacts.critical) lines.push(formatFactLine(f, 'critical'));
+    lines.push('');
+    lines.push(`note: 无需核对的事实（改未知后结论不变，共 ${report.keyFacts.irrelevant.length} 项）：`);
+    if (report.keyFacts.irrelevant.length === 0) lines.push('  - 无');
+    for (const f of report.keyFacts.irrelevant) lines.push(formatFactLine(f, 'irrelevant'));
+  } else {
+    lines.push(`note: 存在 ${report.stats.failed} 项硬指标未过，按上面 help 修改论据包后重新自证（重试由调用方 Agent 自行决定）。`);
+  }
+
+  lines.push('');
+  lines.push('边界说明：');
+  for (const n of report.boundaryNotes) lines.push(`  - ${n}`);
+  return lines.join('\n');
+}

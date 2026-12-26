@@ -1,0 +1,98 @@
+import type { JsonValue, ModelBridge } from '../bridge/types.ts';
+import type { LogicEvalFn } from '../bridge/logic-eval.ts';
+import type { CorpusBundle, QuoteInput } from '../verify/types.ts';
+import type { CorpusPackResolver } from '../verify/citation.ts';
+
+export type SelfCheckOverall = 'pass' | 'rejected';
+
+export type SelfCheckCheckCode =
+  | 'model-truth'
+  | 'logic-entailment'
+  | 'quote-verbatim'
+  | 'evidence-anchor';
+
+export interface SelfCheckItem {
+  code: SelfCheckCheckCode;
+  title: string;
+  target: string;
+  actual: JsonValue;
+  expected: JsonValue;
+  ok: boolean;
+  reason: string;
+  help: string;
+}
+
+export interface KeyFactItem {
+  claimId: string;
+  modelId: string;
+  lawTitle?: string;
+  article?: string;
+  argIndex: number;
+  paramName: string;
+  value: JsonValue;
+  unknownValue: JsonValue;
+  variantConclusion?: string | null;
+  label: '无需核对' | '关键前提';
+  reason: string;
+  excerpt: string;
+  materialId?: string;
+}
+
+export interface SelfCheckKeyFacts {
+  irrelevant: KeyFactItem[];
+  critical: KeyFactItem[];
+}
+
+export interface ClaimEvidenceInput {
+  argIndex: number;
+  excerpt: string;
+  materialId?: string;
+}
+
+export interface SelfCheckClaimInput {
+  id: string;
+  modelId: string;
+  args: JsonValue[];
+  expectedResult?: JsonValue;
+  expectedConclusion?: string;
+  extract?: { field?: string; index?: number };
+  evidence?: ClaimEvidenceInput[];
+}
+
+export interface SelfCheckRequest {
+  format?: string;
+  conclusion: string;
+  claims: SelfCheckClaimInput[];
+  logic: JsonValue;
+  quotes: QuoteInput[];
+  caseMaterials: { id: string; title?: string; text: string }[];
+}
+
+export interface SelfCheckReport {
+  format: 'sizhi-selfcheck';
+  version: 1;
+  overall: SelfCheckOverall;
+  conclusion: string;
+  computedConclusion: string | null;
+  upstreamCommit: string;
+  checks: SelfCheckItem[];
+  keyFacts: SelfCheckKeyFacts;
+  textDiagnostic: string;
+  stats: {
+    passed: number;
+    failed: number;
+    modelRuns: number;
+    logicEvals: number;
+  };
+  boundaryNotes: string[];
+}
+
+export interface SelfCheckDeps {
+  bridge: ModelBridge;
+  logicEval: LogicEvalFn;
+  corpus: CorpusBundle;
+  corpusResolver?: CorpusPackResolver;
+  upstreamCommit?: string;
+}
+
+export type { LogicEvalFn };

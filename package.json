@@ -1,6 +1,6 @@
 {
   "name": "sizhi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "司直 Sizhi：法律判断核验与规则对撞工作台",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
@@ -27,7 +27,8 @@
     "build:z3-wasm": "node scripts/build-z3-wasm.mjs",
     "upstream:sync": "node scripts/sync-upstream.mjs",
     "verify": "node scripts/verify.mjs",
-    "prepare:vendor": "node scripts/prepare-vendor.mjs"
+    "prepare:vendor": "node scripts/prepare-vendor.mjs",
+    "build:stories": "node scripts/gen-demo-stories.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

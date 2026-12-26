@@ -1,56 +1,58 @@
-# 三种部署与使用手册
+# 部署与使用手册
 
-本项目**没有后端计算服务**。规则 IR 求值、模型结果查询/直调和 Z3 求解都在用户浏览器内完成，因此「纯静态网站」「本地自用」「自有服务器部署」共用同一份 `dist-web/` 构建产物。
+司直**没有后端计算服务**。模型真值、连接公式求值、消元重算、法条核对和 Z3 求解全部在用户本地（浏览器 WASM / 本地 Node WASM / 本地原生可执行）完成。网页三种部署方式共用同一份 `dist-web/` 静态构建产物。
 
 ## 准备构建产物
 
-在已安装 Node.js ≥ 22.13 与上游工具链对应 Lean 4 的机器上：
+### 方式 A：从锁定公开 Release 拉取预编译产物（推荐，无需 Lean/Emscripten）
 
 ```sh
 npm ci
-npm run build:models       # 编译并运行上游真实模型，生成预计算 JSON 包（写入 public/model-data/）
-EMSDK_ROOT=<emsdk路径> npm run build:wasm     # 编译浏览器 WASM 现场直调模块（输出到 public/wasm/）
-EMSDK_ROOT=<emsdk路径> npm run build:z3-wasm  # 编译单线程 Z3 WASM（输出到 public/wasm-z3/）
-npm run build              # Vite 打包纯静态网页到 dist-web/（自动包含 public/ 下的模型包与 .wasm）
+npm run fetch:artifacts
 ```
 
-生成的模型 JSON 与 `.wasm` 构建产物不进入 git 历史（`.gitignore` 已排除 `public/model-data/`、`public/wasm/`、`public/wasm-z3/` 与 `dist-web/`）。
+`fetch:artifacts` 按 `config/artifacts.json` 记录的 `releaseTag`/`assetName`/`sha256` 从 GitHub Release 下载（公开仓免登录、无需 `gh`、无需 token；有 `GITHUB_TOKEN` 时自动改用 `gh release download`），做以下 fail-closed 校验后才安装到 `public/`：
+
+- 压缩包每个成员路径必须在 `model-data`、`wasm`、`wasm-z3` 三个允许目录内，拒绝绝对路径、`..` 穿越与异常文件；
+- 压缩包 SHA-256 与 `config/artifacts.json` 一致；
+- 解压后包含必需文件（`manifest.json`、`corpus-bundle.json`、`corpus-registry.json`、`wasm/bridge_models.wasm`、`wasm-z3/z3_bridge.wasm`）；
+- `manifest.json` 的 `upstreamCommit` 与 `config/upstream.json` 及产物配置一致。
+产物包同时包含全部分包 `wasm-packs.json`/`bridge_models_pN.*`、精简可算清单 `manifest.json`、全库目录 `catalog.json`、全语料分包 `corpus-packs/`。这些生成的大文件不进入 git 历史（`.gitignore` 排除）。
+
+### 方式 B：从源码全量构建（开发者/发布者）
+
+```sh
+git submodule update --init third_party/lean-cn-law
+npm ci
+npm run build:models                       # 补编上游缺失模块、全库分片提取、编原生桥接 .cache/bridge/bin/bridge_native、跑样本并生成模型/语料数据
+EMSDK_ROOT=<emsdk路径> npm run build:wasm    # 复用 .cache/wasm-build 中 runtime/Init 静态库缓存，交叉编译懒加载 WASM 分包（单包 ≤15MB）与 wasm-packs.json
+EMSDK_ROOT=<emsdk路径> npm run build:z3-wasm # 单线程 Z3 WASM
+node scripts/gen-demo-stories.mjs           # 用真实 WASM 运行生成/校验演示故事与示例包（写 web/selfcheck-demos.ts 与 examples）
+```
+
+构建产物都写入 `public/model-data/`、`public/wasm/`、`public/wasm-z3/`（均被 `.gitignore` 排除）。打包 Release 产物时用 macOS 安全命令避免 `._` 扩展属性文件触发路径白名单：
+`COPYFILE_DISABLE=1 tar --no-xattrs -czf sizhi-artifacts-<版本>.tar.gz -C public model-data wasm wasm-z3`。
 
 ## 方式一：GitHub Pages 纯静态托管
 
-1. 仓库推送到你的 GitHub 仓库（本仓库 `https://github.com/King-ty/sizhi` 已公开；Pages 地址 `https://king-ty.github.io/sizhi/`）；
-2. GitHub 仓库设置 `Settings → Pages` 选择 `GitHub Actions` 作为来源；
-3. 在 `Actions` 页手动运行 **`Deploy static web app to GitHub Pages`** 工作流（`pages.yml` 故意设置为仅手动触发，不会每次 push 自动发布）；
-4. 工作流把 `SANDBOX_WEB_BASE` 设置为 `/<仓库名>/`，构建的静态包可以直接放在项目子路径下工作。
+1. 仓库地址 `https://github.com/King-ty/sizhi`，Pages 地址 `https://king-ty.github.io/sizhi/`（Settings → Pages 来源选 GitHub Actions）。
+2. 在 Actions 手动运行 **`Deploy static web app to GitHub Pages`**（`pages.yml` 仅 `workflow_dispatch`，push 不自动发布）。
+3. `pages.yml` 不做上游 Lean 编译：只 `npm ci` → `npm run fetch:artifacts`（拉与 `artifacts.json` 锁定一致的预编译产物）→ `SANDBOX_WEB_BASE=/<仓库名>/ npm run build`（Vite 静态打包到 `dist-web/`）→ `upload-pages-artifact` + `deploy-pages`。因此发布前必须先把 `config/artifacts.json` 更新到对应 Release 且 SHA-256 匹配。
+4. CI（`.github/workflows/ci.yml`）对每次推送到 `main` 运行全量核验：缓存上游 `.lake/build`、原生 `.o`、分片提取与 WASM `.o` 缓存和 emsdk；在 Linux 原生编译桥接与交叉编译 WASM 分包后执行 `npm run verify`（含原生/WASM 全量向量对拍）与 Playwright e2e，冷缓存限时 240 分钟。
 
 ## 方式二：用户本地自用
 
-```sh
-npm ci
-npm run dev
-```
-
-打开终端给出的本地网址即可。若已生成 `dist-web/`，也可以运行 `npm start`（Vite 本地静态预览）。
-
-- 草稿自动保存在当前浏览器的 `localStorage`；
-- 可通过「草稿备份与恢复」导出/导入 JSON 备份（格式标识 `format: "rule-sandbox"`，导入做 schema 校验）；
-- **备份文件未加密，请自行妥善保管**。浏览器存储同样不加密，请勿在未获授权共用电脑上保存未公开草案。
+- `npm run dev`（开发服务器），或 `npm run build && npm start`（Vite 预览），或 `npm run build && npm run preview:static`（零依赖静态服务 `serve-dist.mjs`，默认端口 4179）。
+- 草案编辑草稿自动保存在浏览器 `localStorage`（键含 `rule-sandbox` 兼容标识），备份 JSON 文件未加密请自行保管；「Agent 自证演示」页论据包输入框只存页面内存，不写入 `localStorage`。
 
 ## 方式三：自有服务器 / 内网静态部署
 
-将 `dist-web/` 整体上传到任意静态 Web 服务器（Nginx、Caddy、对象存储静态网站或纯静态容器镜像）：
+把 `dist-web/` 放到任意静态服务器（Nginx、Caddy、对象存储静态网站等）：
 
-- **无需 Node、Python 或 Lean 后端运行环境**；
-- 唯一必要的配置：` .wasm ` 文件响应头 `Content-Type: application/wasm`（Nginx 新版 mime.types 默认包含；如用 `python3 -m http.server` 测试也请确认 `.wasm` 返回 `application/wasm`）；
-- 默认使用**单线程** WASM（模型与 Z3），因此**不需要**配置 `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` 特殊响应头；
-- 用户浏览器里的草案内容不会发往服务器（可在浏览器开发者工具 Network 面板验证：除加载静态 `.html/.js/.css/.json/.wasm` 外无其它请求）。
+- 只需保证 `.wasm` 响应 `Content-Type: application/wasm`、`.mjs` 响应 JavaScript MIME、`.json` 正常可访问；
+- 模型与 Z3 均使用单线程 WASM，不需要 COOP/COEP 特殊响应头，不需要 `/api` 路由（自带 `serve-dist.mjs` 对 `/api` 明确返回 404）；
+- 所有核验数据与参数不出浏览器（Network 面板只会看到静态文件加载请求）。
 
-## 证据与数据版本溯源
+## 版本溯源
 
-每次构建的 `model-data/manifest.json` 和导出的报告都记录上游 `lean-cn-law` 的 40 位 commit，报告还记录模型 ID/清单、引文对应语料文件 SHA-256、测试方法与证据等级。可通过 `npm run upstream:sync -- --to <sha>` 手动升级并核对变化后再发布新版本。
-
-## 三种部署实测记录（真实执行结果）
-
-- **GitHub Pages 线上站点（已真实部署并实测）**：仓库公开地址 `https://github.com/King-ty/sizhi`，Pages 经手动触发 `pages.yml`（`workflow_dispatch`）构建发布成功，线上地址 `https://king-ty.github.io/sizhi/`（`https_enforced: true`）。已用无头 Chromium 直接访问线上站点验证：模型 WASM 就绪（`active-engine=wasm`）、法条引文全语料核验通过（`verified`）、对撞工作台预设运行结果一致（`verified`）；`curl` 检查首页与 `.wasm` 均返回 200 且 `.wasm` 为 `application/wasm`。子路径 `/sizhi/` 构建在本地同样经 Playwright 验证零 404 请求。
-- **本地自用（开发/预览）**：`npm run dev` 与 `npm run build && npm start` 均实测 HTTP 200 与 `.wasm` 正常返回；Playwright 整套流程（含草稿刷新恢复与 JSON 备份导入导出）通过。
-- **普通纯静态服务器**：仓库自带零依赖静态服务器 `node scripts/serve-dist.mjs`（`npm run preview:static`，对 `/api` 直接返回 404、不发送任何 COOP/COEP 头、`.wasm` 返回 `application/wasm`）；Playwright 全部 9 个端到端测试（对撞工作台 4 个 + 判断核验 5 个）直接跑在该普通静态 HTTP 服务上并通过。外部全新 clone（无 token、不拉 submodule、不装 Lean）经 `npm run build` 自动下载 Release 产物后可构建出同款 `dist-web` 并跑通全部单测。
+`manifest.json`、`catalog.json`、`wasm-packs.json` 和自证报告都记录上游 40 位 commit（与 `config/upstream.json` 一致），逐字引文记录来源语料文件与 SHA-256。升级上游用 `npm run upstream:sync -- --to <sha>` 手动执行并审阅差异报告。

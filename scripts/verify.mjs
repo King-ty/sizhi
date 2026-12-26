@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// One-shot local verification gate (mirrors LifeLog's npm run verify idea).
+// One-shot local verification gate.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,19 +29,37 @@ run(process.execPath, ['scripts/prepare-vendor.mjs']);
 run(process.execPath, ['scripts/check-source-privacy.mjs', '--history']);
 run(path.join(BIN, 'tsc'), ['--noEmit']);
 run(path.join(BIN, 'oxlint'), ['--deny-warnings']);
-run(process.execPath, ['--experimental-strip-types', '--test', ...unitFiles]);
-run(process.execPath, ['--experimental-strip-types', 'scripts/smoke-bridge.mjs']);
-run(process.execPath, ['scripts/check-wasm-native.mjs']);
+run(process.execPath, ['--experimental-strip-types', '--no-warnings', '--test', ...unitFiles]);
+run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/smoke-bridge.mjs']);
+run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/check-wasm-native.mjs']);
 run('npm', ['run', 'build']);
-run('npm', ['run', 'verify:claim', '--', 'verify', 'skills/legal-verifier/examples/claim.example.json', '--compact']);
+run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'cli/verify.mjs', 'selfcheck', 'skills/legal-verifier/examples/selfcheck.example.json', '--compact']);
+
+// CLI rejected example must exit with code 1 and overall rejected.
+const rejectExample = path.join(ROOT, 'skills/legal-verifier/examples/selfcheck.reject.example.json');
+if (fs.existsSync(rejectExample)) {
+  const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', 'cli/verify.mjs', 'selfcheck', rejectExample, '--compact'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (r.status !== 1) throw new Error(`打回示例应以退出码 1 结束，实际 ${r.status}：${r.stderr}`);
+  const parsed = JSON.parse(r.stdout);
+  if (parsed.overall !== 'rejected' || !Array.isArray(parsed.checks) || !parsed.checks.some((c) => !c.ok && c.help)) {
+    throw new Error('打回示例输出不符合 rejected + help 契约');
+  }
+  console.log('[verify] 打回示例退出码 1 且 overall=rejected 符合预期。');
+}
 
 const builtArtifacts = [
   'dist-web/index.html',
   'dist-web/model-data/manifest.json',
+  'dist-web/model-data/catalog.json',
   'dist-web/model-data/corpus-bundle.json',
   'dist-web/model-data/corpus-registry.json',
   'dist-web/wasm/bridge_models.wasm',
   'dist-web/wasm/bridge_models.mjs',
+  'dist-web/wasm/wasm-packs.json',
   'dist-web/wasm-z3/z3_bridge.wasm',
   'dist-web/wasm-z3/z3_bridge.mjs',
 ];
@@ -53,4 +71,4 @@ for (const rel of builtArtifacts) {
 if (fs.existsSync(path.join(ROOT, 'dist-web/wasm-z3/z3-built.wasm'))) {
   throw new Error('dist-web 中不应包含 pthread 版 z3-built.wasm');
 }
-console.log('\n[verify] 全部通过（类型、lint、单测、隐私历史检查、桥接与语料核验、WASM/原生对拍、Agent 核验 CLI 示例与静态构建）。');
+console.log('\n[verify] 全部通过（类型、lint、单测、隐私历史检查、引文与哈希核对、原生/WASM 全量向量对拍与 Lean 公式对拍、CLI 通过与打回示例、Vite 静态构建）。');

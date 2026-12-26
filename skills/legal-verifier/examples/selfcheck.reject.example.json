@@ -1,0 +1,45 @@
+{
+  "conclusion": "negated",
+  "claims": [
+    {
+      "id": "c1",
+      "modelId": "CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit",
+      "args": [
+        35,
+        "negated"
+      ],
+      "expectedResult": "negated",
+      "evidence": [
+        {
+          "argIndex": 0,
+          "excerpt": "核定计期已达 35 个工作日",
+          "materialId": "mat-permit-1"
+        },
+        {
+          "argIndex": 1,
+          "excerpt": "未收到本机关负责人批准延长十日的批复",
+          "materialId": "mat-permit-1"
+        }
+      ]
+    }
+  ],
+  "logic": {
+    "op": "var",
+    "id": "c1"
+  },
+  "quotes": [
+    {
+      "citation": "《中华人民共和国行政许可法》第四十三条",
+      "lawTitle": "中华人民共和国行政许可法",
+      "article": "43",
+      "text": "除可以当场作出行政许可决定的外，行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定。"
+    }
+  ],
+  "caseMaterials": [
+    {
+      "id": "mat-permit-1",
+      "title": "虚构行政许可卷宗核查摘录",
+      "text": "申请人于 2026 年 3 月 2 日收到虚构行政许可受理通知书（纯虚构案情）。经依法排除不计入期间后，卷宗计期台账载明：核定计期已达 35 个工作日。档案核查记录显示：未收到本机关负责人批准延长十日的批复。截至核查日，该机关尚未作出准予或不予许可的书面决定，也不存在当场作出决定的情形。"
+    }
+  ]
+}

@@ -1,22 +1,33 @@
 #!/usr/bin/env node
-// Build-time bridge: compiles real upstream models, runs them natively to produce precomputed
-// result bundles plus verification vectors, and verifies every quote against locked corpus files.
+// Full-library bridge builder for upstream LegalModel models.
+// 1. Scans all CnLaw .lean module names (not whitelist); builds missing upstream .olean via batched `lake build +Mod`.
+// 2. Extracts signatures & generates recursive JSON codecs in shards of 100 modules (resumable).
+// 3. Generates multi-file Batch wrappers + binary-search dispatch root (pure prelude, no Std.HashMap runtime imports).
+// 4. Compiles native bridge executable directly from .lean/.c (no concurrent Lake lock needed).
+// 5. Runs real native model executions for ≥5 schema test vectors per model and precompute bundles.
+// 6. Marks quoteVerbatim via locked corpus, emits catalog/manifest and full-corpus packs.
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { buildCorpusRegistry } from './build-corpus-packs.mjs';
+import { generateInputCombinations, generateSchemaSamples, cartesian, domainForParam } from './schema-samples.mjs';
+import {
+  leanEnv, leanPrefix, mapPool, computeModuleClosure, leanCompileFile, leancToObj,
+} from './bridge-compile.mjs';
 
+export { cartesian, generateInputCombinations, domainForParam };
+
+const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const elanBin = path.join(os.homedir(), '.elan', 'bin');
-const ENV = {
-  ...process.env,
-  PATH: `${process.env.PATH || ''}${path.delimiter}${elanBin}`,
-  PYTHONDONTWRITEBYTECODE: '1',
-};
+const ENV = leanEnv();
+const SHARD_SIZE = 100;
+const EXTRACT_VERSION = 'sizhi-bridge-extract-v3';
+const PRECOMPUTE_SAMPLE_LIMIT = 32;
+const PRECOMPUTE_EXHAUSTIVE_LIMIT = 512;
 
 export function normWs(s) {
   return String(s).replace(/[\s\u3000\u00a0\u200b]+/g, '');
@@ -30,59 +41,33 @@ function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { cwd: ROOT, env: ENV, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...opts });
 }
 
-export function generateInputCombinations(spec, maxExhaustive, maxSample) {
-  const pDomains = spec.params.map((p) => domainForParam(p, maxSample));
-  let total = 1;
-  for (const d of pDomains) total *= Math.max(1, d.length);
-  const allTriBool = spec.params.every((p) => p.kind === 'tri' || p.kind === 'bool');
-  if (allTriBool && total <= maxExhaustive) {
-    return { mode: 'exhaustive', exhaustive: true, combos: cartesian(pDomains) };
+function walkFiles(dir, ext) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...walkFiles(p, ext));
+    else if (ent.isFile() && (!ext || ent.name.endsWith(ext))) out.push(p);
   }
-  const limit = Math.min(total, maxSample);
-  return { mode: 'sample', exhaustive: false, combos: cartesian(pDomains, limit) };
+  return out.sort();
 }
 
-function domainForParam(p, maxSample) {
-  switch (p.kind) {
-    case 'tri':
-      return ['negated', 'undetermined', 'established'];
-    case 'bool':
-      return [false, true];
-    case 'option-int':
-      return [null, 0, 1, 5, 10, 12, 15, 20, 24, 30, 45, 60, 100];
-    case 'int': {
-      const extra = [];
-      const base = [0, 1, 2, 3, 5, 7, 10, 12, 15, 20, 24, 30, 45, 60, 100, 200, 1000, 2000, 5000, 10000, 50000];
-      return Array.from(new Set([...extra, ...base])).slice(0, 25);
-    }
-    case 'struct': {
-      const sub = (p.fields || []).map((f) => domainForParam(f, Math.min(maxSample, 32)));
-      const objs = cartesian(sub, 48).map((vals) => {
-        const obj = {};
-        (p.fields || []).forEach((f, i) => { obj[f.name] = vals[i]; });
-        return obj;
-      });
-      return objs.length ? objs : [{}];
-    }
-    default:
-      return [null];
-  }
+export function listUpstreamModules(subRoot) {
+  const dirs = fs.readdirSync(subRoot, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name.startsWith('Cn') && e.name !== '.lake' && e.name !== 'CnLawNormVerify')
+    .map((e) => path.join(subRoot, e.name));
+  const files = dirs.flatMap((d) => walkFiles(d, '.lean')).sort();
+  return [...new Set(files.map((abs) => path.relative(subRoot, abs).split(path.sep).join('/').replace(/\.lean$/, '').replace(/\//g, '.')))].sort();
 }
 
-export function cartesian(domains, limit = Number.MAX_SAFE_INTEGER) {
-  let combos = [[]];
-  for (const d of domains) {
-    const next = [];
-    for (const prefix of combos) {
-      for (const v of d) {
-        next.push([...prefix, v]);
-        if (next.length >= limit) break;
-      }
-      if (next.length >= limit) break;
-    }
-    combos = next.length ? next : [[]];
-  }
-  return combos;
+function copyIfChanged(src, dst) {
+  const content = fs.readFileSync(src);
+  if (fs.existsSync(dst) && fs.readFileSync(dst).equals(content)) return;
+  fs.writeFileSync(dst, content);
+}
+
+function modListHashOf(mods) {
+  return sha256(Buffer.from(mods.join('\n'), 'utf8'));
 }
 
 export function findCorpusFile(subRoot, lawId, article) {
@@ -102,66 +87,165 @@ export function findCorpusFile(subRoot, lawId, article) {
   return null;
 }
 
-function buildLakeProject(subRoot, lakeDir, modules, cliTailPath, outModelsJson, genWrappersPath) {
-  fs.mkdirSync(path.join(lakeDir, 'src'), { recursive: true });
-  const relSub = path.relative(lakeDir, subRoot).split(path.sep).join('/');
-  fs.copyFileSync(path.join(subRoot, 'lean-toolchain'), path.join(lakeDir, 'lean-toolchain'));
-  fs.copyFileSync(path.join(ROOT, 'bridge/lean/BJson.lean'), path.join(lakeDir, 'src/BJson.lean'));
-  fs.copyFileSync(path.join(ROOT, 'bridge/lean/BridgeRuntime.lean'), path.join(lakeDir, 'src/BridgeRuntime.lean'));
-  fs.copyFileSync(path.join(ROOT, 'bridge/lean/BridgeMeta.lean'), path.join(lakeDir, 'src/BridgeMeta.lean'));
-
-  const lakeToml = `name = "bridge_build"
-version = "0.1.0"
-
-[[require]]
-name = "CnLaw"
-path = "${relSub}"
-
-[[lean_lib]]
-name = "BridgeLib"
-srcDir = "src"
-roots = ["BJson", "BridgeRuntime", "BridgeMeta"]
-
-[[lean_exe]]
-name = "bridge_native"
-root = "GeneratedWrappers"
-srcDir = "src"
-`;
-  fs.writeFileSync(path.join(lakeDir, 'lakefile.toml'), lakeToml, 'utf8');
-
-  // Drop stale lake-manifest.json when cached path dependencies point to a moved submodule directory.
-  const manifestPath = path.join(lakeDir, 'lake-manifest.json');
-  if (fs.existsSync(manifestPath)) {
-    try {
-      const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      const stale = (m.packages || []).some((pkg) => {
-        if (!pkg || pkg.type !== 'path' || typeof pkg.dir !== 'string') return false;
-        const resolved = path.resolve(lakeDir, pkg.dir);
-        const expectedPkgRoot = path.resolve(subRoot);
-        return pkg.name === 'CnLaw' && resolved !== expectedPkgRoot;
-      });
-      if (stale) fs.rmSync(manifestPath, { force: true });
-    } catch {
-      fs.rmSync(manifestPath, { force: true });
+function buildLawCorpusIndex(subRoot) {
+  const titleMap = new Map();
+  const filesByLaw = new Map();
+  const natRoot = path.join(subRoot, 'corpus', 'national');
+  if (fs.existsSync(natRoot)) {
+    for (const lawId of fs.readdirSync(natRoot).sort()) {
+      const dir = path.join(natRoot, lawId);
+      if (!fs.statSync(dir).isDirectory()) continue;
+      const metaPath = path.join(dir, 'source.json');
+      if (fs.existsSync(metaPath)) {
+        try {
+          const metas = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+          const meta = Array.isArray(metas) ? metas[0] : metas;
+          if (meta && meta.title_zh) titleMap.set(lawId, meta.title_zh);
+        } catch { /* ignore malformed source metadata */ }
+      }
+      const absFiles = [
+        ...walkFiles(path.join(dir, 'articles'), '.md'),
+        ...fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => path.join(dir, f)),
+      ].sort();
+      const items = [];
+      for (const abs of absFiles) {
+        const buf = fs.readFileSync(abs);
+        const text = buf.toString('utf8');
+        const am = /第0*(\d+)条/.exec(path.basename(abs));
+        items.push({
+          file: path.relative(subRoot, abs).split(path.sep).join('/'),
+          article: am ? String(Number(am[1])) : undefined,
+          text,
+          ntext: normWs(text),
+          sha256: sha256(buf),
+        });
+      }
+      filesByLaw.set(lawId, items);
     }
   }
+  return { titleMap, filesByLaw };
+}
 
-  const imports = modules.map((m) => `import ${m}`).join('\n');
-  const modsLit = '[' + modules.map((m) => `"${m}"`).join(', ') + ']';
-  const extractSrc = `import BridgeMeta
-${imports}
-open Lean.Elab.Command
-run_cmd Lean.Elab.Command.liftTermElabM (RuleSandbox.BridgeMeta.runExtraction ${modsLit} "${outModelsJson}" "${genWrappersPath}" "${cliTailPath}")
+function lookupQuoteVerbatim(index, lawId, article, quote) {
+  const nq = normWs(quote || '');
+  if (!nq) return { quoteVerbatim: false };
+  const items = index.filesByLaw.get(lawId);
+  if (!items || items.length === 0) {
+    return { quoteVerbatim: false };
+  }
+  const baseArt = String(article || '').split(/[_.]/)[0];
+  const inArticle = items.filter((f) => f.article === baseArt && f.ntext.includes(nq));
+  if (inArticle.length > 0) {
+    return { quoteVerbatim: true, quoteSourceFile: inArticle[0].file, quoteFileSha256: inArticle[0].sha256 };
+  }
+  const inLaw = items.find((f) => f.ntext.includes(nq));
+  if (inLaw) return { quoteVerbatim: true, quoteSourceFile: inLaw.file, quoteFileSha256: inLaw.sha256 };
+  return { quoteVerbatim: false };
+}
+
+function ensureUpstreamOLeans(subRoot, allModules, skipUpstreamBuild) {
+  const oleanPath = (m) => path.join(subRoot, '.lake', 'build', 'lib', 'lean', `${m.replace(/\./g, '/')}.olean`);
+  const cPath = (m) => path.join(subRoot, '.lake', 'build', 'ir', `${m.replace(/\./g, '/')}.c`);
+  const missing = allModules.filter((m) => !fs.existsSync(oleanPath(m)) || !fs.existsSync(cPath(m)));
+  if (missing.length === 0) {
+    console.log(`[bridge] 上游 ${allModules.length} 个模块 .olean/.c 已全部就绪。`);
+    return;
+  }
+  if (skipUpstreamBuild) {
+    console.log(`[bridge] 跳过上游编译，当前缺失 ${missing.length} 个模块 .olean/.c，将仅处理已就绪模块。`);
+    return;
+  }
+  console.log(`[bridge] 分批显式 lake build 缺失上游模块：${missing.length} 个...`);
+  const batches = [];
+  for (let i = 0; i < missing.length; i += SHARD_SIZE) batches.push(missing.slice(i, i + SHARD_SIZE));
+  const failed = [];
+  batches.forEach((batch, bi) => {
+    try {
+      run('lake', ['build', '--quiet', ...batch.map((m) => `+${m}`)], {
+        cwd: subRoot,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 60 * 60 * 1000,
+      });
+    } catch (e) {
+      console.warn(`[bridge] 批次 ${bi + 1} 整体失败，降级逐模块编译：${String(e.message || e).slice(0, 200)}`);
+      for (const m of batch) {
+        if (fs.existsSync(oleanPath(m)) && fs.existsSync(cPath(m))) continue;
+        try {
+          run('lake', ['build', '--quiet', `+${m}`], { cwd: subRoot, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30 * 60 * 1000 });
+        } catch (err) {
+          failed.push({ module: m, error: String(err.message || err).slice(-600) });
+        }
+      }
+    }
+    if ((bi + 1) % 2 === 0 || bi + 1 === batches.length) {
+      console.log(`[bridge] 上游编译进度 ${bi + 1}/${batches.length} 批`);
+    }
+  });
+  fs.writeFileSync(path.join(ROOT, '.cache/bridge/upstream-build-failures.json'), JSON.stringify(failed, null, 2), 'utf8');
+  console.log(`[bridge] 上游分批编译结束，未成功模块 ${failed.length} 个。`);
+}
+
+function balancedConcat(parts) {
+  if (parts.length === 0) return '#[]';
+  if (parts.length === 1) return parts[0];
+  const mid = Math.floor(parts.length / 2);
+  return `(${balancedConcat(parts.slice(0, mid))} ++ ${balancedConcat(parts.slice(mid))})`;
+}
+
+function generateRootWrapperSource(entries, cliTailText, opts = {}) {
+  const sorted = [...entries].sort((a, b) => a.id.localeCompare(b.id));
+  const batchMods = [...new Set(sorted.map((e) => e.wrapperModule || `Batch_${e.batchTag}`))].sort();
+  const imports = ['import BJson', 'import BridgeRuntime', ...batchMods.map((m) => `import ${m}`), 'set_option maxRecDepth 200000'].join('\n');
+  const lines = sorted.map((e) => {
+    const ns = e.wrapperNamespace || `RuleSandbox.Batch_${e.batchTag}`;
+    const fnName = e.runFnName || `run_${e.localRunIdx}`;
+    return `  (${JSON.stringify(e.id)}, ${ns}.${fnName})`;
+  });
+  const chunks = [];
+  for (let i = 0; i < lines.length; i += 80) chunks.push(`#[\n${lines.slice(i, i + 80).join(',\n')}\n]`);
+  const arrExpr = balancedConcat(chunks);
+  const entriesDef = `def allTableArr : Array (String × RuleSandbox.Bridge.ModelRunner) :=\n  ${arrExpr}\n`;
+  const lookup = `
+def findModelRunnerFuel (arr : Array (String × RuleSandbox.Bridge.ModelRunner)) (id : String) (fuel : Nat) (lo hi : Nat) : Option RuleSandbox.Bridge.ModelRunner :=
+  match fuel with
+  | 0 => none
+  | fuel + 1 =>
+    if lo >= hi then none
+    else
+      let mid := lo + (hi - lo) / 2
+      if h : mid < arr.size then
+        let p := arr[mid]
+        if p.1 == id then some p.2
+        else if p.1 < id then findModelRunnerFuel arr id fuel (mid + 1) hi
+        else findModelRunnerFuel arr id fuel lo mid
+      else none
+
+def findModelRunner (arr : Array (String × RuleSandbox.Bridge.ModelRunner)) (id : String) : Option RuleSandbox.Bridge.ModelRunner :=
+  findModelRunnerFuel arr id (arr.size + 1) 0 arr.size
+
+def dispatchById (modelId : String) (args : Array RuleSandbox.BJson.Val) : Except String RuleSandbox.BJson.Val :=
+  match findModelRunner allTableArr modelId with
+  | some f => f args
+  | none => .error ("未接入的可算模型 id: " ++ modelId)
 `;
-  fs.writeFileSync(path.join(lakeDir, 'src/ExtractRun.lean'), extractSrc, 'utf8');
+  const tail = opts.noMain ? cliTailText.replace(/def main \(args : List String\) : IO UInt32 := do[\s\S]*$/, '') : cliTailText;
+  return `${imports}\n\n${entriesDef}\n${lookup}\n${tail}\n`;
 }
 
-function leanModuleTargets(modules) {
-  return modules;
+export { generateRootWrapperSource };
+
+function makeBridgeLeanEnv(subRoot, oleanDir) {
+  const prefix = leanPrefix();
+  return leanEnv({
+    LEAN_PATH: [oleanDir, path.join(subRoot, '.lake/build/lib/lean'), path.join(prefix, 'lib', 'lean')].join(path.delimiter),
+  });
 }
 
-export function buildModelData(opts = {}) {
+export async function buildModelData(opts = {}) {
   const updateAnchors = Boolean(opts.updateAnchors);
+  const skipUpstreamBuild = Boolean(opts.skipUpstreamBuild || process.env.SIZHI_SKIP_UPSTREAM_BUILD === '1');
+  const forceExtract = Boolean(opts.forceExtract || process.env.SIZHI_FORCE_EXTRACT === '1');
+
   const upstreamCfgPath = path.join(ROOT, 'config/upstream.json');
   const cfg = JSON.parse(fs.readFileSync(upstreamCfgPath, 'utf8'));
   const subRoot = path.resolve(ROOT, cfg.submodulePath);
@@ -171,170 +255,399 @@ export function buildModelData(opts = {}) {
   }
 
   const cacheDir = path.join(ROOT, '.cache/bridge');
-  fs.mkdirSync(cacheDir, { recursive: true });
-  const lakeDir = path.join(cacheDir, 'lakeproj');
-  const outModelsJson = path.join(cacheDir, 'extracted_models.json');
-  const genWrappersPath = path.join(lakeDir, 'src/GeneratedWrappers.lean');
-  const cliTailPath = path.join(ROOT, 'bridge/lean/cli_tail.lean.txt');
+  const srcDir = path.join(cacheDir, 'gen-src');
+  const extractDir = path.join(srcDir, 'extract');
+  const oleanDir = path.join(cacheDir, 'gen-olean');
+  const cDir = path.join(cacheDir, 'gen-c');
+  const objDir = path.join(cacheDir, 'native-obj');
+  const binDir = path.join(cacheDir, 'bin');
+  const shardDir = path.join(cacheDir, 'shards');
+  for (const d of [cacheDir, srcDir, extractDir, oleanDir, cDir, objDir, binDir, shardDir]) fs.mkdirSync(d, { recursive: true });
 
-  console.log('[bridge] 准备临时 Lake 工程并编译所需上游模块...');
-  buildLakeProject(subRoot, lakeDir, cfg.modules, cliTailPath, outModelsJson, genWrappersPath);
-  const lakeProjRoot = lakeDir;
-  run('lake', ['build', 'BridgeLib'], { cwd: lakeProjRoot, stdio: 'inherit' });
-  run('lake', ['build', ...leanModuleTargets(cfg.modules)], { cwd: lakeProjRoot, stdio: 'inherit' });
+  const allModules = listUpstreamModules(subRoot);
+  console.log(`[bridge] 上游全库模块数：${allModules.length}`);
+  ensureUpstreamOLeans(subRoot, allModules, skipUpstreamBuild);
 
-  console.log('[bridge] 运行元程序提取签名并生成包装代码...');
-  run('lake', ['env', 'lean', 'src/ExtractRun.lean'], { cwd: lakeProjRoot, stdio: 'inherit' });
+  const readyModules = allModules.filter((m) => {
+    const rel = `${m.replace(/\./g, '/')}`;
+    return fs.existsSync(path.join(subRoot, '.lake/build/lib/lean', `${rel}.olean`))
+      && fs.existsSync(path.join(subRoot, '.lake/build/ir', `${rel}.c`));
+  });
+  console.log(`[bridge] 具备 .olean 与 .c 的可提取模块数：${readyModules.length}`);
 
-  console.log('[bridge] 编译原生桥接可执行文件...');
-  run('lake', ['build', 'bridge_native'], { cwd: lakeProjRoot, stdio: 'inherit' });
-  const nativeBin = path.join(lakeProjRoot, '.lake/build/bin/bridge_native');
-  if (!fs.existsSync(nativeBin)) throw new Error(`未找到编译产物 ${nativeBin}`);
+  for (const f of ['BJson.lean', 'BridgeRuntime.lean', 'BridgeMeta.lean']) {
+    copyIfChanged(path.join(ROOT, 'bridge/lean', f), path.join(srcDir, f));
+  }
+  const bridgeEnv = makeBridgeLeanEnv(subRoot, oleanDir);
+  const leanPrefixDir = leanPrefix();
 
-  const extracted = JSON.parse(fs.readFileSync(outModelsJson, 'utf8'));
-  const candidates = extracted.filter((m) => m.typeSupported === true);
-  const anchorMap = new Map((cfg.sourceAnchors || []).map((a) => [a.file, a.sha256]));
-  const newAnchors = [];
-  const skippedNonVerbatim = [];
-  const selected = [];
+  console.log('[bridge] 编译基础桥接 Lean 模块（BJson / BridgeRuntime / BridgeMeta）...');
+  await leanCompileFile({ leanFile: path.join(srcDir, 'BJson.lean'), moduleName: 'BJson', rootDir: srcDir, oleanDir, cDir, env: bridgeEnv, useCache: true });
+  await Promise.all([
+    leanCompileFile({ leanFile: path.join(srcDir, 'BridgeRuntime.lean'), moduleName: 'BridgeRuntime', rootDir: srcDir, oleanDir, cDir, env: bridgeEnv, useCache: true, cacheDeps: [path.join(oleanDir, 'BJson.olean')] }),
+    leanCompileFile({ leanFile: path.join(srcDir, 'BridgeMeta.lean'), moduleName: 'BridgeMeta', rootDir: srcDir, oleanDir, cDir, env: bridgeEnv, useCache: true, cacheDeps: [path.join(oleanDir, 'BJson.olean')] }),
+  ]);
 
-  for (const m of candidates) {
-    const cf = findCorpusFile(subRoot, m.lawId, m.article);
-    if (!cf) {
-      skippedNonVerbatim.push({ id: m.id, reason: '找不到对应语料分条文件' });
-      continue;
+  const shardVersion = sha256(Buffer.from([
+    EXTRACT_VERSION,
+    fs.readFileSync(path.join(srcDir, 'BridgeMeta.lean'), 'utf8'),
+    fs.readFileSync(path.join(srcDir, 'BridgeRuntime.lean'), 'utf8'),
+    fs.readFileSync(path.join(srcDir, 'BJson.lean'), 'utf8'),
+  ].join('\n'), 'utf8'));
+
+  const moduleBatches = [];
+  for (let i = 0; i < readyModules.length; i += SHARD_SIZE) moduleBatches.push(readyModules.slice(i, i + SHARD_SIZE));
+  console.log(`[bridge] 元程序分片提取：共 ${moduleBatches.length} 片（每片 ${SHARD_SIZE} 模块）`);
+
+  const shardInfos = moduleBatches.map((mods, bi) => {
+    const tag = `b${String(bi).padStart(3, '0')}`;
+    return {
+      tag,
+      mods,
+      metaPath: path.join(shardDir, `${tag}.meta.json`),
+      markPath: path.join(shardDir, `${tag}.mark.json`),
+      extractLean: path.join(extractDir, `Extract_${tag}.lean`),
+    };
+  });
+
+  function shardWrapperOutputsExist(s) {
+    if (!fs.existsSync(s.metaPath)) return false;
+    try {
+      const meta = JSON.parse(fs.readFileSync(s.metaPath, 'utf8'));
+      return meta.filter((m) => m.typeSupported === true).every((m) => fs.existsSync(path.join(srcDir, `Batch_${m.batchTag}.lean`)));
+    } catch { return false; }
+  }
+
+  await mapPool(shardInfos, 4, async (s) => {
+    if (!forceExtract && fs.existsSync(s.markPath) && shardWrapperOutputsExist(s)) {
+      try {
+        const mark = JSON.parse(fs.readFileSync(s.markPath, 'utf8'));
+        if (mark.version === shardVersion && mark.modListHash === modListHashOf(s.mods)) return { tag: s.tag, skipped: true };
+      } catch { /* fall through to re-extract */ }
     }
-    const buf = fs.readFileSync(cf);
-    const fileHash = sha256(buf);
-    const relFile = path.relative(subRoot, cf).split(path.sep).join('/');
-    const text = buf.toString('utf8');
-    const nq = normWs(m.quote);
-    if (!nq || !normWs(text).includes(nq)) {
-      skippedNonVerbatim.push({ id: m.id, reason: '引文非逐字命中语料文件（已排除出已核对目录）', file: relFile });
-      continue;
+    const importLines = s.mods.map((m) => `import ${m}`).join('\n');
+    const modsLit = JSON.stringify(s.mods);
+    const src = `import BridgeMeta\n${importLines}\nopen Lean.Elab.Command\nrun_cmd Lean.Elab.Command.liftTermElabM (RuleSandbox.BridgeMeta.runBatchExtraction ${modsLit} ${JSON.stringify(s.metaPath)} ${JSON.stringify(srcDir)} ${JSON.stringify(s.tag)})\n`;
+    fs.writeFileSync(s.extractLean, src, 'utf8');
+    try {
+      await execFileAsync('lean', [`--root=${extractDir}`, s.extractLean], { env: bridgeEnv });
+    } catch (e) {
+      const detail = [e.stdout, e.stderr].filter(Boolean).join('\n') || e.message || String(e);
+      throw new Error(`分片 ${s.tag} 提取失败: ${String(detail).slice(-2000)}`);
     }
-    if (!updateAnchors) {
-      const expectedHash = anchorMap.get(relFile);
-      if (!expectedHash || expectedHash !== fileHash) {
-        throw new Error(`语料哈希未锁定或不匹配（fail-closed）：${relFile}。请核对后使用 --update-anchors 更新锁定。`);
+    const metaArr = JSON.parse(fs.readFileSync(s.metaPath, 'utf8'));
+    const supCount = metaArr.filter((x) => x.typeSupported === true).length;
+    fs.writeFileSync(s.markPath, JSON.stringify({ version: shardVersion, modListHash: modListHashOf(s.mods), modCount: s.mods.length, metaCount: metaArr.length, supportedCount: supCount }), 'utf8');
+    return { tag: s.tag, skipped: false, metaCount: metaArr.length, supCount };
+  });
+
+  const allMeta = [];
+  for (const s of shardInfos) {
+    allMeta.push(...JSON.parse(fs.readFileSync(s.metaPath, 'utf8')));
+  }
+  const dedupMetaMap = new Map();
+  for (const m of allMeta) if (!dedupMetaMap.has(m.id)) dedupMetaMap.set(m.id, m);
+  const mergedMeta = [...dedupMetaMap.values()];
+  const typeSupported = mergedMeta.filter((m) => m.typeSupported === true);
+  console.log(`[bridge] 元程序扫描到 LegalModel 常量 ${mergedMeta.length} 个，类型支持 ${typeSupported.length} 个。`);
+
+  const neededBatchTags = new Set(typeSupported.map((m) => m.batchTag));
+  const compileBatchTags = [...neededBatchTags].sort();
+  const keepWrapFiles = new Set(compileBatchTags.map((t) => `Batch_${t}.lean`));
+  for (const fn of fs.readdirSync(srcDir)) {
+    if (/^Batch_.*\.lean$/.test(fn) && !keepWrapFiles.has(fn)) fs.rmSync(path.join(srcDir, fn), { force: true });
+  }
+  for (const d of [oleanDir, cDir]) {
+    for (const fn of fs.readdirSync(d)) {
+      if (/^Batch_.*\.(olean|c)$/.test(fn)) {
+        const tagPart = fn.replace(/^Batch_/, '').replace(/\.(olean|c)$/, '');
+        if (!neededBatchTags.has(tagPart)) fs.rmSync(path.join(d, fn), { force: true });
       }
     }
-    newAnchors.push({ file: relFile, sha256: fileHash });
-    const hasNumeric = m.params.some((p) => p.kind === 'int' || p.kind === 'option-int' || (p.kind === 'struct' && (p.fields || []).some((f) => f.kind === 'int')));
-    selected.push({
-      ...m,
-      lawTitle: (cfg.lawTitles && cfg.lawTitles[m.lawId]) || m.lawId,
-      quoteVerified: true,
-      quoteSourceFile: relFile,
-      quoteFileSha256: fileHash,
-      hasNumeric,
-      precomputeMode: 'sample',
-      dataFile: `${m.lawId}.json`,
+  }
+  console.log(`[bridge] 编译小粒度 wrapper 模块 ${compileBatchTags.length} 个（每个 ≤50 模型）...`);
+  await mapPool(compileBatchTags, 8, async (tag) => {
+    return leanCompileFile({
+      leanFile: path.join(srcDir, `Batch_${tag}.lean`),
+      moduleName: `Batch_${tag}`,
+      rootDir: srcDir,
+      oleanDir,
+      cDir,
+      env: bridgeEnv,
+      useCache: true,
+      cacheDeps: [path.join(oleanDir, 'BridgeRuntime.olean'), path.join(oleanDir, 'BJson.olean')],
     });
-  }
+  });
 
-  if (updateAnchors) {
-    const uniq = Array.from(new Map(newAnchors.map((a) => [a.file, a])).values()).sort((a, b) => a.file.localeCompare(b.file));
-    cfg.sourceAnchors = uniq;
-    fs.writeFileSync(upstreamCfgPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
-    console.log(`[bridge] 已更新 config/upstream.json 中 ${uniq.length} 个语料锚点哈希。`);
-  }
+  const cliTailText = fs.readFileSync(path.join(ROOT, 'bridge/lean/cli_tail.lean.txt'), 'utf8');
+  const rootWrapperSrc = generateRootWrapperSource(typeSupported, cliTailText);
+  fs.writeFileSync(path.join(srcDir, 'GeneratedWrappers.lean'), rootWrapperSrc, 'utf8');
+  await leanCompileFile({
+    leanFile: path.join(srcDir, 'GeneratedWrappers.lean'),
+    moduleName: 'GeneratedWrappers',
+    rootDir: srcDir,
+    oleanDir,
+    cDir,
+    env: bridgeEnv,
+  });
 
-  // Generate precompute combinations and batch run via native binary.
-  const lawJobs = new Map();
+  console.log('[bridge] 计算上游模型 import 闭包并编译原生 .o ...');
+  const seedUpstreamMods = [...new Set(typeSupported.filter((m) => neededBatchTags.has(m.batchTag)).map((m) => m.module))];
+  const closure = computeModuleClosure(seedUpstreamMods, [
+    { dir: srcDir },
+    { dir: subRoot },
+    { dir: path.join(leanPrefixDir, 'src', 'lean') },
+  ]);
+  const upCFiles = [];
+  for (const m of closure) {
+    const rel = m.replace(/\./g, '/');
+    if (!fs.existsSync(path.join(subRoot, `${rel}.lean`))) continue;
+    const cp = path.join(subRoot, '.lake/build/ir', `${rel}.c`);
+    if (!fs.existsSync(cp)) throw new Error(`上游闭包模块缺少 .c（fail-closed）：${m} -> ${cp}`);
+    upCFiles.push(cp);
+  }
+  upCFiles.sort();
+  console.log(`[bridge] 上游闭包模块 ${closure.size} 个，上游 .c 文件 ${upCFiles.length} 个，开始 leanc 并行编译...`);
+
+  const cToObjLocal = (cp) => path.join(objDir, 'local', `${path.basename(cp, '.c')}.o`);
+  const cToObjUp = (cp) => path.join(objDir, 'up', `${path.relative(path.join(subRoot, '.lake/build/ir'), cp).replace(/\.c$/, '.o')}`);
+
+  const localCs = [
+    path.join(cDir, 'BJson.c'),
+    path.join(cDir, 'BridgeRuntime.c'),
+    ...compileBatchTags.map((t) => path.join(cDir, `Batch_${t}.c`)),
+    path.join(cDir, 'GeneratedWrappers.c'),
+  ];
+
+  await mapPool([
+    ...localCs.map((c) => ({ c, o: cToObjLocal(c) })),
+    ...upCFiles.map((c) => ({ c, o: cToObjUp(c) })),
+  ], 10, async ({ c, o }) => {
+    if (fs.existsSync(o) && fs.statSync(o).mtimeMs >= fs.statSync(c).mtimeMs) return o;
+    return leancToObj(c, o, ENV, '-O1');
+  });
+
+  const nativeBin = path.join(binDir, 'bridge_native');
+  console.log(`[bridge] 链接原生可执行文件 ${path.relative(ROOT, nativeBin)} ...`);
+  const allObjs = [...localCs.map(cToObjLocal), ...upCFiles.map(cToObjUp)];
+  run('leanc', ['-o', nativeBin, ...allObjs], { maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60 * 1000 });
+
+  fs.writeFileSync(path.join(cacheDir, 'build-meta.json'), JSON.stringify({
+    upstreamCommit: cfg.commit,
+    nativeBin: path.relative(ROOT, nativeBin),
+    srcDir: path.relative(ROOT, srcDir),
+    oleanDir: path.relative(ROOT, oleanDir),
+    cDir: path.relative(ROOT, cDir),
+    localCs: localCs.map((p) => path.relative(ROOT, p)),
+    upCFiles: upCFiles.map((p) => path.relative(ROOT, p)),
+  }, null, 2), 'utf8');
+
+  const lawCorpusIndex = buildLawCorpusIndex(subRoot);
+  const newAnchors = [];
+  const enriched = mergedMeta.map((m) => {
+    const lawTitle = lawCorpusIndex.titleMap.get(m.lawId) || (cfg.lawTitles && cfg.lawTitles[m.lawId]) || m.lawId || '';
+    const qv = lookupQuoteVerbatim(lawCorpusIndex, m.lawId, m.article, m.quote || '');
+    return { ...m, lawTitle, ...qv };
+  });
+
+  const typeSupportedEnriched = enriched.filter((m) => m.typeSupported === true);
+  console.log(`[bridge] 生成参数 schema 测试向量（每模型 8 组，要求 ≥5）与预计算组合，开始原生批量真算...`);
+  const sampleVectorsByModel = new Map();
+  const precompByModel = new Map();
   const allJobs = [];
-  for (const m of selected) {
-    const gen = generateInputCombinations(m, cfg.maxExhaustiveCombos || 20000, cfg.maxSampleCombos || 2000);
-    m.precomputeMode = gen.mode;
-    m.exhaustive = gen.exhaustive;
-    const jobsForLaw = lawJobs.get(m.lawId) || [];
-    lawJobs.set(m.lawId, jobsForLaw);
-    gen.combos.forEach((args, i) => {
-      const key = `${m.id}::${i}`;
-      allJobs.push({ key, modelId: m.id, args });
-      jobsForLaw.push({ key, modelId: m.id, args, comboIndex: i });
+  for (const m of typeSupportedEnriched) {
+    const samples = generateSchemaSamples(m, 8);
+    sampleVectorsByModel.set(m.id, samples);
+    samples.forEach((sv, j) => {
+      allJobs.push({ key: `sample::${m.id}::${j}`, modelId: m.id, args: sv.args });
+    });
+    const gen = generateInputCombinations(m, Math.min(cfg.maxExhaustiveCombos || PRECOMPUTE_EXHAUSTIVE_LIMIT, PRECOMPUTE_EXHAUSTIVE_LIMIT), PRECOMPUTE_SAMPLE_LIMIT);
+    precompByModel.set(m.id, gen);
+    gen.combos.forEach((args, j) => {
+      allJobs.push({ key: `pre::${m.id}::${j}`, modelId: m.id, args });
     });
   }
 
-  // Extra verification vectors (arbitrary numeric values often NOT in precompute) for WASM parity tests.
-  const verificationVectors = [];
-  for (const m of selected.filter((x) => x.hasNumeric)) {
-    const specialSamples = [17, 23, 37, 77, 123, 999];
-    let idx = 0;
-    for (const val of specialSamples) {
-      if (m.params.length === 0) break;
-      const args = m.params.map((p, pi) => {
-        if (p.kind === 'int') return val + pi;
-        if (p.kind === 'option-int') return val;
-        if (p.kind === 'tri') return pi % 2 === 0 ? 'established' : 'negated';
-        if (p.kind === 'bool') return pi % 2 === 0;
-        if (p.kind === 'struct' && p.fields) {
-          const obj = {};
-          p.fields.forEach((f, fi) => {
-            if (f.kind === 'int') obj[f.name] = val + fi * 3;
-            else if (f.kind === 'option-int') obj[f.name] = val;
-            else if (f.kind === 'tri') obj[f.name] = fi % 2 === 0 ? 'established' : 'undetermined';
-            else if (f.kind === 'bool') obj[f.name] = fi % 2 === 1;
-            else obj[f.name] = 0;
-          });
-          return obj;
-        }
-        return null;
+  const jobsDir = path.join(cacheDir, 'native-batches');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  const CHUNK = 15000;
+  const chunks = [];
+  for (let i = 0; i < allJobs.length; i += CHUNK) chunks.push(allJobs.slice(i, i + CHUNK));
+  console.log(`[bridge] 原生执行总任务 ${allJobs.length} 个，分 ${chunks.length} 批（4 进程并行）...`);
+
+  const resultsByKey = new Map();
+  await mapPool(chunks, 4, async (jobs, ci) => {
+    const inP = path.join(jobsDir, `jobs_${ci}.json`);
+    const outP = path.join(jobsDir, `results_${ci}.json`);
+    fs.writeFileSync(inP, JSON.stringify({ jobs }), 'utf8');
+    run(nativeBin, ['--batch', inP, outP], { timeout: 30 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 });
+    const out = JSON.parse(fs.readFileSync(outP, 'utf8'));
+    for (const r of out.results || []) resultsByKey.set(r.key, r);
+    fs.rmSync(inP, { force: true });
+    fs.rmSync(outP, { force: true });
+  });
+
+  const supportedModels = [];
+  const runtimeExcluded = [];
+  for (const m of enriched) {
+    if (!m.typeSupported) continue;
+    const samples = sampleVectorsByModel.get(m.id) || [];
+    const gen = precompByModel.get(m.id);
+    const sampleKeys = samples.map((_, j) => `sample::${m.id}::${j}`);
+    const preKeys = gen.combos.map((_, j) => `pre::${m.id}::${j}`);
+    const badSample = sampleKeys.map((k) => resultsByKey.get(k)).find((r) => !r || !r.ok);
+    const badPre = preKeys.map((k) => resultsByKey.get(k)).find((r) => !r || !r.ok);
+    if (badSample || badPre || samples.length < 5) {
+      const why = badSample || badPre;
+      runtimeExcluded.push(m.id);
+      Object.assign(m, {
+        supported: false,
+        skipReason: `类型可转换但通用样本原生执行报错（已诚实排除，不靠跳过失败样本凑数）：${why ? why.error : '样本不足'}`,
+        params: m.params || [],
+        result: m.result || { kind: 'other', typeLabel: 'unknown' },
+        precomputeMode: 'unsupported',
+        paramCount: (m.params || []).length,
+        quoteVerified: Boolean(m.quoteVerbatim),
       });
-      const key = `verify::${m.id}::${idx}`;
-      idx += 1;
-      allJobs.push({ key, modelId: m.id, args });
-      verificationVectors.push({ key, modelId: m.id, args });
+      continue;
     }
+    supportedModels.push({
+      ...m,
+      supported: true,
+      skipReason: undefined,
+      precomputeMode: gen.mode,
+      exhaustive: gen.exhaustive,
+      paramCount: m.params.length,
+      quoteVerified: Boolean(m.quoteVerbatim),
+      hasNumeric: m.params.some((p) => p.kind === 'int' || p.kind === 'option-int'),
+    });
   }
 
-  const inBatchPath = path.join(cacheDir, 'batch_jobs.json');
-  const outBatchPath = path.join(cacheDir, 'batch_results.json');
-  fs.writeFileSync(inBatchPath, JSON.stringify({ jobs: allJobs }), 'utf8');
-  console.log(`[bridge] 原生批量执行 ${allJobs.length} 组真实模型输入...`);
-  run(nativeBin, ['--batch', inBatchPath, outBatchPath], { maxBuffer: 256 * 1024 * 1024 });
-  const batchRaw = JSON.parse(fs.readFileSync(outBatchPath, 'utf8'));
-  const byKey = new Map();
-  for (const r of batchRaw.results) {
-    if (!r.ok) throw new Error(`原生模型执行失败：${r.key} -> ${r.error}`);
-    byKey.set(r.key, r.result);
-  }
+  console.log(`[bridge] 原生 schema 样本全部通过的可算模型：${supportedModels.length} 个（样本/预计算报错排除 ${runtimeExcluded.length} 个）。`);
+  const supportedLawSet = new Set(supportedModels.map((m) => m.lawId || 'unknown'));
 
   const outDir = path.join(ROOT, 'public/model-data');
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
-  const lawFileMeta = [];
-  for (const [lawId, jobs] of lawJobs.entries()) {
+  const lawFiles = [];
+  const byLaw = new Map();
+  for (const m of supportedModels) {
+    const lk = m.lawId || 'unknown';
+    if (!byLaw.has(lk)) byLaw.set(lk, []);
+    byLaw.get(lk).push(m);
+  }
+  for (const [lawId, ms] of [...byLaw.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const safeLaw = lawId.replace(/[^A-Za-z0-9_-]/g, '_');
+    const fname = `precompute-${safeLaw}.json`;
     const modelsPayload = {};
-    for (const m of selected.filter((x) => x.lawId === lawId)) {
-      modelsPayload[m.id] = { mode: m.precomputeMode, exhaustive: Boolean(m.exhaustive), entries: [] };
+    for (const m of ms) {
+      const gen = precompByModel.get(m.id);
+      modelsPayload[m.id] = {
+        mode: m.precomputeMode,
+        exhaustive: Boolean(gen.exhaustive),
+        entries: gen.combos.map((args, j) => ({ args, result: resultsByKey.get(`pre::${m.id}::${j}`).result })),
+      };
+      m.dataFile = fname;
     }
-    for (const j of jobs) {
-      modelsPayload[j.modelId].entries.push({ args: j.args, result: byKey.get(j.key) });
-    }
-    fs.writeFileSync(path.join(outDir, `${lawId}.json`), JSON.stringify({ format: 'rule-sandbox-precompute', models: modelsPayload }), 'utf8');
-    lawFileMeta.push({ lawId, file: `${lawId}.json`, count: jobs.length });
+    fs.writeFileSync(path.join(outDir, fname), JSON.stringify({ format: 'rule-sandbox-precompute', models: modelsPayload }), 'utf8');
+    lawFiles.push({ lawId, file: fname, count: ms.length });
   }
 
-  const resolvedVectors = verificationVectors.map((v) => ({ modelId: v.modelId, args: v.args, result: byKey.get(v.key) }));
+  const resolvedVectors = [];
+  for (const m of supportedModels) {
+    const samples = sampleVectorsByModel.get(m.id);
+    samples.forEach((sv, j) => {
+      resolvedVectors.push({ modelId: m.id, sampleIndex: sv.sampleIndex, args: sv.args, result: resultsByKey.get(`sample::${m.id}::${j}`).result });
+    });
+  }
   fs.writeFileSync(path.join(outDir, 'verification-vectors.json'), JSON.stringify(resolvedVectors), 'utf8');
 
-  // Locked corpus bundle for offline Agent verification (statute quotes checked verbatim against
-  // SHA-256-pinned corpus files; bundle is generated, never committed to git).
-  const anchorByFile = new Map((cfg.sourceAnchors || []).map((a) => [a.file, a.sha256]));
-  const corpusFiles = [...anchorByFile.keys()].sort().map((relFile) => {
-    const p = path.join(subRoot, relFile);
-    if (!fs.existsSync(p)) throw new Error(`锁定语料文件不存在（fail-closed）：${relFile}`);
-    const buf = fs.readFileSync(p);
-    const digest = sha256(buf);
-    if (anchorByFile.get(relFile) !== digest) {
-      throw new Error(`生成语料包时哈希与 upstream.json 不符（fail-closed）：${relFile}`);
+  const supportedMap = new Map(supportedModels.map((s) => [s.id, s]));
+  const catalogModels = enriched.map((m) => {
+    const found = supportedMap.get(m.id);
+    if (found) {
+      const copy = { ...found };
+      delete copy.typeSupported;
+      delete copy.exhaustive;
+      delete copy.hasNumeric;
+      delete copy.localRunIdx;
+      delete copy.batchTag;
+      return copy;
     }
-    const lawId = Object.keys(cfg.lawTitles || {}).find((id) => relFile.split('/').includes(id));
-    const am = /第0*(\d+)条/.exec(path.basename(relFile));
-    const article = am ? String(Number(am[1])) : undefined;
-    return { file: relFile, sha256: digest, lawId, article, text: buf.toString('utf8') };
+    const copy = {
+      id: m.id,
+      module: m.module || m.id,
+      name: m.name || m.id,
+      lawId: m.lawId || '',
+      lawTitle: m.lawTitle || m.lawId || '',
+      edition: m.edition || '',
+      article: m.article || '',
+      paragraph: m.paragraph || '',
+      quote: m.quote || '',
+      quoteVerbatim: Boolean(m.quoteVerbatim),
+      ...(m.quoteSourceFile ? { quoteSourceFile: m.quoteSourceFile, quoteFileSha256: m.quoteFileSha256 } : {}),
+      conclusion: m.conclusion || '',
+      scopeNote: m.scopeNote || '',
+      externalFacts: m.externalFacts || '',
+      supported: false,
+      skipReason: m.skipReason || '类型暂不支持递归转换',
+      precomputeMode: 'unsupported',
+      paramCount: (m.params || []).length,
+      params: m.params || [],
+      result: m.result || { kind: 'other', typeLabel: 'unknown' },
+      quoteVerified: Boolean(m.quoteVerbatim),
+    };
+    return copy;
+  });
+
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({
+    format: 'rule-sandbox-manifest',
+    upstreamCommit: cfg.commit,
+    generatedFrom: 'native-lean-bridge',
+    lawFiles,
+    supportedCount: supportedModels.length,
+    totalCatalogCount: catalogModels.length,
+    supportedLawCount: supportedLawSet.size,
+    models: catalogModels.filter((m) => m.supported === true),
+  }), 'utf8');
+
+  fs.writeFileSync(path.join(outDir, 'catalog.json'), JSON.stringify({
+    format: 'sizhi-model-catalog',
+    upstreamCommit: cfg.commit,
+    totalModels: catalogModels.length,
+    supportedCount: supportedModels.length,
+    lawCount: supportedLawSet.size,
+    models: catalogModels,
+  }), 'utf8');
+
+  const cfgSourceAnchors = cfg.sourceAnchors || [];
+  for (const a of cfgSourceAnchors) {
+    const p = path.join(subRoot, a.file);
+    if (!fs.existsSync(p) || sha256(fs.readFileSync(p)) !== a.sha256) {
+      throw new Error(`锁定语料锚点哈希不匹配（fail-closed）：${a.file}`);
+    }
+  }
+  newAnchors.push(...cfgSourceAnchors);
+  if (updateAnchors) {
+    cfg.sourceAnchors = newAnchors;
+    fs.writeFileSync(upstreamCfgPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  }
+
+  const corpusFiles = [...new Map(cfgSourceAnchors.map((a) => [a.file, a])).values()].map((a) => {
+    const p = path.join(subRoot, a.file);
+    const buf = fs.readFileSync(p);
+    const rel = a.file.split('/');
+    const lawIdx = rel.indexOf('national');
+    const lawId = lawIdx >= 0 ? rel[lawIdx + 1] : undefined;
+    const am = /第0*(\d+)条/.exec(path.basename(p));
+    return {
+      file: a.file,
+      sha256: a.sha256,
+      ...(lawId ? { lawId } : {}),
+      ...(am ? { article: String(Number(am[1])) } : {}),
+      text: buf.toString('utf8'),
+    };
   });
   fs.writeFileSync(path.join(outDir, 'corpus-bundle.json'), JSON.stringify({
     format: 'rule-sandbox-corpus-bundle',
@@ -342,40 +655,37 @@ export function buildModelData(opts = {}) {
     files: corpusFiles,
   }), 'utf8');
 
-  // Full-corpus registry and per-law packs (all corpus .md files hash-checked and packed for on-demand verification).
   buildCorpusRegistry(subRoot, cfg, outDir);
 
-  const manifestModels = selected.map((m) => {
-    const copy = { ...m };
-    delete copy.exhaustive;
-    delete copy.hasNumeric;
-    return copy;
-  });
-  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({
-    format: 'rule-sandbox-manifest',
-    upstreamCommit: cfg.commit,
-    generatedFrom: 'native-lean-bridge',
-    lawFiles: lawFileMeta,
-    models: manifestModels,
-  }), 'utf8');
-
+  fs.writeFileSync(path.join(cacheDir, 'supported-models.json'), JSON.stringify(supportedModels, null, 2), 'utf8');
   const report = {
-    totalExtracted: extracted.length,
-    typeSupportedCandidates: candidates.length,
-    exportedModels: selected.length,
-    rejectedNonVerbatimCount: skippedNonVerbatim.length,
-    rejectedNonVerbatim: skippedNonVerbatim.slice(0, 50),
-    lawCount: lawFilesCount(lawFileMeta),
+    totalModules: allModules.length,
+    readyModules: readyModules.length,
+    totalModelsFound: mergedMeta.length,
+    typeSupportedCount: typeSupportedEnriched.length,
+    supportedCount: supportedModels.length,
+    runtimeExcludedCount: runtimeExcluded.length,
+    runtimeExcluded: runtimeExcluded.slice(0, 100),
+    supportedLawCount: supportedLawSet.size,
+    supportedLawIdsSample: [...supportedLawSet].sort().slice(0, 40),
+    vectorsPerModel: resolvedVectors.length / Math.max(1, supportedModels.length),
+    totalVectors: resolvedVectors.length,
+    quoteVerbatimSupportedCount: supportedModels.filter((m) => m.quoteVerbatim).length,
+    nativeBin: path.relative(ROOT, nativeBin),
+    cDir: path.relative(ROOT, cDir),
   };
-  fs.writeFileSync(path.join(cacheDir, 'bridge-report.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
-  console.log(`[bridge] 完成：导出 ${selected.length} 个逐字核验模型（候选支持 ${candidates.length}，非逐字排除 ${skippedNonVerbatim.length}），语料锚点 ${(cfg.sourceAnchors || []).length} 个。`);
+  fs.writeFileSync(path.join(cacheDir, 'bridge-report.json'), JSON.stringify(report, null, 2), 'utf8');
+  console.log(`[bridge] 完成：全库目录 ${catalogModels.length} 个模型，可算 supported=${report.supportedCount}（覆盖 ${report.supportedLawCount} 部法律 ID），每模型样本 ${report.vectorsPerModel} 组共 ${report.totalVectors} 条，原生全部 ok:true。`);
   return report;
 }
 
-function lawFilesCount(lawFileMeta) {
-  return lawFileMeta.length;
-}
-
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  buildModelData({ updateAnchors: process.argv.includes('--update-anchors') });
+  buildModelData({
+    updateAnchors: process.argv.includes('--update-anchors'),
+    forceExtract: process.argv.includes('--force-extract'),
+    skipUpstreamBuild: process.argv.includes('--skip-upstream-build'),
+  }).catch((e) => {
+    console.error(`[bridge] 构建失败：${e?.stack || e?.message || e}`);
+    process.exit(1);
+  });
 }

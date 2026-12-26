@@ -1,5 +1,22 @@
-import type { CorpusFileEntry } from '../lib/verify/types.ts';
+import type { CorpusBundle, CorpusFileEntry } from '../lib/verify/types.ts';
 import type { CorpusPackResolver, CorpusRegistry } from '../lib/verify/citation.ts';
+
+let bundlePromise: Promise<CorpusBundle> | null = null;
+
+export function loadWebCorpusBundle(): Promise<CorpusBundle> {
+  if (!bundlePromise) {
+    bundlePromise = (async () => {
+      const base = `${import.meta.env.BASE_URL || './'}model-data/`.replace(/([^:]\/)\/+/g, '$1');
+      const url = new URL(`${base}corpus-bundle.json`, document.baseURI).href;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`锁定语料基础包加载失败（HTTP ${r.status}）`);
+      const j = (await r.json()) as CorpusBundle;
+      if (j.format !== 'rule-sandbox-corpus-bundle' || !Array.isArray(j.files)) throw new Error('corpus-bundle.json 格式不正确');
+      return j;
+    })();
+  }
+  return bundlePromise;
+}
 
 interface ResolverCache {
   promise: Promise<CorpusPackResolver>;

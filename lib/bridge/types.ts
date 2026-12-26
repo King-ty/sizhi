@@ -2,29 +2,59 @@ import type { Tri, UnitTag } from '../ir/types.ts';
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
-export interface ParamSpec {
-  index: number;
-  name: string;
-  typeLabel: string;
-  kind: 'tri' | 'int' | 'bool' | 'option-int' | 'struct' | 'other';
-  unit?: UnitTag;
-  fields?: ParamFieldSpec[];
-  optionInner?: 'int' | 'tri';
-}
+export type ParamKind =
+  | 'tri'
+  | 'int'
+  | 'bool'
+  | 'option-int'
+  | 'option'
+  | 'list'
+  | 'tuple'
+  | 'string'
+  | 'struct'
+  | 'other';
 
 export interface ParamFieldSpec {
   name: string;
   typeLabel: string;
-  kind: 'tri' | 'int' | 'bool' | 'option-int' | 'struct' | 'other';
+  kind: ParamKind;
   unit?: UnitTag;
   fields?: ParamFieldSpec[];
-  optionInner?: 'int' | 'tri';
+  optionInner?: string;
+  leanType?: string;
+  item?: ParamFieldSpec;
+  element?: ParamFieldSpec;
+  items?: ParamFieldSpec[];
+  factHint?: string;
 }
+
+export interface ParamSpec extends ParamFieldSpec {
+  index: number;
+}
+
+export type ResultKind =
+  | 'tri'
+  | 'bool'
+  | 'nat'
+  | 'int'
+  | 'string'
+  | 'option-int'
+  | 'option'
+  | 'list'
+  | 'tuple'
+  | 'tuple-tri'
+  | 'struct'
+  | 'other';
 
 export interface ResultSpec {
   typeLabel: string;
-  kind: 'tri' | 'tuple-tri' | 'struct' | 'other';
+  kind: ResultKind;
   fields?: string[];
+  triField?: string | null;
+  triFields?: string[];
+  item?: ResultSpec;
+  element?: ResultSpec;
+  items?: ResultSpec[];
 }
 
 export interface ModelSummary {
@@ -37,9 +67,12 @@ export interface ModelSummary {
   article: string;
   paragraph: string;
   quote: string;
+  quoteVerbatim?: boolean;
   conclusion: string;
   scopeNote?: string;
   externalFacts?: string;
+  supported: boolean;
+  skipReason?: string;
   precomputeMode: 'exhaustive' | 'sample' | 'unsupported';
   paramCount: number;
 }
@@ -48,7 +81,7 @@ export interface ModelSpec extends ModelSummary {
   params: ParamSpec[];
   result: ResultSpec;
   dataFile?: string;
-  quoteVerified: boolean;
+  quoteVerified?: boolean;
   quoteSourceFile?: string;
   quoteFileSha256?: string;
 }
@@ -71,12 +104,12 @@ export interface RunResult {
   status: 'ok' | 'not-in-precompute' | 'error';
   result?: JsonValue;
   message?: string;
-  engine: 'precompute' | 'wasm';
+  engine: 'precompute' | 'wasm' | 'native';
   exhaustive: boolean;
 }
 
 export interface ModelBridge {
-  listModels(filter?: { lawId?: string; text?: string }): Promise<ModelSummary[]>;
+  listModels(filter?: { lawId?: string; text?: string; includeUnsupported?: boolean }): Promise<ModelSummary[]>;
   getModelSpec(modelId: string): Promise<ModelSpec>;
   run(modelId: string, args: JsonValue[]): Promise<RunResult>;
 }

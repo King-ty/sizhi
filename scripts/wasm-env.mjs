@@ -45,7 +45,12 @@ export function run(cmd, args, opts = {}) {
     res.on('error', reject);
     res.on('close', (code) => {
       if (code === 0) resolve({ code, stdout, stderr });
-      else reject(new Error(`命令失败 (${code}): ${cmd} ${args.slice(0, 4).join(' ')}\n${stderr.slice(-3000)}`));
+      else {
+        const err = new Error(`命令失败 (${code}): ${cmd} ${args.slice(0, 4).join(' ')}\n${stderr.slice(-3000)}`);
+        err.stderr = stderr;
+        err.stdout = stdout;
+        reject(err);
+      }
     });
   });
 }

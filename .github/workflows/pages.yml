@@ -1,7 +1,6 @@
 name: Deploy static web app to GitHub Pages
 
 # Manual only: deploying publishes a website and must always be an explicit action.
-# Never enabled automatically; the repository is kept private/local until owner opts in.
 on:
   workflow_dispatch:
 
@@ -15,7 +14,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,32 +22,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - name: Init pinned upstream submodule (shallow fetch into submodule dir)
-        run: |
-          SUB_PATH=$(node -e "process.stdout.write(require('./config/upstream.json').submodulePath)")
-          TARGET_SHA=$(node -e "process.stdout.write(require('./config/upstream.json').commit)")
-          REPO_URL=$(node -e "process.stdout.write(require('./config/upstream.json').repoUrl)")
-          if [ ! -d "$SUB_PATH/.git" ]; then
-            rm -rf "$SUB_PATH"
-            git init "$SUB_PATH"
-            git -C "$SUB_PATH" remote add origin "$REPO_URL"
-          fi
-          git -C "$SUB_PATH" fetch --depth 1 origin "$TARGET_SHA"
-          git -C "$SUB_PATH" checkout --detach FETCH_HEAD
-          test "$(git -C "$SUB_PATH" rev-parse HEAD)" = "$TARGET_SHA"
-          test -f "$SUB_PATH/lean-toolchain"
-      - name: Install Lean toolchain for build-time bridge
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "${{ runner.temp }}/elan-init.sh"
-          sh "${{ runner.temp }}/elan-init.sh" -y --default-toolchain "$(cat third_party/lean-cn-law/lean-toolchain)"
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: npm ci
-      - name: Fetch pinned prebuilt WASM artifacts (no Emscripten toolchain needed)
+      - name: Fetch pinned prebuilt WASM and model-data artifacts (no Lean/Emscripten needed)
         run: npm run fetch:artifacts
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build upstream precomputed model bundles
-        run: npm run build:models
       - name: Build static web app for project pages
         env:
           SANDBOX_WEB_BASE: /${{ github.event.repository.name }}/

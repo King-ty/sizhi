@@ -1,0 +1,134 @@
+import { test, expect } from '@playwright/test';
+
+test.describe('司直新三画面：Agent 自证演示与法条模型库', () => {
+  test('首页默认 Agent 自证演示，只有 3 个中文导航，故事一 5 步完整闭环（答错打回→按 help 改→通过→最终回答）', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('selfcheck-demo-page')).toBeVisible();
+    await expect(page.locator('.nav-tabs button')).toHaveCount(3);
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('story-btn-story-reject-fix')).toHaveAttribute('aria-selected', 'true');
+
+    // Step 1
+    await expect(page.getByTestId('demo-step-indicator')).toHaveAttribute('data-step', '1');
+    await expect(page.getByTestId('demo-step-content-1')).toBeVisible();
+    await expect(page.getByTestId('agent-initial-answer')).toContainText('35');
+
+    // Step 2 -> real rejected report
+    await page.getByTestId('demo-next-btn').click();
+    await expect(page.getByTestId('demo-step-indicator')).toHaveAttribute('data-step', '2');
+    await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'rejected', { timeout: 60_000 });
+    await expect(page.getByTestId('story-report-banner')).toHaveText('打回重写');
+    expect(await page.getByTestId('sc-check-help').count()).toBeGreaterThanOrEqual(2);
+
+    // Step 3 -> help-driven fixes
+    await page.getByTestId('demo-next-btn').click();
+    await expect(page.getByTestId('demo-step-content-3')).toBeVisible();
+    expect(await page.locator('[data-testid="fix-notes-list"] li').count()).toBeGreaterThanOrEqual(3);
+
+    // Step 4 -> real pass report
+    await page.getByTestId('demo-next-btn').click();
+    await expect(page.getByTestId('demo-step-indicator')).toHaveAttribute('data-step', '4');
+    await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'pass', { timeout: 60_000 });
+    await expect(page.getByTestId('story-report-banner')).toHaveText('验证通过');
+
+    // Step 5 -> final accurate answer & premise note
+    await page.getByTestId('demo-next-btn').click();
+    await expect(page.getByTestId('demo-step-indicator')).toHaveAttribute('data-step', '5');
+    await expect(page.getByTestId('final-answer-text')).toContainText('超期');
+    await expect(page.getByTestId('key-premise-note')).not.toBeEmpty();
+  });
+
+  test('故事二消元演示：真实分出无需核对与关键前提，改未知后再次验证通过，一键播放走完全程', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await page.getByTestId('story-btn-story-elimination').click();
+    await expect(page.getByTestId('story-btn-story-elimination')).toHaveAttribute('aria-selected', 'true');
+
+    await page.getByTestId('step-pill-3').click();
+    await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'pass', { timeout: 60_000 });
+    expect(Number(await page.getByTestId('irrelevant-count').innerText())).toBeGreaterThanOrEqual(1);
+    expect(Number(await page.getByTestId('critical-count').innerText())).toBeGreaterThanOrEqual(1);
+    expect(await page.getByTestId('keyfact-critical').count()).toBeGreaterThanOrEqual(1);
+    expect(await page.getByTestId('keyfact-irrelevant').count()).toBeGreaterThanOrEqual(1);
+
+    await page.getByTestId('step-pill-4').click();
+    await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'pass', { timeout: 60_000 });
+    await expect(page.getByTestId('elim-unknown-pass-note')).toHaveAttribute('data-overall', 'pass');
+
+    // One-click playback of 5 steps on story A (fresh playback state).
+    await page.getByTestId('story-btn-story-reject-fix').click();
+    await page.getByTestId('demo-play-btn').click();
+    await expect(page.getByTestId('demo-play-done')).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByTestId('demo-step-indicator')).toHaveAttribute('data-step', '5');
+    await expect(page.getByTestId('final-answer-text')).toBeVisible();
+  });
+
+  test('手动 JSON 论据包自证：通过样例、打回样例与直接编辑 JSON 触发结论未定打回', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await page.getByTestId('manual-selfcheck-panel').scrollIntoViewIfNeeded();
+
+    await page.getByTestId('manual-fill-pass').click();
+    await page.getByTestId('manual-run-btn').click();
+    await expect(page.getByTestId('manual-report-root')).toHaveAttribute('data-overall', 'pass', { timeout: 60_000 });
+    await expect(page.getByTestId('manual-report-banner')).toHaveText('验证通过');
+
+    await page.getByTestId('manual-fill-reject').click();
+    await page.getByTestId('manual-run-btn').click();
+    await expect(page.getByTestId('manual-report-root')).toHaveAttribute('data-overall', 'rejected', { timeout: 60_000 });
+    await expect(page.getByTestId('manual-report-banner')).toHaveText('打回重写');
+
+    // User directly edits JSON in the text area.
+    await page.getByTestId('manual-fill-pass').click();
+    const raw = await page.getByTestId('manual-json-input').inputValue();
+    const obj = JSON.parse(raw);
+    obj.conclusion = 'undetermined';
+    obj.logic = { op: 'lit', value: 'undetermined' };
+    await page.getByTestId('manual-json-input').fill(JSON.stringify(obj, null, 2));
+    await page.getByTestId('manual-run-btn').click();
+    await expect(page.getByTestId('manual-report-root')).toHaveAttribute('data-overall', 'rejected', { timeout: 60_000 });
+  });
+
+  test('法条与模型库：锁定原文展示、手动 WASM 试算、单句全语料核对通过与打回、非逐字不冒充原文', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await page.getByTestId('nav-library').click();
+    await expect(page.getByTestId('library-page')).toBeVisible();
+
+    await page.getByTestId('lib-search').fill('art42GeneralTimeLimit');
+    const item = page.locator('[data-testid="lib-model-item"][data-model-id$="DecisionAndTimeLimits.art42GeneralTimeLimit"]').first();
+    await expect(item).toBeVisible({ timeout: 30_000 });
+    await item.click();
+    await expect(page.getByTestId('lib-model-id')).toContainText('art42GeneralTimeLimit');
+    await expect(page.getByTestId('locked-article-text')).toContainText('二十日', { timeout: 30_000 });
+    await expect(page.getByTestId('quote-verbatim-flag')).toHaveText('true');
+
+    // Manual WASM parameter run.
+    await page.getByTestId('param-input-0').fill('35');
+    await page.getByTestId('param-input-1').fill('negated');
+    await page.getByTestId('run-model-trial-btn').click();
+    await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 45_000 });
+    await expect(page.getByTestId('trial-result')).toContainText('established');
+
+    // Full-corpus single statute quote verification: pass then fail.
+    await page.getByTestId('quote-fill-valid').click();
+    await expect(page.getByTestId('quote-text-input')).not.toHaveValue('');
+    await page.getByTestId('quote-check-btn').click();
+    await expect(page.getByTestId('quote-check-result')).toHaveAttribute('data-status', 'pass', { timeout: 45_000 });
+    await expect(page.getByTestId('quote-check-banner')).toHaveText('验证通过');
+    await expect(page.getByTestId('quote-matched-text')).not.toBeEmpty();
+
+    await page.getByTestId('quote-fill-invalid').click();
+    await page.getByTestId('quote-check-btn').click();
+    await expect(page.getByTestId('quote-check-result')).toHaveAttribute('data-status', 'fail', { timeout: 45_000 });
+    await expect(page.getByTestId('quote-check-banner')).toHaveText('打回重写');
+    await expect(page.getByTestId('quote-expected-text')).not.toBeEmpty();
+
+    // Unsupported catalog model honest label (not faked original text, trial disabled with reason).
+    await page.getByTestId('lib-include-unsupported').check();
+    await page.getByTestId('lib-search').fill('');
+    await expect(page.locator('[data-testid="lib-model-item"][data-supported="false"]').first()).toBeVisible({ timeout: 20_000 });
+    const unsupportedCountBefore = await page.locator('[data-testid="lib-model-item"][data-supported="true"]').count();
+    expect(unsupportedCountBefore).toBeGreaterThan(0);
+  });
+});

@@ -10,20 +10,56 @@ def bridgeEvalJson (modelId : String) (argsJsonStr : String) : String :=
 def bridgeEvalJsonExport (modelId : String) (argsJson : String) : String :=
   bridgeEvalJson modelId argsJson
 
+@[export logic_eval_json]
+def logicEvalJsonExport (logicJson : String) (resultsJson : String) : String :=
+  RuleSandbox.Bridge.evalLogicJson logicJson resultsJson
+
+def runOneBatchJob (job : RuleSandbox.BJson.Val) : RuleSandbox.BJson.Val :=
+  let jid := match RuleSandbox.BJson.getField job "key" with
+    | .ok (.str s) => s
+    | _ => ""
+  let mid := match RuleSandbox.BJson.getField job "modelId" with
+    | .ok (.str s) => s
+    | _ => ""
+  let argsArr := match RuleSandbox.BJson.getField job "args" with
+    | .ok j => match RuleSandbox.BJson.asArr j with
+      | .ok a => a
+      | .error _ => #[]
+    | .error _ => #[]
+  match dispatchById mid argsArr with
+  | .ok v => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool true), ("result", v)]
+  | .error e => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool false), ("error", RuleSandbox.BJson.Val.str e)]
+
 def runBatchJobs (jobs : Array RuleSandbox.BJson.Val) : Array RuleSandbox.BJson.Val :=
-  jobs.map (fun job =>
-    let jid := match RuleSandbox.BJson.getField job "key" with | .ok (.str s) => s | _ => ""
-    let mid := match RuleSandbox.BJson.getField job "modelId" with | .ok (.str s) => s | _ => ""
-    let argsArr := match RuleSandbox.BJson.getField job "args" with | .ok j => (match RuleSandbox.BJson.asArr j with | .ok a => a | _ => #[]) | _ => #[]
-    let resJson := dispatchById mid argsArr
-    match resJson with
-    | .ok v => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool true), ("result", v)]
-    | .error e => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool false), ("error", RuleSandbox.BJson.Val.str e)])
+  jobs.map runOneBatchJob
+
+def runOneLogicJob (job : RuleSandbox.BJson.Val) : RuleSandbox.BJson.Val :=
+  let jid := match RuleSandbox.BJson.getField job "key" with
+    | .ok (.str s) => s
+    | _ => ""
+  match RuleSandbox.BJson.getField job "logic" with
+  | .ok lj =>
+    match RuleSandbox.BJson.getField job "results" with
+    | .ok rj =>
+      match RuleSandbox.Bridge.evalLogic lj rj with
+      | .ok v => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool true), ("result", v)]
+      | .error e => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool false), ("error", RuleSandbox.BJson.Val.str e)]
+    | .error _ => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool false), ("error", RuleSandbox.BJson.Val.str "缺少 results 字段")]
+  | .error _ => RuleSandbox.BJson.Val.obj [("key", RuleSandbox.BJson.Val.str jid), ("ok", RuleSandbox.BJson.Val.bool false), ("error", RuleSandbox.BJson.Val.str "缺少 logic 字段")]
+
+def runLogicBatchJobs (jobs : Array RuleSandbox.BJson.Val) : Array RuleSandbox.BJson.Val :=
+  jobs.map runOneLogicJob
+
+def writeBatchFile (path : String) (items : Array RuleSandbox.BJson.Val) : IO Unit :=
+  IO.FS.writeFile path (RuleSandbox.BJson.toStr (RuleSandbox.BJson.Val.obj [("results", RuleSandbox.BJson.Val.arr items)]))
 
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["--eval", mid, jstr] =>
     IO.println (bridgeEvalJson mid jstr)
+    return 0
+  | ["--logic", logicStr, resultsStr] =>
+    IO.println (RuleSandbox.Bridge.evalLogicJson logicStr resultsStr)
     return 0
   | ["--batch", inPath, outPath] =>
     let content ← IO.FS.readFile inPath
@@ -31,9 +67,21 @@ def main (args : List String) : IO UInt32 := do
     | .ok root =>
       match RuleSandbox.BJson.getField root "jobs" with
       | .ok (.arr jobs) =>
-        let outItems := runBatchJobs jobs
-        let outStr := RuleSandbox.BJson.toStr (RuleSandbox.BJson.Val.obj [("results", RuleSandbox.BJson.Val.arr outItems)])
-        IO.FS.writeFile outPath outStr
+        writeBatchFile outPath (runBatchJobs jobs)
+        return 0
+      | _ =>
+        IO.println "缺少 jobs 数组"
+        return 2
+    | .error e =>
+      IO.println s!"输入 JSON 解析失败: {e}"
+      return 3
+  | ["--logic-batch", inPath, outPath] =>
+    let content ← IO.FS.readFile inPath
+    match RuleSandbox.BJson.parse content with
+    | .ok root =>
+      match RuleSandbox.BJson.getField root "jobs" with
+      | .ok (.arr jobs) =>
+        writeBatchFile outPath (runLogicBatchJobs jobs)
         return 0
       | _ =>
         IO.println "缺少 jobs 数组"
@@ -42,5 +90,5 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"输入 JSON 解析失败: {e}"
       return 3
   | _ =>
-    IO.println "usage: bridge_native --eval <modelId> <argsJson> | --batch <in.json> <out.json>"
+    IO.println "usage: bridge_native --eval <id> <argsJson> | --batch <in> <out> | --logic <logicJson> <resultsJson> | --logic-batch <in> <out>"
     return 1

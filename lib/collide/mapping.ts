@@ -92,8 +92,9 @@ export function extractModelConclusion(result: JsonValue, extract: ResultExtract
 }
 
 export function defaultExtractForSpec(spec: ModelSpec): ResultExtract {
-  if (spec.result.kind === 'tri') return { kind: 'direct' };
-  if (spec.result.kind === 'tuple-tri') return { kind: 'index', index: 0 };
+  if (spec.result.kind === 'tri' || spec.result.kind === 'bool') return { kind: 'direct' };
+  if (spec.result.triField) return { kind: 'field', field: spec.result.triField };
+  if (spec.result.kind === 'tuple-tri' || spec.result.kind === 'tuple') return { kind: 'index', index: 0 };
   if (spec.result.fields && spec.result.fields.length > 0) return { kind: 'field', field: spec.result.fields[0] };
   return { kind: 'direct' };
 }

@@ -72,10 +72,11 @@ export class StaticRunner implements ModelBridge {
     return cache;
   }
 
-  async listModels(filter?: { lawId?: string; text?: string }): Promise<ModelSummary[]> {
+  async listModels(filter?: { lawId?: string; text?: string; includeUnsupported?: boolean }): Promise<ModelSummary[]> {
     const manifest = await this.ensureManifest();
     const q = filter?.text?.trim().toLowerCase() ?? '';
     return manifest.models.filter((m) => {
+      if (!filter?.includeUnsupported && m.supported === false) return false;
       if (filter?.lawId && m.lawId !== filter.lawId) return false;
       if (!q) return true;
       return [m.id, m.name, m.lawTitle ?? '', m.article, m.quote, m.conclusion].join(' ').toLowerCase().includes(q);

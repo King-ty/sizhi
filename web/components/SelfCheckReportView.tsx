@@ -1,0 +1,87 @@
+import { useState } from 'react';
+import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
+import { downloadTextFile } from './ReportPage.tsx';
+
+interface Props {
+  report: SelfCheckReport | null;
+  loading?: boolean;
+  emptyHint?: string;
+  testIdPrefix?: string;
+}
+
+export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix = 'sc-report' }: Props) {
+  const [tab, setTab] = useState<'cards' | 'text' | 'json'>('cards');
+  if (loading) return <div className="panel muted" data-testid={`${testIdPrefix}-loading`}>正在用本地 Lean 模型与全语料实算核验…</div>;
+  if (!report) {
+    return <div className="panel muted" data-testid={`${testIdPrefix}-empty`}>{emptyHint || '提交论据包后，这里会显示核验报告（验证通过或打回重写，并附修改指令）。'}</div>;
+  }
+  const pass = report.overall === 'pass';
+  return (
+    <section className={`panel diag-panel ${pass ? 'diag-pass' : 'diag-rejected'}`} data-testid={`${testIdPrefix}-root`} data-overall={report.overall}>
+      <div className="row-between">
+        <h2 data-testid={`${testIdPrefix}-banner`}>{pass ? '验证通过' : '打回重写'}</h2>
+        <div className="row-inline">
+          <span className={`tag ${pass ? 'tag-ok' : 'tag-bad'}`} data-testid={`${testIdPrefix}-overall-tag`}>
+            {pass ? `通过 ${report.stats.passed} 项` : `需修改 ${report.stats.failed} 项`}
+          </span>
+          <button type="button" className="btn-small" data-testid={`${testIdPrefix}-dl-json`} onClick={() => downloadTextFile('sizhi-selfcheck-report.json', JSON.stringify(report, null, 2), 'application/json')}>下载报告 JSON</button>
+        </div>
+      </div>
+      <div className="muted small">
+        结论 C：<code>{report.conclusion}</code> ｜ Lean 公式实算：<code data-testid={`${testIdPrefix}-computed`}>{report.computedConclusion ?? '未得出'}</code> ｜ 模型真跑 {report.stats.modelRuns} 次 · Lean 公式求值 {report.stats.logicEvals} 次
+      </div>
+      <div className="toolbar report-view-switch">
+        <button type="button" className={`btn-small ${tab === 'cards' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-cards`} onClick={() => setTab('cards')}>逐项卡片</button>
+        <button type="button" className={`btn-small ${tab === 'text' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-text`} onClick={() => setTab('text')}>编译器风文本</button>
+        <button type="button" className={`btn-small ${tab === 'json' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-json`} onClick={() => setTab('json')}>Agent JSON</button>
+      </div>
+
+      {tab === 'cards' && (
+        <div data-testid={`${testIdPrefix}-checks`}>
+          {report.checks.map((c, i) => (
+            <div key={i} className={`check-card ${c.ok ? 'check-ok' : 'check-fail'}`} data-testid="sc-check-card" data-code={c.code} data-ok={String(c.ok)}>
+              <div className="row-between">
+                <strong><span className="mono">{c.ok ? '✓' : '✗'}</span> {c.title}</strong>
+                <span className="muted small">{c.target}</span>
+              </div>
+              <div className="small mono loc-line">↳ 实得：{typeof c.actual === 'string' ? c.actual : JSON.stringify(c.actual)}</div>
+              <div className="small mono loc-line">↳ 期望：{typeof c.expected === 'string' ? c.expected : JSON.stringify(c.expected)}</div>
+              <div className="small reason-line">↳ {c.reason}</div>
+              {!c.ok && (
+                <>
+                  <div className="caret-line mono">^</div>
+                  <div className="help-line small" data-testid="sc-check-help"><strong>help：</strong>{c.help}</div>
+                </>
+              )}
+            </div>
+          ))}
+
+          {report.overall === 'pass' ? (
+            <div className="keyfacts-box">
+              <h3 className="note-title">note: 关键前提（改未知后结论会变，须人工核对并如实说明）</h3>
+              {report.keyFacts.critical.length === 0 && <p className="muted small">本次没有「改未知后会改变结论」的可消元参数。</p>}
+              {report.keyFacts.critical.map((f, i) => (
+                <div key={`c-${i}`} className="fact-item fact-critical" data-testid="keyfact-critical" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
+                  <strong>关键前提</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}）当前值 <code>{JSON.stringify(f.value)}</code>，改未知后结论变为 <code>{String(f.variantConclusion)}</code>
+                  <div className="muted small">原话：「{f.excerpt}」{f.materialId ? `（出处：${f.materialId}）` : ''}</div>
+                </div>
+              ))}
+              <h3 className="note-title">note: 无需核对的事实（改未知后结论仍不变）</h3>
+              {report.keyFacts.irrelevant.length === 0 && <p className="muted small">本次没有「改未知后结论不变」的参数。</p>}
+              {report.keyFacts.irrelevant.map((f, i) => (
+                <div key={`i-${i}`} className="fact-item fact-irrelevant" data-testid="keyfact-irrelevant" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
+                  <strong>无需核对</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}）当前值 <code>{JSON.stringify(f.value)}</code> —— 改为未知后结论不变
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted small">note: 硬指标未全部通过，Agent 可按上面每项的 help 修改后自行决定重试。</p>
+          )}
+        </div>
+      )}
+
+      {tab === 'text' && <pre className="diag-text-pre mono" data-testid={`${testIdPrefix}-text`}>{report.textDiagnostic}</pre>}
+      {tab === 'json' && <textarea className="code-area" rows={18} readOnly data-testid={`${testIdPrefix}-json`} value={JSON.stringify(report, null, 2)} />}
+    </section>
+  );
+}

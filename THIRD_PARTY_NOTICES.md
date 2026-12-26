@@ -7,7 +7,7 @@
 - 仓库：`https://github.com/lean-cn-law/lean-cn-law`
 - 引入方式：git submodule，位于 `third_party/lean-cn-law`，固定于 `config/upstream.json` 中记录的 commit。
 - 许可证：**Apache License 2.0**（上游仓库自带 `LICENSE` 全文，位于 `third_party/lean-cn-law/LICENSE`）。
-- 边界说明：上游源码与文件保留其原有 Apache-2.0 授权，不并入本项目 MITNC-1.1；本项目不将上游源码文件复制进本项目源码文件，仅在构建期通过 submodule 读取官方公有领域语料、编译并调用上游模型模块。上游语料为官方公布的中国法律法规规范文本。
+- 边界说明：上游源码与文件保留其原有 Apache-2.0 授权，不并入本项目 MITNC-1.1；本项目不将上游 `.lean` 源码文件复制进本项目源码文件，仅在构建期通过 submodule 编译上游模块、提取签名并生成调用包装，再把上游模型 `.c` 编译产物交叉编译进本地运行的 `.wasm` 模块供本地核验调用。上游语料为官方公布的中国法律法规规范文本。
 
 ## 2. Z3 定理证明器（本地源码交叉编译为单线程 WASM）
 

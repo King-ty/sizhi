@@ -1,3 +1,6 @@
+import type { LogicEvalFn } from '../lib/bridge/logic-eval.ts';
+import { makeWasmLogicEvalFn } from '../lib/bridge/logic-eval.ts';
+
 export interface EmscriptenBridgeModule {
   ccall: (fn: string, returnType: string, argTypes: string[], args: (string | number)[]) => number | string | null;
   UTF8ToString: (ptr: number) => string;
@@ -5,36 +8,101 @@ export interface EmscriptenBridgeModule {
   _bridge_init_c?: () => number;
 }
 
-let cachedModule: Promise<EmscriptenBridgeModule> | null = null;
+interface WasmPackEntry {
+  mjs: string;
+  wasm: string;
+}
 
-export function loadWasmBridgeModule(): Promise<EmscriptenBridgeModule> {
-  if (!cachedModule) {
-    cachedModule = (async () => {
-      const base = `${import.meta.env.BASE_URL || './'}wasm/`.replace(/([^:]\/)\/+/g, '$1');
-      const glueUrl = new URL(`${base}bridge_models.mjs`, document.baseURI).href;
+interface WasmPackIndex {
+  packs: WasmPackEntry[];
+  modelToPack: Record<string, number> | null;
+}
+
+function wasmBaseUrl(): string {
+  const base = `${import.meta.env.BASE_URL || './'}wasm/`.replace(/([^:]\/)\/+/g, '$1');
+  return new URL(`${base}`, document.baseURI).href;
+}
+
+const packModuleCache = new Map<number, Promise<EmscriptenBridgeModule>>();
+let indexPromise: Promise<WasmPackIndex> | null = null;
+
+export function loadWasmPackIndex(): Promise<WasmPackIndex> {
+  if (!indexPromise) {
+    indexPromise = (async () => {
+      const url = new URL('wasm-packs.json', wasmBaseUrl()).href;
+      try {
+        const r = await fetch(url);
+        if (r.ok) {
+          const j = (await r.json()) as { packs?: WasmPackEntry[]; modelToPack?: Record<string, number> };
+          if (Array.isArray(j.packs) && j.packs.length > 0) {
+            return { packs: j.packs, modelToPack: j.modelToPack || null };
+          }
+        }
+      } catch { /* fall back to single default pack */ }
+      return { packs: [{ mjs: 'bridge_models.mjs', wasm: 'bridge_models.wasm' }], modelToPack: null };
+    })();
+  }
+  return indexPromise;
+}
+
+export function loadWasmPackModule(packIndex = 0): Promise<EmscriptenBridgeModule> {
+  if (!packModuleCache.has(packIndex)) {
+    const promise = (async () => {
+      const idx = await loadWasmPackIndex();
+      const entry = idx.packs[packIndex] || idx.packs[0];
+      const base = wasmBaseUrl();
+      const glueUrl = new URL(entry.mjs, base).href;
       const factoryMod = (await import(/* @vite-ignore */ glueUrl)) as {
-        default: (opts?: { locateFile?: (path: string, prefix: string) => string }) => Promise<EmscriptenBridgeModule>;
+        default: (opts?: { locateFile?: (path: string) => string }) => Promise<EmscriptenBridgeModule>;
       };
-      const factory = factoryMod.default;
-      const instance = await factory({
-        locateFile: (path: string) => new URL(`${base}${path}`, document.baseURI).href,
+      const instance = await factoryMod.default({
+        locateFile: (file: string) => new URL(file.split('/').pop() || file, base).href,
       });
-      if (typeof instance._bridge_init_c === 'function') {
-        instance._bridge_init_c();
+      if (typeof instance._bridge_init_c === 'function' && instance._bridge_init_c() !== 1) {
+        throw new Error('WASM 模型模块初始化失败');
       }
       return instance;
     })();
+    packModuleCache.set(packIndex, promise);
   }
-  return cachedModule;
+  return packModuleCache.get(packIndex)!;
+}
+
+export function loadWasmBridgeModule(): Promise<EmscriptenBridgeModule> {
+  return loadWasmPackModule(0);
+}
+
+function callOnModule(mod: EmscriptenBridgeModule, modelId: string, argsJson: string): string {
+  const ptr = Number(mod.ccall('bridge_call_c', 'number', ['string', 'string'], [modelId, argsJson]));
+  if (!ptr) return JSON.stringify({ ok: false, error: 'WASM 返回空指针' });
+  try {
+    return mod.UTF8ToString(ptr);
+  } finally {
+    mod._bridge_free_c(ptr);
+  }
 }
 
 export function makeWasmCallFn(mod: EmscriptenBridgeModule): (modelId: string, argsJson: string) => Promise<string> {
+  return async (modelId: string, argsJson: string) => callOnModule(mod, modelId, argsJson);
+}
+
+export function makePackAwareWasmCallFn(): (modelId: string, argsJson: string) => Promise<string> {
   return async (modelId: string, argsJson: string) => {
-    const ptr = Number(mod.ccall('bridge_call_c', 'number', ['string', 'string'], [modelId, argsJson]));
-    try {
-      return mod.UTF8ToString(ptr);
-    } finally {
-      mod._bridge_free_c(ptr);
+    const idx = await loadWasmPackIndex();
+    let pi = 0;
+    if (idx.modelToPack && Object.prototype.hasOwnProperty.call(idx.modelToPack, modelId)) {
+      pi = idx.modelToPack[modelId];
+    } else if (idx.modelToPack && idx.packs.length > 1) {
+      return JSON.stringify({ ok: false, error: `模型 ${modelId} 未编入当前 WASM 可算分包（或尚未加载该模型所属法律分包）` });
     }
+    const mod = await loadWasmPackModule(pi);
+    return callOnModule(mod, modelId, argsJson);
+  };
+}
+
+export function makeWebLogicEvalFn(): LogicEvalFn {
+  return async (logic, results) => {
+    const mod = await loadWasmPackModule(0);
+    return makeWasmLogicEvalFn(mod)(logic, results);
   };
 }
