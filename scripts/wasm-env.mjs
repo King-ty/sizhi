@@ -1,7 +1,7 @@
 // Shared Emscripten toolchain resolution and subprocess helpers for WASM build scripts.
 // All machine-specific locations come from environment variables or PATH; none are hardcoded here.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,9 +80,9 @@ function encodeSegments(s) {
   return String(s).split('/').map(encodeURIComponent).join('/');
 }
 
-async function fetchWithRetry(url, headers, asBinary = false) {
+async function fetchWithRetry(url, headers, asBinary = false, attempts = 6) {
   let lastErr = null;
-  for (let attempt = 1; attempt <= 4; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const res = await fetch(url, { headers, redirect: 'follow' });
       if (res.ok) {
@@ -94,14 +94,14 @@ async function fetchWithRetry(url, headers, asBinary = false) {
     } catch (e) {
       lastErr = e;
     }
-    await new Promise((r) => setTimeout(r, 500 * attempt));
+    const backoff = Math.min(20_000, 800 * (2 ** (attempt - 1))) + Math.floor(Math.random() * 500);
+    await new Promise((r) => setTimeout(r, backoff));
   }
-  throw new Error(`下载失败（重试 4 次后）：${url} — ${lastErr ? lastErr.message : '未知错误'}`);
+  throw new Error(`下载失败（重试 ${attempts} 次后）：${url} — ${lastErr ? lastErr.message : '未知错误'}`);
 }
 
-// Download explicit repository-relative file paths straight from raw.githubusercontent.com (no gh CLI,
-// no api.github.com tree call -> avoids anonymous 60 req/hr tree-API rate limits). Predicate fallback
-// uses the GitHub tree API only when an explicit array of paths is not supplied.
+// Fetch repository source files reliably in ONE tarball HTTP download (avoids 100+ parallel raw requests
+// hitting raw.githubusercontent.com connection limits); falls back to low-concurrency raw downloads.
 export async function fetchRepoFiles(repo, ref, pathsOrPredicate, destDir) {
   let relPaths;
   if (Array.isArray(pathsOrPredicate)) {
@@ -117,9 +117,38 @@ export async function fetchRepoFiles(repo, ref, pathsOrPredicate, destDir) {
   const pending = relPaths.filter((p) => !fs.existsSync(path.join(destDir, p)));
   if (pending.length === 0) return { total: relPaths.length, fetched: 0 };
   console.log(`[wasm-fetch] ${repo}@${ref}: 需拉取 ${pending.length} 个源码/头文件…`);
-  await mapPool(pending, 16, async (rel) => {
+
+  try {
+    const tarballUrl = `https://codeload.github.com/${repo}/tar.gz/${encodeURIComponent(ref)}`;
+    const tgzBuf = await fetchWithRetry(tarballUrl, githubAuthHeaders(), true, 5);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-tar-fetch-'));
+    try {
+      const tgzPath = path.join(tmpDir, 'repo.tar.gz');
+      fs.writeFileSync(tgzPath, tgzBuf);
+      const firstLine = execFileSync('tar', ['-tzf', tgzPath], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+        .split('\n').map((s) => s.trim()).filter(Boolean)[0] || '';
+      const rootDir = firstLine.split('/')[0];
+      if (!rootDir) throw new Error('压缩包为空');
+      const members = pending.map((rel) => `${rootDir}/${rel}`);
+      execFileSync('tar', ['-xzf', tgzPath, '-C', tmpDir, ...members], { stdio: 'pipe', maxBuffer: 16 * 1024 * 1024 });
+      for (const rel of pending) {
+        const src = path.join(tmpDir, rootDir, rel);
+        if (!fs.existsSync(src)) throw new Error(`压缩包缺少预期文件：${rel}`);
+        const dst = path.join(destDir, rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(src, dst);
+      }
+      return { total: relPaths.length, fetched: pending.length };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } catch (tarErr) {
+    console.warn(`[wasm-fetch] 压缩包方式失败，降级低并发单文件下载：${tarErr instanceof Error ? tarErr.message.slice(0, 160) : String(tarErr)}`);
+  }
+
+  await mapPool(pending, 4, async (rel) => {
     const rawUrl = `https://raw.githubusercontent.com/${repo}/${encodeSegments(ref)}/${encodeSegments(rel)}`;
-    const buf = await fetchWithRetry(rawUrl, { 'User-Agent': 'sizhi-build-script' }, true);
+    const buf = await fetchWithRetry(rawUrl, { 'User-Agent': 'sizhi-build-script' }, true, 6);
     if (buf.length === 0) throw new Error(`下载到空文件：${rel}`);
     const dst = path.join(destDir, rel);
     fs.mkdirSync(path.dirname(dst), { recursive: true });
