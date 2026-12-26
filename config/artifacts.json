@@ -1,7 +1,7 @@
 {
   "ownerRepo": "King-ty/sizhi",
-  "releaseTag": "v0.1.0",
-  "assetName": "sizhi-artifacts-v0.1.0.tar.gz",
-  "sha256": "f9231dfaf709a4590ff3d776dbd52af0d5cede39762f817adc64466031153d79",
+  "releaseTag": "v0.2.0",
+  "assetName": "sizhi-artifacts-v0.2.0.tar.gz",
+  "sha256": "f3cc51141213cedc174459fa9ee6f20e71dc438ba1683221913ffe732f3b3e3f",
   "upstreamCommit": "c1f95ab18e9775a6a189ddd62268ea2aa8125e98"
 }
