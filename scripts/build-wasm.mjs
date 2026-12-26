@@ -404,14 +404,16 @@ async function main() {
   }
   allTcModuleEntries.sort((a, b) => b.mangled.length - a.mangled.length);
 
-  function compileAndIndexModuleC(mod) {
+  async function compileAndIndexModuleC(mod) {
     const lp = path.join(leanSrcRoot, `${mod.replace(/\./g, '/')}.lean`);
     if (!fs.existsSync(lp)) return false;
     const outC = tcCPath(mod);
-    if (!fs.existsSync(outC)) {
+    if (!fs.existsSync(outC) || fs.statSync(outC).size === 0) {
       fs.mkdirSync(path.dirname(outC), { recursive: true });
+      const tmpC = `${outC}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}.c`;
       const lEnv = { ...env, LEAN_PATH: path.join(prefix, 'lib/lean') };
-      execFileSync('lean', ['-c', outC, `--root=${leanSrcRoot}`, lp], { env: lEnv, stdio: 'pipe', timeout: 600_000 });
+      await run('lean', ['-c', tmpC, `--root=${leanSrcRoot}`, lp], { env: lEnv });
+      fs.renameSync(tmpC, outC);
     }
     indexCFileIntoGlobal(outC);
     return true;
@@ -422,32 +424,63 @@ async function main() {
     return Boolean(f && isPureFunctionBody(f.full, globalFuncIdx));
   }
 
-  function ensureFunctionIndexed(sym) {
-    if (globalFuncIdx.functions.has(sym)) return isExtractablePure(sym);
-    const seenMod = new Set();
-    for (const e of allTcModuleEntries) {
-      if (!sym.includes(e.mangled) || seenMod.has(e.mod)) continue;
-      seenMod.add(e.mod);
-      if (seenMod.size > 60) break;
-      compileAndIndexModuleC(e.mod);
+  async function ensureFunctionIndexed(sym) {
+    if (sym.endsWith('___boxed')) {
+      await ensureFunctionIndexed(sym.slice(0, -'___boxed'.length));
       if (isExtractablePure(sym)) return true;
     }
+    if (globalFuncIdx.functions.has(sym)) return isExtractablePure(sym);
+
+    const candidates = [];
+    const seenMod = new Set();
+    for (const e of allTcModuleEntries) {
+      const parts = e.mod.split('.');
+      const nsMangled = parts.length > 1 ? mangleModName(parts.slice(0, -1).join('.')) : '';
+      const fullMatch = e.mangled.length >= 5 && sym.includes(e.mangled);
+      const nsMatch = nsMangled.length >= 8 && sym.includes(`${nsMangled}_`);
+      if ((fullMatch || nsMatch) && !seenMod.has(e.mod)) {
+        seenMod.add(e.mod);
+        candidates.push(e);
+      }
+    }
+    candidates.sort((a, b) => {
+      const fa = sym.includes(a.mangled) ? 1 : 0;
+      const fb = sym.includes(b.mangled) ? 1 : 0;
+      if (fa !== fb) return fb - fa;
+      return b.mangled.length - a.mangled.length;
+    });
+
+    const tryList = async (mods, batchSize = 8, maxCount = 160) => {
+      const list = mods.slice(0, maxCount);
+      for (let i = 0; i < list.length; i += batchSize) {
+        const batch = list.slice(i, i + batchSize);
+        await mapPool(batch, batchSize, (m) => compileAndIndexModuleC(m));
+        if (isExtractablePure(sym)) return true;
+      }
+      return false;
+    };
+
+    if (await tryList(candidates.map((c) => c.mod))) return true;
+
     const toks = sym.split('_').filter((t) => t.length >= 6 && /^[a-z][a-z0-9]*(?:[A-Z][A-Za-z0-9]*)+$/.test(t)).sort((a, b) => b.length - a.length).slice(0, 3);
+    const tokenMods = [];
+    const seenTokMod = new Set();
     for (const tok of toks) {
       const files = [];
       for (const sub of ['Lean', 'Std']) {
         try {
-          files.push(...execFileSync('grep', ['-rl', '--include=*.lean', '-F', tok, path.join(leanSrcRoot, sub)], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 15));
+          files.push(...execFileSync('grep', ['-rl', '--include=*.lean', '-F', tok, path.join(leanSrcRoot, sub)], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 40));
         } catch { /* no match */ }
       }
       for (const lp of new Set(files)) {
         const mod = path.relative(leanSrcRoot, lp).split(path.sep).join('/').replace(/\.lean$/, '').replace(/\//g, '.');
-        if (seenMod.has(mod)) continue;
-        seenMod.add(mod);
-        compileAndIndexModuleC(mod);
-        if (isExtractablePure(sym)) return true;
+        if (!seenMod.has(mod) && !seenTokMod.has(mod)) {
+          seenTokMod.add(mod);
+          tokenMods.push(mod);
+        }
       }
     }
+    if (await tryList(tokenMods, 8, 120)) return true;
     return isExtractablePure(sym);
   }
 
@@ -595,7 +628,7 @@ async function main() {
               }
               continue;
             }
-            if (ensureFunctionIndexed(sym)) {
+            if (await ensureFunctionIndexed(sym)) {
               if (!specSeedSet.has(sym)) newSpecSeeds.push(sym);
             } else {
               const rtObj = tcGlobalDefMap.get(sym) || tcGlobalDefMap.get(symRaw);
