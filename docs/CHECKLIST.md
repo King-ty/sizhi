@@ -17,8 +17,8 @@
 - [x] WASM 分包懒加载构建与 `logic_eval_c` 导出（18 个分包全部 ≤15MB，最大约 8MB，复用 runtime/Init 静态库缓存），演示故事由真实 WASM 运行生成并实跑验证。
 - [x] `npm run verify` 全绿（含每模型 8 组 schema 向量、共 39,720 组现场原生 vs 现场 WASM 100% 一致、0 错误）与 Playwright e2e 8/8 全过（本地真实执行）。
 - [x] 本地提交（显式路径 `git add --`、生成大产物不入 git、全历史隐私零命中）推送 `origin main` 后 GitHub CI `completed/success`（代码提交 `cd5d89d` 的 run `51940067338` 全绿）。
-- [x] 创建正式非 prerelease `v0.2.0` Release（Latest，不动 `v0.1.0`）上传产物，更新 `config/artifacts.json` SHA-256；免 token `fetch:artifacts` 已对 `v0.2.0` 实测下载并校验通过（配置提交后的 CI 绿由门禁继续核验）。
-- [ ] 手动触发 `pages.yml` 部署新版 Pages 成功，无头浏览器在线上 `https://king-ty.github.io/sizhi/` 实测新 5 步自证演示与全语料法条核对通过。
+- [x] 创建正式非 prerelease `v0.2.0` Release（Latest，不动 `v0.1.0`）上传产物，更新 `config/artifacts.json` SHA-256；免 token `fetch:artifacts` 已对 `v0.2.0` 实测下载并校验通过（配置提交 `ca2767f` 的 CI run `51943608061` 亦已 `completed/success`）。
+- [x] 手动触发 `pages.yml` 部署新版 Pages 成功（run `51945840209` `build`/`deploy` 均 success），无头浏览器在线上 `https://king-ty.github.io/sizhi/` 实测 11/11 项通过（新 5 步自证、消元、手动 JSON、模型试算与全语料法条核对）。
 - 备注：未勾 `[ ]` 均表示截至本次写入尚未完成最终验证或执行，完成后才回填打勾。
 
 ## 一、开工前约定
