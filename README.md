@@ -23,20 +23,21 @@
 模型覆盖口径：
 - 桥接扫描上游全库 `CnLaw` 与 `CnLawNational` 源码模块（非白名单、按 100 模块分片提取、支持断点续跑），用 Lean 元程序读取真实类型并自动生成 JSON 编解码与调用 wrapper：支持 `FactStatus`/`Bool`/`Nat`/`Int`/`String`/`Option`/`List`/元组/结构体、无参枚举（`enum` 字符串）、多分支带字段类型（`adt` `{tag,fields}`）、带类型参数结构体/归纳类型实例化、`Fin n`（`fin`）、`Sum`（`sum`）、`Subtype`（筛出合法枚举/数值子集，运行时 `parseSub` 仍把关）、`optParam`/`autoParam` 默认参数剥离、证明字段自动生成（`checkPropWith` 携带提取期合成的显式 `Decidable` 实例）与依赖字段/顶层依赖分支打包；支持有限可枚举定义域函数真值表（`fun-table`）与无限定义域函数公式 DSL（`fn-expr`，纯 Lean `evalDsl` 求值还原真实 Lean 闭包）、返回值函数参数外提与字段点求值、`Prop` 命题输出判定为三值（`kind:"tri"`, `fromProp:true`）；参数总数上限 64（含外提参数），隐式参数由 Lean 推断，0 参常量模型支持。全部映射类别、DSL 算子语义、Prop 判定与样本合法域规则详见 [`docs/bridge-mapping.md`](docs/bridge-mapping.md)；同类规则即代码、法律形式化语言与 Agent 核验工具横向对比见 [`docs/competitive-analysis.md`](docs/competitive-analysis.md)。
 - 模型自带 `quote` 是否逐字不再作为能否接入的条件，统一标 `quoteVerbatim`；给用户看的原文一律由全语料核验器查锁定语料。所有类型可转换模型必须通过通用 schema 样本与预计算组合的原生真跑才标 `supported: true`；wrapper 编译失败子批会自动二分隔离重生成兜底，隔离仍失败或样本运行报错的模型会如实标 `supported: false` 并写明具体原因，不靠跳过失败对拍样本凑数。
-- 网页读取轻量摘要 `summary.json`（不含完整参数嵌套 schema），单个模型的完整 `params`/`result` 由 `StaticRunner` 按 `spec-packs/` 分包懒加载；`manifest.json` 保持完整模型清单供 Node 脚本、CLI/MCP 与对拍使用。
+- 运行目录与开发验收数据严格分离：`public/model-data/` 只放运行时资源——精简检索索引 `models-index.json`（实测约 6.52MB，≤8MB 硬门禁）与 123 个 `spec-packs/spec-pack-*.json`（含完整 `params`/`result` 与上游说明原文 `conclusion`/`scopeNote`/`externalFacts`/`externalFactsArr`/`assumptions`），外加锁定语料注册表与分包。参数 `name` 为位置名 `p0/p1`，网页表单上方与 `legal_get_model_spec` 完整展示模型说明原文（不做逐参数位置硬贴）。全量 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json` 统一放在根目录独立 `qa-data/`（gitignore，仅供开发者显式 `precompute` 调试与 CI/验收脚本读取）；`dist-web` 与用户运行包**不含任何 `qa-data` 或胖清单文件**（由 `npm run verify` 反向断言把关）。
 - 当前构建实测（上游锁定 `c1f95ab18…`，本轮原生 `build:models` 与映射提取实测）可算模型为 **24,503 个**、占全库扫描到的 24,503 个公开 `LegalModel` 常量的 **100%**（`catalog.json` 中 `supported:false` 数量为 **0**，wrapper 首轮编译失败批 0、隔离剔除 0，样本/预计算原生真跑排除 0；每模型 8 组 schema 样本共 196,024 条向量连同预计算组合在 `bridge_native` 上全部 `ok:true`），覆盖 **444** 个法律 ID。法条逐字核对语料覆盖上游 428 个法律/规范实体、21,082 个语料 `.md` 文件。
 
 ### 2. 草案对撞（立法预检演示）
 
 把规则草案（IR 编辑器）映射到上游 Lean 模型参数，真跑模型找两边结论冲突的具体反例；支持 Z3 单线程 WASM 在 Web Worker 里帮出题（不把 SMT `unsat` 称为 Lean 内核证明）、反例最小化、Markdown/JSON 报告下载与 JSON 备份导入导出。报告明确区分「已穷举全域（当前输入组合域）」「反例已确认」「本轮未发现冲突」。
 
-## 网页三个画面（纯静态、本地优先，无后端 API）
+## 网页四个画面（纯静态、本地优先，无后端 API）
 
 在线地址（手动触发 `pages.yml` 部署）：`https://king-ty.github.io/sizhi/`
 
-1. **Agent 自证演示**（默认首页）：两个真实脚本化演示故事——①「Agent 答错期限 → 打回重写 → 按 help 修正 → 再次自证验证通过 → 给用户准确回答」；②「前提消元：无需核对 vs 关键前提，改未知后仍通过」。支持「下一步」逐步或「一键播放」走完 5 步，旁边可直接粘贴/编辑真实论据包 JSON 现场自证。
+1. **Agent 自证演示**（默认首页）：含产品定位与「下载本地版 / 一键安装 Agent 插件」命令卡片，以及两个真实脚本化演示故事——①「Agent 答错期限 → 打回重写 → 按 help 修正 → 再次自证验证通过 → 给用户准确回答」；②「前提消元：无需核对 vs 关键前提，改未知后仍通过」。支持「下一步」逐步或「一键播放」走完 5 步，旁边可直接粘贴/编辑真实论据包 JSON 现场自证。
 2. **草案对撞**：原对撞工作台（含 Z3 帮出题）与同页内嵌报告导出区。
-3. **法条与模型库**：全库目录检索（含可算与暂不可算项及原因）、锁定语料真实条文原文展示（非逐字 `quote` 单独标注不冒充原文）、手动填参 WASM 真值试算、单句法条中文原文核对。
+3. **法条与模型库**：全库目录检索（精简 `models-index.json` 索引）、锁定语料真实条文原文展示（非逐字 `quote` 单独标注不冒充原文）、表单上方展示四段上游说明原文、**中文友好参数控件**手动试算（覆盖所有 `ParamKind`，支持内联结构校验提示与 `fn-expr` 公式预设下拉）与**审阅报告卡**（区分逐字原文、一键复制 Markdown 审阅单、打印样式），以及单句法条中文原文核对。
+4. **逻辑搭建**：可视化逻辑组合搭建器——支持模型节点（复用中文参数控件）、常量节点、且/或/非/蕴含（如果 A 则 B）节点增删连线，自动防回路；所有模型值来自 WASM 原版模型实算，所有逻辑节点角标与根总结论全部交给纯 Lean `evalLogic` 求值（页面脚本不自行算逻辑真值），支持虚构案情预置组合、导出/导入画布 JSON、复制 Markdown 组合审阅单。本页是组合试算，不冒充论据包四关自证 `pass`。
 
 所有计算都在浏览器本地 WASM 与本地语料包内完成，不上传服务器；草案编辑草稿自动存本机 `localStorage`（可导出未加密 JSON 备份，自行保管）；自证 JSON 输入框内容不写入 `localStorage`。
 
@@ -50,6 +51,56 @@ npm run fetch:artifacts   # 免登录从锁定公开 Release 下载预编译 WAS
 npm run build && npm run preview:static
 # 或 npm run dev 本地开发预览
 ```
+
+## 本地单文件 `sizhi`、一键接入 Agent、`serve` 与离线包（无需预装 Node）
+
+本轮将 Node SEA 单文件可执行程序作为正式打包路线（限时 PoC 同时实测了 Bun `--compile` 与 Node SEA，两者都通过了干净环境 WASM/CLI/MCP 测试，按体积与原生运行时稳定性选 Node SEA；PoC 数据见 [`docs/local-execution-and-cdn.md`](docs/local-execution-and-cdn.md)）。
+
+### 下载或本地构建与安装
+
+```sh
+# 从源码本地打包（需先 build:models / build:wasm，或 fetch:artifacts 拉到 WASM 后打包）：
+node scripts/package-local.mjs     # 产出 Node SEA 二进制 + 小首包 tar.gz + 全量离线包 tar.gz（位于 release-dist/，均 gitignore）
+
+# 在解压后的发行包目录内安装（自动校验包内 SHA256SUMS）：
+bash install.sh --prefix ~/.local --setup-agent
+# Windows PowerShell：powershell -ExecutionPolicy Bypass -File .\install.ps1 [-SetupAgent]
+```
+
+- 直接运行二进制：`./sizhi --version`、`./sizhi selfcheck <bundle.json>`（退出码 `0`/`1`/`2`）。
+- 一键配置 Agent：`./sizhi install [--agent claude-code|cursor|claude-desktop|vscode|auto] [--config <配置文件路径>]` 自动写入 MCP（`command` 为该可执行文件解析后的绝对路径、`args: ["mcp"]`）并复制 `SKILL.md`；写前生成 `.sizhi-bak` 备份、深度合并只动 `sizhi` 键、保留其他 MCP 条目、重复执行幂等；`./sizhi uninstall` 精准移除并在无其他改动时逐字还原原配置，卸载时只清理我方 Skill 文件。开发测试从不写真实用户主目录配置。
+- 桌面安装器配置：`packaging/windows/inno-setup.iss` 与 `scripts/build-macos-pkg.sh` 作为发行打包配置提供（桌面图形安装器不作为本地硬验收）。三平台二进制构建工作流 `.github/workflows/build-exe.yml` 仅支持 `workflow_dispatch` 手动触发，不会自动创建 Release 或部署 Pages。
+- **npm 辅助渠道（如实说明）**：本仓库 `package.json` 当前保持 `"private": true`（防止误发 npm registry）且版本号为 `0.3.0`，npm registry 上目前没有可直接 `npm install -g sizhi` 的官方包；有 Node 环境的源码使用者在本地仓库执行 `npm link`（`package.json` 已配置 `"bin": { "sizhi": "cli/sizhi.mjs" }`）可链接出本地 `sizhi` 命令（Node 22 下可用 `NODE_OPTIONS=--experimental-strip-types`，或直接运行 `npm run sizhi -- ...`，Node 24 原生支持类型剥离）。若未来正式发布 npm 包，需所有者去掉 `private` 并另行授权发布。
+
+### 两种资源获取模式（运行时资源与 `qa-data` 分离）
+
+1. **小首包（实测约 38MB tar.gz，只含二进制与安装脚本，不含模型 WASM）**：首次调用时从静态资源基 URL 按需下载对应 `.wasm` 分包、参数分包或语料分包，下载时按 `resource-hashes.json` 做 **SHA-256 fail-closed 校验**并原子写入本地磁盘缓存；后续命中缓存直接复用，`--offline` 断网复跑。
+   ```sh
+   ./sizhi selfcheck bundle.json --base-url https://king-ty.github.io/sizhi/ --cache-dir ~/.cache/sizhi/http-cache
+   ./sizhi selfcheck bundle.json --offline --cache-dir ~/.cache/sizhi/http-cache   # 断网缓存复跑
+   ```
+   （也可用环境变量 `SIZHI_BASE_URL`、`SIZHI_CACHE_DIR`、`SIZHI_OFFLINE=1`。）
+2. **全量离线包**：内置同级 `resources/`（含 `model-data/` 精简索引、参数分包、全部锁定语料分包和全部 84 个 `.wasm` 分包；**不含任何 `qa-data`**），二进制放在任意目录都能自动找到同级 `resources/`，支持 `--offline` 强制离线自证、引文核验与本地服务，适合律所/司法内网隔离环境。
+
+### `sizhi serve` 本地一体化服务
+
+`./sizhi serve [--port 4321] [--dist-dir dist-web]` 默认只监听回环地址 `127.0.0.1`（拒绝非回环绑定如 `0.0.0.0`）：
+
+- 启动时生成随机本地 token（写入权限 `600` 的会话文件并打印到终端）；所有 `/api/*` 与 `/mcp` 请求无 token 一律返回 `401`。
+- 同时提供：① 同一份 Web UI 静态页面（浏览器访问 `http://127.0.0.1:<端口>/?token=<token>`，浏览器内 WASM 直接算模型）；② 本地 HTTP JSON API（`/api/models`、`/api/spec`、`/api/run`、`/api/selfcheck`、`/api/quotes/verify`，与本地 CLI 共用同一套 `WasmModelBridge` 与用例层）；③ 用官方 MCP SDK `StreamableHTTPServerTransport` 实现的 `/mcp` MCP Streamable HTTP 端点（无会话无状态模式，请求头 `Authorization: Bearer <token>`）。
+
+### Agent 免装 exe：CDN 模式直接用静态站 WASM
+
+有 Node 环境的 Agent 沙箱无需下载二进制，可直接从静态资源站 URL 加载运行：
+
+```sh
+# 纯内存缓存 + SHA-256 校验（不写当前目录文件，沙箱无持久盘也能跑）
+node --experimental-strip-types client/index.mjs selfcheck <bundle.json> --base-url https://king-ty.github.io/sizhi/ --memory
+# 磁盘缓存跨进程复用（也可用 sizhi remote ... 调用同一入口）
+node --experimental-strip-types client/index.mjs selfcheck <bundle.json> --base-url <静态站URL> --cache-dir /tmp/sizhi-cache
+```
+
+注意：指向公网 `https://king-ty.github.io/sizhi/` 时，要求该站已部署新版运行索引 `model-data/models-index.json`；若线上 Pages 仍是旧部署，客户端会返回明确的中文 404 提示（fail-closed，不拿旧格式硬凑）。可在本地或自有镜像静态站指向已构建的运行时资源测试（`npm run verify:cdn` 即自动起仅含运行时资源的静态 HTTP 源完整实测）。
 
 ## 开发者从源码全量构建与验证
 
@@ -69,7 +120,10 @@ npm run test:e2e         # Playwright 浏览器端到端（端口 4185）
 分层说明：
 - **编译层**：`build:models` 生成原生桥接可执行与模型/语料数据（`BridgeMeta.lean` 只做元数据提取与包装生成；`BridgeRuntime.lean` 含纯 Lean 参数编解码与 K3 求值器）；`build:wasm` 把可算模型编成多个懒加载 `.wasm` 分包（首包为 `bridge_models.wasm`，其余 `bridge_models_pN.wasm`），每个分包导出 `bridge_call_c`（跑模型）与 `logic_eval_c`（跑 Lean 公式求值）；`build:z3-wasm` 编 Z3 WASM。
 - **网页打包层**：`npm run build`（Vite）只把 `public/` 拷贝进 `dist-web/` 并打包前端代码，不编译 `.wasm`。
-- **运行时层**：网页 `web/wasm-loader.ts` 按 `wasm-packs.json` 把模型路由到对应分包懒加载，并用包 0 的 `logic_eval_c` 算连接公式；Node 的 CLI/MCP（`cli/node-runtime.mjs`）直接加载同一份 `.wasm` 分包，因此运行 CLI/MCP/网页都不需要安装 Lean。
+- **分层与运行时层**（L4 宿主 → L3 用例 → L2 纯函数端口 → L1 适配 → L0 Lean/WASM）：
+  - `lib/`（L2/L3 纯函数核心）零 `node:*`、零浏览器 DOM 全局、零 `web/` 与 `adapters/` 反向依赖：`lib/bridge/` 定义 `ModelBridge`、`ResourceSource` 端口与 `IndexModelBridge`（只读 `models-index.json` + 按需读对应 `spec-pack`），`lib/selfcheck/` 为自证内核（报告新增只读 `reproducibility` 与 `reportHash` 复现指纹字段，由纯 TS 同步 SHA-256 `lib/selfcheck/sha256.ts` 计算；不证明法律解释本身正确），`lib/logic-builder/` 为搭建器纯函数图转 AST 模块，`lib/app/usecases.ts` 为 L3 共享用例编排。
+  - `adapters/`（L1 适配层）实现 `ResourceSource`（`LocalFsSource`、`CachedHttpSource`（SHA-256 校验、原子写磁盘缓存、`--offline`）、`FetchResourceSource`、纯内存哈希校验源 `HashVerifyingMemorySource`），并提供跨端共享的 **`WasmModelBridge`**（通过 `ResourceSource` 取 `.wasm` 字节实例化模型分包，LRU 上限统一 8，`logicEval` 走包 0 的 `logic_eval_c`）与共享语料解析器。Node 专属实现放 `adapters/node-*.ts`。
+  - 宿主薄适配：`web/wasm-loader.ts` 与 `cli/node-runtime.mjs` 只负责组装 `ResourceSource` 与加载环境对应的 glue 工厂（网页动态 URL `import()`；源码 Node 从本地/缓存路径加载；打包单文件通过构建期静态 `glueRegistry` 内嵌全部 84 个 glue 工厂，无需外部 `.mjs`）。因此网页、CLI、MCP、`serve` 与打包二进制运行同一套 `.wasm` 分包，均不需要安装 Lean。
 
 上游版本固定在 `third_party/lean-cn-law` submodule，并记录在 `config/upstream.json`；升级用 `npm run upstream:sync -- --to <commit>` 手动执行并审阅差异，不直接改 submodule 内源文件。生成的模型 JSON、语料分包和 `.wasm` 不入 git，只通过 Release 产物包 `sizhi-artifacts-*.tar.gz` 分发。构建桥接与演示故事脚本见 `scripts/`，验收记录见 `docs/STATUS.md` 与 `docs/CHECKLIST.md`。
 

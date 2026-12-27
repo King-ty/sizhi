@@ -221,7 +221,7 @@
 ### 8.2 司直的短板与不能吹的牛（同样重要）
 
 1. **只管「已被形式化的计算型规则」，不管判例法推理与自由裁量**：商业 RAG 法律 AI 有几千万判例和实务文章支撑；QWED-Legal 没有判例库，司直也没有判例语义库，更没有自然语言判例类比推理。司直不适合用来回答「法官在类似案件中通常怎么判」。
-2. **法文→Lean 语义 gap 在桥之外**：司直保证「参数喂进原版模型后结论确实如此、引文确实是这条法条原文」，不证明「上游的 Lean 定义准确完整翻译了中文法条」，也不保证 Agent 把用户案情映射成 `args` 时没漏掉例外条件。我们的 `keyFacts` 和 `externalFacts`/`factHint` 只能缓解、不能消灭这个问题。Catala 用律师可读 PDF 与文学编程直接对着法条审代码，在这一点上对「人审建模」更直接友好。
+2. **法文→Lean 语义 gap 在桥之外**：司直保证「参数喂进原版模型后结论确实如此、引文确实是这条法条原文」，不证明「上游的 Lean 定义准确完整翻译了中文法条」，也不保证 Agent 把用户案情映射成 `args` 时没漏掉例外条件。我们的 `keyFacts` 和 `externalFacts`/`assumptions` 完整原文展示只能缓解、不能消灭这个问题。Catala 用律师可读 PDF 与文学编程直接对着法条审代码，在这一点上对「人审建模」更直接友好。
 3. **法律专用模态表达不在桥这层**：义务/禁止/许可（应当/可以/不得）的主体-行为区分、时间区间状态机、规范位阶与默认优先级的元规则，更多体现在上游 Lean 模型怎么编码和 L4/Catala/LegalRuleML 的语言设计里；司直的 `logic` 是 K3 三值逻辑（`and/or/not/implies/cmp`），本身不是道义逻辑求解器。
 4. **证据级「原文逐字」不等于「语义关联」**：第④关数值只检查值出现在摘录数字中（含中文数字解析），机器不判断摘录这句话是不是在讲同一个法律要件——所以司直自己在边界声明里也写明「不替代人对语义证明力的判断」。QWED 的 `evidence_type` 把 `PARSED`/`INFERRED` 显式标为非证明，在这一点上两家都清醒。
 5. **纯 Lean 证明/运行成本与少数 `undetermined`**：`Prop` 在 Lean 运行期证明擦除，桥用提取期合成的 `Decidable` 实例把可判定命题编译成 `Bool` 真算；少数含无界全称量词或不可判定闭包的子命题按 K3 诚实给 `undetermined`（自证不允许 `undetermined` 结论通过）。这意味着 `supported:true` 表示「接口可桥接、规定样本和组合全部真跑通过」，不表示对任意极端输入模型自身都不会报错或返回 `undetermined`（这一点在 `STATUS.md` 诚实边界中也已写明）。
@@ -231,7 +231,7 @@
 ## 9. 可借鉴点储备清单（含本轮拍板结果，2026-12-27）
 
 > **本轮产品架构 Goal 的逐项拍板结果（以此为准）**：
-> - **B3**：纳入本轮——即方案 A 的「法条原文 ↔ 参数说明 ↔ 试算结论」审阅报告卡与 Markdown 导出（按本轮 Q2 决定删 `factHint`、展示完整 `externalFacts`/`assumptions` 原文）。
+> - **B3**：纳入本轮——即方案 A 的「法条原文 ↔ 参数说明 ↔ 试算结论」审阅报告卡与 Markdown 导出（参数区上方与审阅卡完整展示 `externalFacts`/`assumptions` 等四段上游原文）。
 > - **B4**：纳入本轮——报告新增 `reproducibility`（上游 commit、语料内容哈希、`modelOutputs` 模型实算输出）与 `reportHash`（纯 TS 同步 SHA-256、无签名、规范化 JSON 载荷不含 `textDiagnostic`），用于复现一致性核对。
 > - **B6 后半（SKILL 常见打回原因速查表）**：纳入本轮（纯文档）。**B6 前半（MCP Resources）**：本轮不做，保持 4 个 MCP 工具。
 > - **B1 / B2**：本轮**不加** `evidenceType`/`executionStatus` 字段（用户判定属过度防御；请求/格式错误已有 CLI 退出码 2 与 MCP `isError` 区分，司直四关全为确定性检查）。仅补第④关「卷宗原话核对仅确认文字出现、不等于事实证明」文案。
@@ -248,7 +248,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | **B1** | QWED 的 `evidence_type` 与 `is_proven()` 分级（每步标明是证明、查表还是启发） | 给自证报告增加结构化**证据类型标签**：如 `model_code_executed`（原版 Lean 模型真跑）、`lean_logic_evaluated`（纯 Lean `evalLogic` 真算）、`corpus_verbatim_verified`（SHA 锁定语料逐字核验）、`dossier_text_matched`（仅证明摘录字在卷宗里、不证明语义证明力）。在 `textDiagnostic` 和导出的 Markdown/JSON 摘要里也同步显示 | `lib/selfcheck/types.ts`、`lib/selfcheck/engine.ts`、`lib/selfcheck/diagnostic.ts`；补单测 | 防止使用者把「第④关原话找到了」误读成「卷宗已经证明了该事实为真」；方便下游机器审计每一关证明到了哪一层 | **P0 · S** | **只加信息字段，不改四项硬指标的通过条件**；`overall` 仍只允许 `pass`/`rejected`；TS 纯函数层不引入 I/O |
 | **B2** | QWED 的 `status`（验证结果状态）与 `admission`（是否放行）分离 | 区分**「核验流程有没有正常跑完」**与**「结论是否通过」**：在报告顶层增加 `executionStatus`（如 `completed` / `engine_error` 等，具体取值设计时再定）。让 CI 门禁一眼分清「模型真算出来和声称不符而打回」与「模型运行报错/参数解析失败根本没算出真值」 | `lib/selfcheck/types.ts`、`lib/selfcheck/engine.ts`、`cli/verify.mjs`、`cli/mcp-server.mjs`；单测与 e2e 补断言 | 避免把「模型内部报错导致 check 失败」和「逻辑确实被推翻」混为一谈；CI 集成时可区分是否重试环境故障 | **P0 · S** | 保持现有契约不变：`overall` 仍二态；MCP `legal_selfcheck` 遇 `rejected` **不标 `isError`**；CLI 退出码 `0/1/2` 含义不变 |
-| **B3** | Catala 的律师可读文学编程对照（让法学专家看原文与代码对应，不用读代码） | 做**「法条原文 ↔ 参数要件 ↔ 试算结论」对照审阅卡/导出单**：在模型详情页并排展示锁定语料原文（标 `quoteVerbatim` 与来源文件哈希）、参数名/`factHint`/`externalFacts`/单位、上游 `conclusion` 与 `scopeNote`、以及本次填入的参数和实算结果，支持一键复制 Markdown 审阅单 | `web/components/ModelCorpusPage.tsx`（及可选导出纯函数，放 `lib/` 保持纯函数）；前端测试/e2e 断言 | 正面缓解「法文 → Lean 模型」语义 gap：法学审阅者能直接核对「上游把条文里的哪个要件变成了哪个参数、方向反没反」，而不用去 GitHub 搜 Lean 源码 | **P0 · S/M** | 原文展示继续遵守铁律：只展示锁定语料逐字原文；非逐字 `quote` 仍标 `quoteVerbatim: false` 不作原文展示 |
+| **B3** | Catala 的律师可读文学编程对照（让法学专家看原文与代码对应，不用读代码） | 做**「法条原文 ↔ 参数要件 ↔ 试算结论」对照审阅卡/导出单**：在模型详情页并排展示锁定语料原文（标 `quoteVerbatim` 与来源文件哈希）、参数名/类型/单位与 `externalFacts`/`assumptions` 原文、上游 `conclusion` 与 `scopeNote`、以及本次填入的参数和实算结果，支持一键复制 Markdown 审阅单 | `web/components/ModelCorpusPage.tsx`（及可选导出纯函数，放 `lib/` 保持纯函数）；前端测试/e2e 断言 | 正面缓解「法文 → Lean 模型」语义 gap：法学审阅者能直接核对「上游把条文里的哪个要件变成了哪个参数、方向反没反」，而不用去 GitHub 搜 Lean 源码 | **P0 · S/M** | 原文展示继续遵守铁律：只展示锁定语料逐字原文；非逐字 `quote` 仍标 `quoteVerbatim: false` 不作原文展示 |
 
 ### 9.2 第二批候选（中等投入，等对第一批或外部场景有需求后再做）
 

@@ -244,64 +244,64 @@
 - [x] 确认打包技术选型规则（先限时 PoC 对比 Bun `--compile` 与 Node SEA，通过标准不满足则走内置 Node 运行时的便携包兜底，用户免装 Node 安装体验不变）（Q4）
 
 ### 阶段 1：分层与数据瘦身
-- [ ] 定义 `ResourceSource` 端口（`readJson`/`readBytes`）并实现 `LocalFsSource`、`BrowserFetchSource`、`CachedHttpSource`（含 SHA-256 校验与 `--offline`）
-- [ ] 实现共享 `WasmModelBridge` / `WasmLogicEval` 与共享语料 resolver，消除 CLI/Web 重复分包加载代码（LRU 上限一致）
-- [ ] 构建脚本输出精简 `models-index.json`（≤8MB），实现基于索引 + `spec-packs` 的统一查询桥并用于 Web 与 CLI（确保 `spec-packs` 含 `conclusion`/`scopeNote`/`externalFacts`/`externalFactsArr`/`assumptions` 完整原文与 `params`/`result`，不含 `factHint`）
-- [ ] `build-model-data.mjs` 将 `manifest.json`/`catalog.json`/`verification-vectors.json`/`precompute-*` 输出到独立 `qa-data` 目录
-- [ ] 打包脚本 / Release 压缩包结构调整（运行时资源与 `qa-data` 分层）
-- [ ] 更新 `fetch-artifacts.mjs`（默认运行资源，`--include-qa` 拉全量供 CI/`verify`）及 `pages.yml`（Pages 只取运行资源）
-- [ ] 更新 `scripts/prepare-vendor.mjs`、`scripts/verify.mjs`（含 `dist-web` 不含胖清单/测试数据的反向断言）、`scripts/check-wasm-native.mjs`、`scripts/smoke-bridge.mjs`、`scripts/build-wasm.mjs`、`scripts/gen-demo-stories.mjs`、`scripts/sync-upstream.mjs` 中的路径引用
-- [ ] 处理 `StaticRunner` / `precompute` 模式与 `cli/sandbox.mjs`：限定为显式开发模式或干净退役（同步类型、CLI 参数与文档）
-- [ ] 更新 `tests/unit/static-runner-spec.test.mjs` 与 `tests/unit/selfcheck.test.mjs` 等直读胖清单/向量的单测路径，新增「`listModels`/`getModelSpec` 网络请求只命中精简索引和对应 spec-pack」单测
-- [ ] 实测 `dist-web` 体积与网络请求清单（无 >10MB 的索引类 JSON）；本地跑 `npm run verify` 与 `npm run test:e2e` 全绿
+- [x] 定义 `ResourceSource` 端口（`readJson`/`readBytes`）并实现 `LocalFsSource`、`BrowserFetchSource`、`CachedHttpSource`（含 SHA-256 校验与 `--offline`）
+- [x] 实现共享 `WasmModelBridge` / `WasmLogicEval` 与共享语料 resolver，消除 CLI/Web 重复分包加载代码（LRU 上限一致）
+- [x] 构建脚本输出精简 `models-index.json`（≤8MB），实现基于索引 + `spec-packs` 的统一查询桥并用于 Web 与 CLI（确保 `spec-packs` 含 `conclusion`/`scopeNote`/`externalFacts`/`externalFactsArr`/`assumptions` 完整原文与 `params`/`result`，不含 `factHint`）
+- [x] `build-model-data.mjs` 将 `manifest.json`/`catalog.json`/`verification-vectors.json`/`precompute-*` 输出到独立 `qa-data` 目录
+- [x] 打包脚本 / Release 压缩包结构调整（运行时资源与 `qa-data` 分层）
+- [x] 更新 `fetch-artifacts.mjs`（默认运行资源，`--include-qa` 拉全量供 CI/`verify`）及 `pages.yml`（Pages 只取运行资源）
+- [x] 更新 `scripts/prepare-vendor.mjs`、`scripts/verify.mjs`（含 `dist-web` 不含胖清单/测试数据的反向断言）、`scripts/check-wasm-native.mjs`、`scripts/smoke-bridge.mjs`、`scripts/build-wasm.mjs`、`scripts/gen-demo-stories.mjs`、`scripts/sync-upstream.mjs` 中的路径引用
+- [x] 处理 `StaticRunner` / `precompute` 模式与 `cli/sandbox.mjs`：限定为显式开发模式或干净退役（同步类型、CLI 参数与文档）
+- [x] 更新 `tests/unit/static-runner-spec.test.mjs` 与 `tests/unit/selfcheck.test.mjs` 等直读胖清单/向量的单测路径，新增「`listModels`/`getModelSpec` 网络请求只命中精简索引和对应 spec-pack」单测
+- [x] 实测 `dist-web` 体积与网络请求清单（无 >10MB 的索引类 JSON）；本地跑 `npm run verify` 与 `npm run test:e2e` 全绿
 
 ### 阶段 2：参数说明原文（去 `factHint`、补 `assumptions`）+ B4 报告指纹 + 人类接口（方案 A）
-- [ ] `BridgeMeta.lean` 移除 `factHint` 生成（`paramSpecJson`/`extractOneModel`），`metaJsonOfModel` 与模型 JSON 补 `assumptions` 与 `externalFactsArr` 数组；`types.ts` 同步（去掉 `factHint`，加新数组类型）
-- [ ] 清理 `cli/mcp-server.mjs` 描述与 `skills/legal-verifier/SKILL.md`、`docs/bridge-mapping.md`、`docs/STATUS.md`、`docs/competitive-analysis.md` 中的 `factHint` 引用；`SKILL.md` 改为引导读完整原文数组与字段类型
-- [ ] 重跑 `npm run build:models` 与 `build:wasm` 确认 24,503 `supported:true` 不回退，`spec-packs` 含完整说明数组，`getModelSpec` 与 `legal_get_model_spec` 原样返回
-- [ ] 实现 B4 `reproducibility` 与 `reportHash`：`lib/selfcheck/sha256.ts` 纯同步 SHA-256 + `canonicalJson`（无 `node:crypto`）、`types.ts`/`engine.ts`/`diagnostic.ts` 接入（哈希载荷不含 `textDiagnostic`/`reportHash` 防循环），单测与 `node:crypto` 对拍、同输入两次一致/改参变哈希、`assertConsistency` 更新通过
-- [ ] 第④关 `help` 与审阅说明补「卷宗原话核对仅确认文字在卷宗出现、不等于事实证明」文案（保持既有单测包含断言通过）；不加 `evidenceType`/`executionStatus` 字段
-- [ ] 新建 `ParamValueInput.tsx` 递归控件覆盖全部 `ParamKind`（含 `allowedNumbers` 下拉、`fun-table` 键值表单、`fn-expr` 预设公式下拉 + 折叠 JSON）
-- [ ] `ModelCorpusPage.tsx` 默认用中文表单替换裸文本试算框（保留折叠 JSON 预览），接入 schema 错误内联提示，删除 `{p.factHint && ...}` 并在表单上方展示 `conclusion`/`externalFacts`/`assumptions`/`scopeNote` 四段原文
-- [ ] 新增人类审阅报告卡：展示锁定法条原文（标 `quoteVerbatim`/`quoteSourceFile`）、说明原文与参数填入值、模型实算结论、`reportHash` 与版本信息；支持复制 Markdown 与打印样式
-- [ ] 更新受影响 e2e 选择器，新增「纯中文控件完成模型试算与结论翻转 + 四段原文可见 + 审阅单与指纹展示 + spec 无 `factHint` 含 `assumptions`」测试（不 skip）
-- [ ] 跑 `npm run verify` 与 `npm run test:e2e` 全绿
+- [x] `BridgeMeta.lean` 移除 `factHint` 生成（`paramSpecJson`/`extractOneModel`），`metaJsonOfModel` 与模型 JSON 补 `assumptions` 与 `externalFactsArr` 数组；`types.ts` 同步（去掉 `factHint`，加新数组类型）
+- [x] 清理 `cli/mcp-server.mjs` 描述与 `skills/legal-verifier/SKILL.md`、`docs/bridge-mapping.md`、`docs/STATUS.md`、`docs/competitive-analysis.md` 中的 `factHint` 引用；`SKILL.md` 改为引导读完整原文数组与字段类型
+- [x] 重跑 `npm run build:models` 与 `build:wasm` 确认 24,503 `supported:true` 不回退，`spec-packs` 含完整说明数组，`getModelSpec` 与 `legal_get_model_spec` 原样返回
+- [x] 实现 B4 `reproducibility` 与 `reportHash`：`lib/selfcheck/sha256.ts` 纯同步 SHA-256 + `canonicalJson`（无 `node:crypto`）、`types.ts`/`engine.ts`/`diagnostic.ts` 接入（哈希载荷不含 `textDiagnostic`/`reportHash` 防循环），单测与 `node:crypto` 对拍、同输入两次一致/改参变哈希、`assertConsistency` 更新通过
+- [x] 第④关 `help` 与审阅说明补「卷宗原话核对仅确认文字在卷宗出现、不等于事实证明」文案（保持既有单测包含断言通过）；不加 `evidenceType`/`executionStatus` 字段
+- [x] 新建 `ParamValueInput.tsx` 递归控件覆盖全部 `ParamKind`（含 `allowedNumbers` 下拉、`fun-table` 键值表单、`fn-expr` 预设公式下拉 + 折叠 JSON）
+- [x] `ModelCorpusPage.tsx` 默认用中文表单替换裸文本试算框（保留折叠 JSON 预览），接入 schema 错误内联提示，删除 `{p.factHint && ...}` 并在表单上方展示 `conclusion`/`externalFacts`/`assumptions`/`scopeNote` 四段原文
+- [x] 新增人类审阅报告卡：展示锁定法条原文（标 `quoteVerbatim`/`quoteSourceFile`）、说明原文与参数填入值、模型实算结论、`reportHash` 与版本信息；支持复制 Markdown 与打印样式
+- [x] 更新受影响 e2e 选择器，新增「纯中文控件完成模型试算与结论翻转 + 四段原文可见 + 审阅单与指纹展示 + spec 无 `factHint` 含 `assumptions`」测试（不 skip）
+- [x] 跑 `npm run verify` 与 `npm run test:e2e` 全绿
 
 ### 阶段 2b：可视化逻辑搭建器
-- [ ] 编写纯函数图模块（`graphToLogicAst` 对齐 `evalLogic` 的 `var`/`lit`/`and`/`or`/`not`/`implies` 与 `extractOneField` 的 `extract`、DAG 环检测、端口类型与元数校验、拓扑分层布局、画布 JSON 导入校验），补齐 `node:test` 单测
-- [ ] 实现 `LogicBuilderPage.tsx` 并接入导航：三类节点增删、参数编辑复用 `ParamValueInput`、点击/下拉连线、自动排版、SVG 连线，不新增重型图形库依赖
-- [ ] 节点角标与根结论 100% 调 `logicEval`（纯 Lean `evalLogic`）得出，模型值来自 `ModelBridge.run` WASM 原版模型；运行报错与 `logicEval` 错误如实中文展示，TS 不算逻辑真值
-- [ ] 内置 2 个虚构案情预置组合模板（断言使用真实存在且三值可解析的模型 id）；实现复制 Markdown 组合审阅单、打印、导出/导入画布 JSON、复制 logic AST JSON
-- [ ] 新增不 skip 的 Playwright e2e（预置加载 → Lean 角标与根结论断言 → 改参数/常量结论翻转 → 导出文本断言 → 成环连线被拒绝）；`npm run verify` 与 `npm run test:e2e` 全绿
+- [x] 编写纯函数图模块（`graphToLogicAst` 对齐 `evalLogic` 的 `var`/`lit`/`and`/`or`/`not`/`implies` 与 `extractOneField` 的 `extract`、DAG 环检测、端口类型与元数校验、拓扑分层布局、画布 JSON 导入校验），补齐 `node:test` 单测
+- [x] 实现 `LogicBuilderPage.tsx` 并接入导航：三类节点增删、参数编辑复用 `ParamValueInput`、点击/下拉连线、自动排版、SVG 连线，不新增重型图形库依赖
+- [x] 节点角标与根结论 100% 调 `logicEval`（纯 Lean `evalLogic`）得出，模型值来自 `ModelBridge.run` WASM 原版模型；运行报错与 `logicEval` 错误如实中文展示，TS 不算逻辑真值
+- [x] 内置 2 个虚构案情预置组合模板（断言使用真实存在且三值可解析的模型 id）；实现复制 Markdown 组合审阅单、打印、导出/导入画布 JSON、复制 logic AST JSON
+- [x] 新增不 skip 的 Playwright e2e（预置加载 → Lean 角标与根结论断言 → 改参数/常量结论翻转 → 导出文本断言 → 成环连线被拒绝）；`npm run verify` 与 `npm run test:e2e` 全绿
 
 ### 阶段 3：单可执行程序（或便携包兜底）与两种资源模式
-- [ ] 用 esbuild 将 CLI/MCP 入口打为纯 JS bundle（去除运行时 TS strip 与多文件相对 import）
-- [ ] WASM 实例化统一支持从 `ResourceSource` 字节加载（`wasmBinary` 或缓存 glue 方案由 PoC 结果定）
-- [ ] 限时 PoC 对比 Bun `--compile` 与 Node SEA，记录 4 项硬指标（干净环境 CLI/MCP 真跑、WASM 加载、官方 SDK stdio 握手、体积与冷启动）并选定路线（不满足则走回退渠道）
-- [ ] 编写可执行构建脚本：优先本机构建出单文件 `sizhi`；若 PoC 判定两种单文件方案均跑不通 WASM，则产出内置 Node 运行时的便携包（启动器同名 `sizhi`），附 PoC 实测数据并在 PR 与文档说明
-- [ ] 实现 `CachedHttpSource` 磁盘缓存目录结构（按 commit 分目录）、原子写入、`--offline` 开关与中文错误提示
-- [ ] 编写全量离线包打包脚本（可执行 + 全量 WASM + 参数/语料资源 + `skill/` + `LICENSE` + `THIRD_PARTY_NOTICES.md`）与小首包打包脚本
-- [ ] 编写 GitHub Actions 三平台二进制构建矩阵配置
-- [ ] 本机实测：`env -i PATH=/usr/bin:/bin` 下 CLI pass/reject 退出码、官方 MCP Client stdio 握手与 4 工具调用；干净缓存按需下载→断网复跑；全量离线包 `--offline` 全流程
+- [x] 用 esbuild 将 CLI/MCP 入口打为纯 JS bundle（去除运行时 TS strip 与多文件相对 import）
+- [x] WASM 实例化统一支持从 `ResourceSource` 字节加载（`wasmBinary` 或缓存 glue 方案由 PoC 结果定）
+- [x] 限时 PoC 对比 Bun `--compile` 与 Node SEA，记录 4 项硬指标（干净环境 CLI/MCP 真跑、WASM 加载、官方 SDK stdio 握手、体积与冷启动）并选定路线（不满足则走回退渠道）
+- [x] 编写可执行构建脚本：优先本机构建出单文件 `sizhi`；若 PoC 判定两种单文件方案均跑不通 WASM，则产出内置 Node 运行时的便携包（启动器同名 `sizhi`），附 PoC 实测数据并在 PR 与文档说明
+- [x] 实现 `CachedHttpSource` 磁盘缓存目录结构（按 commit 分目录）、原子写入、`--offline` 开关与中文错误提示
+- [x] 编写全量离线包打包脚本（可执行 + 全量 WASM + 参数/语料资源 + `skill/` + `LICENSE` + `THIRD_PARTY_NOTICES.md`）与小首包打包脚本
+- [x] 编写 GitHub Actions 三平台二进制构建矩阵配置
+- [x] 本机实测：`env -i PATH=/usr/bin:/bin` 下 CLI pass/reject 退出码、官方 MCP Client stdio 握手与 4 工具调用；干净缓存按需下载→断网复跑；全量离线包 `--offline` 全流程
 
 ### 阶段 4：`install` 与 `serve`
-- [ ] 核实目标 Agent 官方 MCP 配置路径与 skills 目录规范（实施时查官方文档，支持 `--config`/环境变量覆盖用于测试）
-- [ ] 实现 `sizhi install`（备份、合并、幂等、写绝对路径 command）与 `sizhi uninstall`（精准卸载/还原）
-- [ ] 在临时伪造 HOME/配置目录写单测覆盖备份、保留他人 MCP、重复执行、卸载还原、非法 JSON 拒绝写入
-- [ ] 实现 `sizhi serve`：静态伺服同一份 `dist-web` + 本地 HTTP JSON API + MCP Streamable HTTP（用官方 SDK Transport）+ 回环绑定与 token 鉴权
-- [ ] 测试 `serve`：无 token 401/403、官方 MCP Streamable HTTP Client 调通 `legal_selfcheck`（rejected 非错误）、Playwright 在 `serve` 页面完成中文表单试算与自证
-- [ ] 提供 `install.sh` / `install.ps1`（含 SHA-256 校验与 `--setup-agent` 选项）与桌面安装器打包配置（记录各安装器实际构建与实机验证范围）
-- [ ] 跑 `npm run verify` 与 `npm run test:e2e` 全绿
+- [x] 核实目标 Agent 官方 MCP 配置路径与 skills 目录规范（实施时查官方文档，支持 `--config`/环境变量覆盖用于测试）
+- [x] 实现 `sizhi install`（备份、合并、幂等、写绝对路径 command）与 `sizhi uninstall`（精准卸载/还原）
+- [x] 在临时伪造 HOME/配置目录写单测覆盖备份、保留他人 MCP、重复执行、卸载还原、非法 JSON 拒绝写入
+- [x] 实现 `sizhi serve`：静态伺服同一份 `dist-web` + 本地 HTTP JSON API + MCP Streamable HTTP（用官方 SDK Transport）+ 回环绑定与 token 鉴权
+- [x] 测试 `serve`：无 token 401/403、官方 MCP Streamable HTTP Client 调通 `legal_selfcheck`（rejected 非错误）、Playwright 在 `serve` 页面完成中文表单试算与自证
+- [x] 提供 `install.sh` / `install.ps1`（含 SHA-256 校验与 `--setup-agent` 选项）与桌面安装器打包配置（记录各安装器实际构建与实机验证范围）
+- [x] 跑 `npm run verify` 与 `npm run test:e2e` 全绿
 
 ### 阶段 5：CDN 模式 Skill、演示门面与最终验收
-- [ ] 提供静态资源基 URL 直接驱动的轻量客户端入口（本地/内存缓存可配），不依赖本地 `public/` 目录存在
-- [ ] 在无本地资源的干净临时目录下，用只含运行时资源的静态 HTTP 服务实测 CDN 模式搜索/取 spec/`run`/`selfcheck` pass+rejected/引文核验全通
-- [ ] 更新 `skills/legal-verifier/SKILL.md`：写清 MCP 本地、CDN 沙箱直用公网 WASM、人类网页三条路径及示例；补「常见打回原因 → 对应改法」速查表（按引擎真实 reason/help 核对编写）与第④关原话核对不等于事实证明的提醒
-- [ ] 打磨公网 Pages 演示门面文案、下载/安装命令一键复制卡片（不加自由中文自动断案框）
-- [ ] 同步 `AGENTS.md`（分层、运行时 vs `qa-data` 目录、新命令、`install`/`serve` 安全约定）、`README.md`、`docs/STATUS.md`
-- [ ] 全量执行 `npm run verify`（退出码 0）与 `npm run test:e2e`（全过、含新增用例、无新增跳过）
-- [ ] 红线终查：submodule 干净且 commit 匹配、`LICENSE` 无改动、隐私全历史零命中、`lib/` 无 Node/Web 依赖、大 JSON/`.wasm`/二进制未入 git、`git status` 无遗留临时产物
-- [ ] 确认开工基线 commit 已建在 `feat/product-architecture-upgrade`（显式 add，未含大 JSON/`.wasm`/`.cache`/submodule 改动），本轮改动分阶段本地 commit 完成且工作区干净（或只剩明确忽略的构建产物）
-- [ ] 推送前再次运行 `npm run privacy:check`（含全历史）并确认 PR 文案无本机绝对路径/内网 IP/密钥
+- [x] 提供静态资源基 URL 直接驱动的轻量客户端入口（本地/内存缓存可配），不依赖本地 `public/` 目录存在
+- [x] 在无本地资源的干净临时目录下，用只含运行时资源的静态 HTTP 服务实测 CDN 模式搜索/取 spec/`run`/`selfcheck` pass+rejected/引文核验全通
+- [x] 更新 `skills/legal-verifier/SKILL.md`：写清 MCP 本地、CDN 沙箱直用公网 WASM、人类网页三条路径及示例；补「常见打回原因 → 对应改法」速查表（按引擎真实 reason/help 核对编写）与第④关原话核对不等于事实证明的提醒
+- [x] 打磨公网 Pages 演示门面文案、下载/安装命令一键复制卡片（不加自由中文自动断案框）
+- [x] 同步 `AGENTS.md`（分层、运行时 vs `qa-data` 目录、新命令、`install`/`serve` 安全约定）、`README.md`、`docs/STATUS.md`
+- [x] 全量执行 `npm run verify`（退出码 0）与 `npm run test:e2e`（全过、含新增用例、无新增跳过）
+- [x] 红线终查：submodule 干净且 commit 匹配、`LICENSE` 无改动、隐私全历史零命中、`lib/` 无 Node/Web 依赖、大 JSON/`.wasm`/二进制未入 git、`git status` 无遗留临时产物
+- [x] 确认开工基线 commit 已建在 `feat/product-architecture-upgrade`（显式 add，未含大 JSON/`.wasm`/`.cache`/submodule 改动），本轮改动分阶段本地 commit 完成且工作区干净（或只剩明确忽略的构建产物）
+- [x] 推送前再次运行 `npm run privacy:check`（含全历史）并确认 PR 文案无本机绝对路径/内网 IP/密钥
 - [ ] 执行已获授权交付：`git push -u origin feat/product-architecture-upgrade` 到公开仓 `King-ty/sizhi`，`gh pr create --base main` 开 **1 个 PR**（只开不合）
 - [ ] 向用户汇报分支名、PR 链接、CI 运行状态链接与本地验收证据；**停止在合并前**——不 merge PR、不发 Release、不改 `config/artifacts.json`、不触发 Pages 部署（这些须用户另行授权）

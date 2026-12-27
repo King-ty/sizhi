@@ -61,7 +61,8 @@
 | `kind` | 映射类别标识（决定 JSON 格式，见下表全量枚举） |
 | `typeLabel` | 展示用类型标签（如 `Nat`、`FactStatus`、枚举短名等） |
 | `unit` | 数值单位提示（`day`/`workday`/`hour`/`month`/`yuan`/`fen`/`none`），由字段名/法条引文关键词推断 |
-| `factHint` | 当模型 `externalFacts` 条数与顶层 JSON 参数个数一致时，按位置附上的中文外部事实说明（否则留空不硬配） |
+
+模型级上游说明原文统一放在 `ModelSpec` 顶层（网页表单上方与 `legal_get_model_spec` 均完整返回）：`conclusion`（结论口径）、`scopeNote`（适用范围）、`externalFacts`（需认定事实拼接文本）与 `externalFactsArr`（原始字符串数组）、`assumptions`（建模约定字符串数组）。参数名 `name` 为位置名 `p0/p1`；说明文字为模型级原文，不拆句、不按顿号切分贴到单个参数上。
 
 ---
 

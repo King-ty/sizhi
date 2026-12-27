@@ -16,9 +16,12 @@
    - 测试、演示故事与示例中的草案与案情数据全部虚构。
 5. **架构分层**：
    - `lib/ir`、`lib/collide`、`lib/verify`（引文核对等纯函数工具）、`lib/selfcheck` 是纯函数核心层，严禁 import `web/`、Node 内置模块（如 `node:fs`）、浏览器全局 API 或上游文件路径；语料文本包与 `corpusResolver` 通过参数注入，模型执行通过 `ModelBridge` 接口注入，公式求值通过 `LogicEvalFn` 注入；
-   - Node 专属运行适配集中在 `cli/node-runtime.mjs`（供 `cli/verify.mjs` 与 `cli/mcp-server.mjs` 共用）；MCP 官方 SDK 与 `zod` 只准出现在 `cli/` 侧，不得 import 进 `lib/` 或 `web/`；
-   - 页面与核心逻辑访问上游模型只能经过 `lib/bridge/` 的 `ModelBridge` 接口；WASM 分包（`public/wasm/wasm-packs.json`）加载与路由在 `web/wasm-loader.ts` 与 `cli/node-runtime.mjs` 适配；
+   - 五层依赖方向：L4 宿主（`web/` React、`cli/` CLI/MCP/serve）→ L3 用例编排（`lib/app/`）与 `lib/selfcheck/` 等流程 → L2 纯函数端口与模型桥接口（`lib/bridge/`）→ L1 适配器（`adapters/`，其中共享文件 `adapters/*.ts` 非 `node-` 前缀者也不得 import `node:*`，Node 专属源与磁盘缓存放 `adapters/node-*.ts`）→ L0 Lean/WASM 计算产物；禁止反向依赖（单测 `tests/unit/architecture.test.mjs` 自动把关）；
+   - Node 宿主组装与共享运行时集中在 `cli/node-runtime.mjs`（供 `cli/verify.mjs`、`cli/sizhi.mjs`、`cli/mcp-server.mjs` 与 `cli/serve.mjs` 共用）；MCP 官方 SDK 与 `zod` 只准出现在 `cli/` 侧，不得 import 进 `lib/`、`adapters/` 共享文件或 `web/`；
+   - 页面与核心逻辑访问上游模型只能经过 `lib/bridge/` 的 `ModelBridge` 接口，且默认自证/试算/搭建器运行**只走 `adapters/wasm-model-bridge.ts` 的共享 `WasmModelBridge`**（通过 `ResourceSource` 取 `.wasm` 字节传 `wasmBinary` 实例化，LRU 缓存上限统一 8，公式走包 0 `logic_eval_c`）；`web/wasm-loader.ts` 与 `cli/node-runtime.mjs` 只是组装 `ResourceSource` 与 glue 加载方式的薄适配层，不再维护各自重复的分包加载循环；原生 `bridge_native` 仅用于 CI/开发对拍（`getNodeBridge('native')`）与显式开发选项，不作为默认运行时；
    - 只有 `bridge/lean/` 与 `scripts/build-*.mjs` 内的构建期代码可以直接接触上游 Lean 模块与元编程；`BridgeMeta.lean` 元编程只用于签名解析、类型描述与递归 JSON 编解码 wrapper 生成（含枚举/多分支/带参类型/Subtype 合法值筛选/证明与依赖字段自动生成/有限真值表与 `fn-expr` 公式 DSL 函数参数/返回值函数参数外提与 Prop 命题编译为纯 Lean `FactStatus` 模板源码生成，外加失败子批二分隔离重生成辅助接口），全部映射类别与 DSL 语义详见 [`docs/bridge-mapping.md`](docs/bridge-mapping.md)；`BridgeRuntime.lean` 只用 prelude/基础类型不引入 `Lean` 元编程依赖。dispatch 根表（原生 `GeneratedWrappers` 与各 WASM `PackRoot`）必须按与 Lean `String` `<` 一致的码元顺序排序（禁止用 `localeCompare`），保证二分查找不漏链。
+   - **运行资源与 `qa-data` 分离**：`build:models` 把运行时资源写到 `public/model-data/`（只含精简 `models-index.json` ≤8MB、含完整参数与模型说明原文数组的 `spec-packs/`、锁定语料 `corpus-*`、`resource-hashes.json` 哈希清单），把 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json` 写到独立 `qa-data/`（gitignore，仅 CI/验收脚本与显式开发者 `precompute` 模式读取）；`dist-web`、小首包与全量离线包严禁包含这些 `qa-data` 文件（`verify.mjs` 与打包脚本反向断言）。运行时模型查询只走 `IndexModelBridge`（`listModels` 只读 `models-index.json`，`getModelSpec` 按需读对应 `spec-pack`），严禁默认路径回退读取胖 `manifest.json`/`catalog.json` 或预计算表。
+   - **参数说明与逻辑搭建诚实**：参数 `name` 保持 `p0`/`p1` 位置名；上游模型说明是模型级原文（`conclusion`、`scopeNote`、`externalFacts`/`externalFactsArr`、`assumptions`），在 `ModelSpec`、表单上方、`getModelSpec` 与 `legal_get_model_spec` 完整返回，**严禁拆句/按顿号切分贴到单个参数或恢复旧的逐参数位置硬贴字段**。可视化搭建器（`lib/logic-builder/` + `web/components/LogicBuilderPage.tsx`）图转 `evalLogic` JSON AST（`var`/`lit`/`and`/`or`/`not`/`implies` 与 `extract`），模型值只来自 `ModelBridge.run`，所有逻辑节点角标与根总结论只调 `logicEval`（纯 Lean `evalLogic`），TS 严禁自行计算 `and/or/not/implies` 真值，必须拦截成环与非法端口连接；搭建器试算不得冒充 `selfcheck` 论据包 `pass`。
 6. **论据自证诚实契约与抗刷绿红线**：
    - `SelfCheckReport.overall` 只有 `'pass'` 与 `'rejected'` 两态（网页文案为「验证通过」「打回重写」），**禁止 `partial` 模糊结论态**；
    - 四项硬指标任一不符即 `rejected` 且每项给中文 `reason` 与可执行 `help`：① 每条论据原版模型真算输出与 `expectedResult`/`expectedConclusion` 一致（`logic` 代入只使用模型实算值）；② `logic` 由 Lean 求值结果 `== conclusion` 且不得为 `undetermined`；③ `quotes` 逐字命中锁定语料且法名/条号/版次一致；④ 非 `undetermined`/`null` 参数的证据摘录在卷宗原文去空白逐字存在（≥6 字），数值参数的值出现在摘录数字（含中文数字解析）中。参数显式填 `undetermined`/`null` 豁免原话要求并进入消元；
@@ -26,14 +29,19 @@
    - 严禁 `CLAIM_KEYWORDS` 或任何「数关键词句子假装理解中文定结论」的逻辑；旧的 `verifyClaim`/`verifyAgentAnswer` 与 MCP `legal_verify_answer_text` 已移除，不得恢复；
    - MCP `legal_selfcheck` 遇 `rejected` 必须作为正常结果返回（不标 `isError`），只有请求格式/schema 非法或运行异常才标 `isError`；CLI `selfcheck` 对应退出码 `1`（rejected）与 `2`（请求/运行错误），`0` 为 pass；
    - 核验器不做自动重试循环、不调用外部大模型 API；重试决策属于调用方 Agent。
+   - B4 复现字段与第④关口径：报告含只读 `reproducibility`（`upstreamCommit`、`corpusContentHash`、`modelOutputs`）与 `reportHash`（由 `lib/selfcheck/sha256.ts` 纯 TS 同步 SHA-256 对规范化载荷计算，载荷不得包含 `textDiagnostic` 或 `reportHash` 自身以防循环），只用于同版本同输入同实算结果的一致性核对；不擅自加 `evidenceType`/`executionStatus` 等改变报告结构的字段（`overall` 仍严格二态）。第④关 `help` 与审阅报告须写明「卷宗原话核对仅确认文字在卷宗出现，不等于事实已在法律上被证明为真」。
 7. **不操作上游与他人检出**：绝不修改用户主检出仓库；绝不执行 `git worktree prune`；不擅自改动 LICENSE 版权行。
 
 ## 本地验证命令
 
 - `npm ci`：安装锁定依赖；
-- `npm run fetch:artifacts`：下载 `config/artifacts.json` 锁定 Release 的预编译 WASM 与模型/语料数据（免登录，SHA-256 校验）；
+- `npm run fetch:artifacts`：下载 `config/artifacts.json` 锁定 Release 的预编译 WASM 与模型/语料数据（免登录，SHA-256 校验；兼容旧格式包自动转精简运行索引 + spec-packs，默认只装运行时资源，加 `-- --include-qa` 同时安装 `qa-data/` 供全量验收）；
 - `npm run build:models`：全库分批补编缺失上游 `.olean`/`.c`、分片元程序提取（支持断点续跑）、编译原生桥接可执行 `.cache/bridge/bin/bridge_native` 并生成模型目录与预计算/全语料分包（仅本地/CI 构建产物，不进 git）；
 - `EMSDK_ROOT=<emsdk目录> npm run build:wasm`：把可算模型编成按法律分组的懒加载 WASM 分包（复用 `.cache/wasm-build` 的 `libleanrt_wasm.a` 与带 `-DLEAN_EMSCRIPTEN` 编译缓存的 `libinit_wasm_leanems.a`；所有 Lean 生成的 `.c` 用 `emcc` 编译时必须带 `-DLEAN_EMSCRIPTEN`，否则 `LEAN_SCALAR_PTR_LITERAL` 在 32 位指针下截断标量字节；单包 >15MB 自动细分）并写 `wasm-packs.json`；
 - `npm run verify`：提交或交付前必跑的总检查（隐私工作区与全历史检查、`tsc --noEmit`、`oxlint --deny-warnings`、全部 `node:test` 单测、桥接与逐字引文冒烟、原生/WASM 全量向量对拍与 Lean 公式求值对拍、CLI 通过与打回示例、Vite 静态构建检查）；
-- `npm run test:e2e`：Playwright 浏览器端到端测试（独立端口 4185）；
+- `npm run test:e2e`：Playwright 浏览器端到端测试（独立端口 4185，含中文表单审阅卡、逻辑搭建器与 `serve` 本地服务用例）；
+- `npm run build:exe` / `npm run package:local`：esbuild 静态打包 JS bundle（含静态 `glueRegistry` 与内嵌 `SKILL.md`）并构建 Node SEA 单文件二进制、小首包与全量离线包（输出 `release-dist/` 与 `.cache/sizhi-packages/`，均 gitignore，严禁把二进制/大资源包提交进 git）；
+- `npm run verify:exe` / `npm run verify:cdn`：自动化实测打包二进制的干净无 Node 环境 CLI/stdio MCP/小首包 HTTP 按需缓存与篡改拒绝/`--offline` 复跑/全量离线包 `--offline`/`serve`/`install` 闭环，以及 Agent 免装 exe 远程客户端在干净目录下直用仅含运行时资源的静态 HTTP 源（磁盘缓存与纯内存模式）全流程；
+- `./sizhi` 统一命令：`mcp`（stdio MCP）、`install`/`uninstall`（Agent 配置自动备份合并/还原，测试必须传临时 `--config`/`--skill-dir` 或隔离 `homeDir`，严禁在测试中写真实用户主目录配置）、`serve`（仅绑回环 `127.0.0.1`/`localhost`/`::1`，`/api/*` 与 `/mcp` 强制 token 401 鉴权，rejected 返回正常非错误）、`remote`（远程客户端 CLI）；桌面 `.pkg`/Inno 配置只作发行配置提供，不作本地硬验收；
+- Git 提交与 PR 纪律：严禁 `git add -A`/`git add .`（一律显式 `git add -- <路径>`），二进制、`.wasm`、大 JSON、`release-dist/`、`.cache/` 永不入 git；推分支/开 PR 前必须过 `npm run privacy:check`，commit 与 PR 正文零本机个人绝对路径、内网 IP、令牌，演示案情全虚构；未经授权不得合并 PR、发 Release、改 `config/artifacts.json` 或触发 `pages.yml`。
 - `npm run privacy:check`：单独运行敏感信息扫描（工作区与历史）。
