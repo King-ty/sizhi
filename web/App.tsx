@@ -124,7 +124,7 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <h1>司直 Sizhi</h1>
-          <span className="subtitle">Agent 法律论据自证 · 规则对撞工作台</span>
+          <span className="subtitle">AI 回答验真 · 法律人审阅试算 · 规则对撞与逻辑搭建</span>
         </div>
         <nav className="nav-tabs" aria-label="主导航">
           <button type="button" className={tab === 'selfcheck' ? 'active' : ''} data-testid="nav-selfcheck" onClick={() => setTab('selfcheck')}>Agent 自证演示</button>

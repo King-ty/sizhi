@@ -1,6 +1,6 @@
 # 本地可执行程序打包、双资源模式与 CDN 实测记录
 
-> 记录范围：本轮产品形态与技术架构升级中「单文件可执行打包选型 PoC、小首包/全量离线包实测、`install`/`serve`、免装 exe CDN 模式」的实现与真实测试数据。所有数值为本机（macOS arm64）现场实测，未实测平台如实标注。
+> 记录范围：单文件可执行打包选型 PoC、小首包/全量离线包、`install`/`serve`、免装 exe CDN 模式的实现方式与真实测试数据。体积与测试数值来自 macOS arm64 现场实测；Linux x64 / Windows x64 由 CI 构建矩阵负责构建，未在对应实机逐一复测的地方均如实标注。
 
 ## 1. 单文件可执行路线对比 PoC（限时实测）
 
@@ -51,7 +51,8 @@
 
 `npm run verify:cdn`（已作为单测 `tests/unit/cdn-client.test.mjs` 纳入 `npm run verify`）在无任何本地 `public`/`resources` 的干净临时工作目录下指向只含运行时资源的静态 HTTP 服务实测通过：模型搜索、`getModelSpec`（参数名仍 `p0`）、`run`（35 日 `established`、15 日 `negated`）、`selfCheck`（`pass` 与 `rejected` 均正确、含 `reportHash`）、`verifyQuote`（合法引文过、篡改引文拒），磁盘模式与纯内存模式连续重跑 `.wasm` 下载数零增长，纯内存模式工作目录新增文件数为 **0**，全程 `qa-data`/胖清单/预计算/向量请求数为 **0**。
 
-## 5. 尚未执行的外部动作（须所有者另行授权）
+## 5. 公网资源同步与版本匹配说明
 
-- 未合并 PR、未发布新 Release、未修改 `config/artifacts.json`、未手动触发 `pages.yml`。
-- 因此公网 `https://king-ty.github.io/sizhi/` 当前线上资源仍是先前手动部署的版本；在新版 Release 产物与新版 Pages 部署经所有者授权上线前，外部小首包/远程客户端若直接指向该公网地址获取 `models-index.json` 会得到明确的 404 中文提示（fail-closed 不用旧格式硬凑）。本地验收已全部使用真实静态 HTTP 源完整验证通过。
+- 小首包二进制与 CDN 远程客户端默认把 `https://king-ty.github.io/sizhi/` 作为静态资源基 URL，可通过 `--base-url` 或环境变量 `SIZHI_BASE_URL` 指向任意镜像静态站。
+- 客户端要求资源站提供运行时目录结构：`model-data/models-index.json`、`model-data/spec-packs/`、`model-data/resource-hashes.json` 及对应的 `wasm/` 分包。若目标静态站尚未部署包含这些文件的新版 Pages，客户端会返回明确的中文 404 提示并 fail-closed，不会回退读取旧格式胖清单或预计算数据。
+- 公网端到端可用性取决于两件事同步完成：① GitHub Release 上存在与 `config/artifacts.json`（`releaseTag`/`assetName`/`sha256`）匹配的机器产物包；② 基于同一版本代码与运行时资源构建的 Pages 已部署上线。两者对齐后，小首包在线按需缓存、CDN 远程客户端与断网 `--offline` 复跑即可直接指向公网地址使用。
