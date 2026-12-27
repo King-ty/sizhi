@@ -37,6 +37,7 @@ export function domainForParam(p) {
     case 'option-int':
       return [null, 0, 1, 2, 5, 10, 20, 30, 35, 60, 100];
     case 'int':
+      if (Array.isArray(p.allowedNumbers) && p.allowedNumbers.length > 0) return p.allowedNumbers;
       if (p.leanType === 'Int') return [-10, -1, 0, 1, 2, 5, 10, 20, 35, 60, 100];
       return [0, 1, 2, 5, 10, 20, 30, 35, 60, 100];
     case 'string':
@@ -57,6 +58,7 @@ export function domainForParam(p) {
       return cartesian(items.map((x) => domainForParam(x)), 24);
     }
     case 'struct': {
+      if (Array.isArray(p.sampleDomain) && p.sampleDomain.length > 0) return p.sampleDomain.map((x) => structuredClone(x));
       const fs = Array.isArray(p.fields) ? p.fields : [];
       if (fs.length === 0) return [{}];
       const rows = cartesian(fs.map((f) => domainForParam(f)), 32);
@@ -77,6 +79,10 @@ export function domainForParam(p) {
       const cs = Array.isArray(p.cases) ? p.cases : [];
       const out = [];
       for (const c of cs) {
+        if (Array.isArray(c.sampleFields) && c.sampleFields.length > 0) {
+          for (const fObj of c.sampleFields) out.push({ tag: c.tag, fields: structuredClone(fObj) });
+          continue;
+        }
         const fs = Array.isArray(c.fields) ? c.fields : [];
         const rows = fs.length === 0 ? [[]] : cartesian(fs.map((f) => domainForParam(f)), 4);
         for (const vals of rows) {
@@ -113,6 +119,40 @@ export function domainForParam(p) {
         pushObj((i) => rDom[(i + shift) % rDom.length]);
       }
       return dedupeJsonList(variants);
+    }
+    case 'fn-expr': {
+      const retSpec = p.ret || { kind: 'tri' };
+      const argSchemas = Array.isArray(p.args) ? p.args : [];
+      const rDom = domainForParam(retSpec).filter((v) => v !== null && v !== undefined);
+      const out = [];
+      for (const v of rDom.slice(0, 4)) out.push({ op: 'lit', value: v });
+      const lit0 = out.length > 0 ? out[0] : { op: 'lit', value: 'established' };
+      const lit1 = out.length > 1 ? out[1] : lit0;
+      if (retSpec.kind === 'tri') {
+        out.push({ op: 'not', arg: { op: 'lit', value: 'established' } });
+        out.push({ op: 'and', args: [{ op: 'lit', value: 'established' }, { op: 'lit', value: 'negated' }] });
+        out.push({ op: 'or', args: [{ op: 'lit', value: 'negated' }, { op: 'lit', value: 'established' }] });
+        out.push({ op: 'if', cond: { op: 'lit', value: 'established' }, then: lit0, else: lit1 });
+      } else if (retSpec.kind === 'bool') {
+        out.push({ op: 'toBool', arg: { op: 'lit', value: 'established' } });
+        out.push({ op: 'toBool', arg: { op: 'lit', value: 'negated' } });
+      } else if (retSpec.kind === 'int' || retSpec.kind === 'fin') {
+        out.push({ op: 'add', args: [{ op: 'lit', value: 1 }, { op: 'lit', value: 2 }] });
+      }
+      const a0 = argSchemas[0];
+      if (a0 && (a0.kind === 'int' || a0.kind === 'fin' || a0.kind === 'option-int')) {
+        const cmpCond = { op: 'cmp', cmpOp: '<', args: [{ op: 'arg', index: 0 }, { op: 'lit', value: 10 }] };
+        if (retSpec.kind === 'tri') out.push({ op: 'if', cond: cmpCond, then: { op: 'lit', value: 'established' }, else: { op: 'lit', value: 'negated' } });
+        else if (retSpec.kind === 'bool') out.push({ op: 'toBool', arg: cmpCond });
+      }
+      const uniq = dedupeJsonList(out);
+      let pad = 0;
+      while (uniq.length < 8) {
+        uniq.push({ op: 'not', arg: { op: 'not', arg: lit0 } });
+        pad += 1;
+        if (pad > 5) break;
+      }
+      return uniq;
     }
     default:
       return [0, 1, 2];
@@ -250,9 +290,65 @@ function checkValueAgainstParam(p, v, path) {
       }
       return null;
     }
+    case 'fn-expr':
+      return validateDslJson(v, (p.args || []).length, [], path, err);
     default:
       return null;
   }
+}
+
+const DSL_OPS = new Set(['lit', 'arg', 'var', 'let', 'field', 'not', 'and', 'or', 'implies', 'cmp', 'if', 'add', 'sub', 'mul', 'div', 'toBool', 'toTri']);
+
+function validateDslJson(v, numArgs, bound, path, err) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.op !== 'string') return err('公式节点须为含 op 字符串的 JSON 对象');
+  if (!DSL_OPS.has(v.op)) return err(`未知公式算子: ${v.op}`);
+  const needExpr = (key) => validateDslJson(v[key], numArgs, bound, `${path}.${key}`, err);
+  switch (v.op) {
+    case 'lit': return 'value' in v ? null : err('lit 缺少 value');
+    case 'arg':
+      if (!Number.isInteger(v.index) || v.index < 0 || v.index >= numArgs) return err(`arg index 须为 0..${numArgs - 1}`);
+      return null;
+    case 'var':
+      return typeof v.name === 'string' && bound.includes(v.name) ? null : err(`未绑定变量: ${v.name}`);
+    case 'let': {
+      if (typeof v.name !== 'string' || !v.name) return err('let 缺少 name');
+      const e1 = needExpr('value');
+      if (e1) return e1;
+      return validateDslJson(v.body, numArgs, [v.name, ...bound], `${path}.body`, err);
+    }
+    case 'field':
+      if (typeof v.field !== 'string') return err('field 缺少字段名字符串');
+      return needExpr('arg');
+    case 'not': case 'toBool': case 'toTri':
+      return needExpr('arg');
+    case 'and': case 'or': case 'add': case 'sub': case 'mul': case 'div': {
+      if (!Array.isArray(v.args) || v.args.length === 0) return err(`${v.op} 需要非空 args 数组`);
+      for (let i = 0; i < v.args.length; i += 1) {
+        const e = validateDslJson(v.args[i], numArgs, bound, `${path}.args[${i}]`, err);
+        if (e) return e;
+      }
+      return null;
+    }
+    case 'implies':
+      return needExpr('a') || needExpr('b');
+    case 'cmp': {
+      if (!['==', '!=', '<', '<=', '>', '>='].includes(v.cmpOp)) return err('cmpOp 非法');
+      if (!Array.isArray(v.args) || v.args.length !== 2) return err('cmp 需要 2 个 args');
+      return needExpr0(v, numArgs, bound, path, err);
+    }
+    case 'if':
+      return needExpr('cond') || needExpr('then') || needExpr('else');
+    default:
+      return null;
+  }
+}
+
+function needExpr0(v, numArgs, bound, path, err) {
+  for (let i = 0; i < v.args.length; i += 1) {
+    const e = validateDslJson(v.args[i], numArgs, bound, `${path}.args[${i}]`, err);
+    if (e) return e;
+  }
+  return null;
 }
 
 export function validateArgsAgainstSchema(params, args) {

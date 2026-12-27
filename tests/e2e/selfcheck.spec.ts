@@ -124,12 +124,23 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     await expect(page.getByTestId('quote-check-banner')).toHaveText('打回重写');
     await expect(page.getByTestId('quote-expected-text')).not.toBeEmpty();
 
-    // Unsupported catalog model honest label (not faked original text, trial disabled with reason).
-    await page.getByTestId('lib-include-unsupported').check();
-    await page.getByTestId('lib-search').fill('');
-    await expect(page.locator('[data-testid="lib-model-item"][data-supported="false"]').first()).toBeVisible({ timeout: 20_000 });
-    const unsupportedCountBefore = await page.locator('[data-testid="lib-model-item"][data-supported="true"]').count();
-    expect(unsupportedCountBefore).toBeGreaterThan(0);
+    // Unsupported catalog toggle behavior (honest labels when present; empty false-set when 100% supported).
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const catalog = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public/model-data/catalog.json'), 'utf8'));
+    const hasUnsupported = (catalog.models || []).some((m: { supported?: boolean }) => m.supported === false);
+    if (hasUnsupported) {
+      await page.getByTestId('lib-include-unsupported').check();
+      await page.getByTestId('lib-search').fill('');
+      await expect(page.locator('[data-testid="lib-model-item"][data-supported="false"]').first()).toBeVisible({ timeout: 20_000 });
+      const supportedCountAfterToggle = await page.locator('[data-testid="lib-model-item"][data-supported="true"]').count();
+      expect(supportedCountAfterToggle).toBeGreaterThan(0);
+    } else {
+      await expect(page.getByTestId('lib-include-unsupported')).toBeChecked();
+      await page.getByTestId('lib-include-unsupported').uncheck();
+      await expect(page.locator('[data-testid="lib-model-item"][data-supported="false"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="lib-model-item"][data-supported="true"]').first()).toBeVisible({ timeout: 20_000 });
+    }
   });
 });
 
@@ -156,6 +167,43 @@ test('模型库：含 enum 枚举参数的可算模型可填枚举字符串并�
   await expect(page.getByTestId('param-enum-hint-0')).toBeVisible();
 
   await page.getByTestId('param-input-0').fill(enumValue);
+  await page.getByTestId('run-model-trial-btn').click();
+  await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 90_000 });
+});
+
+test('模型库：含 fn-expr JSON 公式参数的可算模型可在页面填入公式并用原版 WASM 真算成功', async ({ page }) => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const manifestPath = path.join(process.cwd(), 'public/model-data/manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const candidates = (manifest.models || []).filter((m: { supported?: boolean; params?: Array<{ kind?: string; ret?: { kind?: string } }>; result?: { kind?: string } }) =>
+    m.supported === true && Array.isArray(m.params) && m.params.some((p) => p.kind === 'fn-expr' && p.ret && (p.ret.kind === 'tri' || p.ret.kind === 'int' || p.ret.kind === 'bool')),
+  );
+  test.skip(candidates.length === 0, '当前产物尚无 fn-expr 模型');
+  const target = (candidates.find((m: { params?: Array<{ kind?: string }> }) => (m.params || []).length <= 3) || candidates[0]) as {
+    id: string;
+    params: Array<{ kind: string; ret?: { kind?: string; values?: string[] } }>;
+  };
+
+  await page.goto('/');
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await page.getByTestId('nav-library').click();
+  await page.getByTestId('lib-search').fill(target.id);
+  const item = page.locator(`[data-testid="lib-model-item"][data-model-id="${target.id}"]`);
+  await expect(item).toBeVisible({ timeout: 20_000 });
+  await item.click();
+  await expect(page.getByTestId('lib-model-id')).toHaveText(target.id);
+  await expect(page.getByTestId('lib-supported-tag')).toHaveText('可现场真算');
+
+  for (let i = 0; i < target.params.length; i += 1) {
+    const p = target.params[i] as { kind: string; ret?: { kind?: string; values?: string[] } };
+    if (p.kind === 'fn-expr') {
+      await expect(page.getByTestId(`param-funexpr-hint-${i}`)).toBeVisible();
+      const rk = p.ret && p.ret.kind;
+      const litVal = rk === 'tri' ? 'established' : rk === 'bool' ? true : 1;
+      await page.getByTestId(`param-input-${i}`).fill(JSON.stringify({ op: 'lit', value: litVal }));
+    }
+  }
   await page.getByTestId('run-model-trial-btn').click();
   await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 90_000 });
 });

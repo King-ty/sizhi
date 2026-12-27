@@ -17,11 +17,13 @@ export type ParamKind =
   | 'fin'
   | 'sum'
   | 'fun-table'
+  | 'fn-expr'
   | 'other';
 
 export interface AdtCaseSpec {
   tag: string;
   fields: ParamFieldSpec[];
+  sampleFields?: JsonValue[];
 }
 
 export interface ParamFieldSpec {
@@ -43,6 +45,9 @@ export interface ParamFieldSpec {
   right?: ParamFieldSpec;
   domainKeys?: string[];
   ret?: ParamFieldSpec;
+  args?: ParamFieldSpec[];
+  allowedNumbers?: number[];
+  sampleDomain?: JsonValue[];
 }
 
 export interface ParamSpec extends ParamFieldSpec {
@@ -78,6 +83,7 @@ export interface ResultSpec {
   items?: ResultSpec[];
   values?: string[];
   ret?: ResultSpec;
+  fromProp?: boolean;
 }
 
 export interface ModelSummary {

@@ -21,10 +21,10 @@
 - **完整 Agent 闭环**：查模型目录/spec → 组装论据包 → 自证被打回按 `help` 自主修正重试（验证器不做自动重试、不调外部大模型）→ 通过后向用户给准确回答并如实说明关键前提。详见 `skills/legal-verifier/SKILL.md`。
 
 模型覆盖口径：
-- 桥接扫描上游全库 `CnLaw` 与 `CnLawNational` 源码模块（非白名单、按 100 模块分片提取、支持断点续跑），用 Lean 元程序读取真实类型并自动生成 JSON 编解码与调用 wrapper：支持 `FactStatus`/`Bool`/`Nat`/`Int`/`String`/`Option`/`List`/元组/结构体、无参枚举（`enum` 字符串）、多分支带字段类型（`adt` `{tag,fields}`）、带类型参数结构体/归纳类型实例化、`Fin n`（`fin`）、`Sum`（`sum`）、`Subtype`（`subD`，Lean 端运行时判定自动生成证明）、`optParam` 默认参数；支持有限可枚举定义域函数参数完整真值表（`fun-table`，还原为真实 Lean 函数）与返回值中函数的参数外提（外提参数并入 `params` 末尾）；显式参数上限放宽至 32，隐式参数由 Lean 推断，0 参常量模型支持。
-- 模型自带 `quote` 是否逐字不再作为能否接入的条件，统一标 `quoteVerbatim`；给用户看的原文一律由全语料核验器查锁定语料。所有类型可转换模型必须通过通用 schema 样本与预计算组合的原生真跑才标 `supported: true`；wrapper 编译失败子批会自动二分隔离重生成，隔离仍失败的模型及样本运行报错的模型在目录标 `supported: false` 并写明具体原因，不靠跳过失败对拍样本凑数，也不硬转无限定义域函数等无法无损 JSON 表示的类型。
+- 桥接扫描上游全库 `CnLaw` 与 `CnLawNational` 源码模块（非白名单、按 100 模块分片提取、支持断点续跑），用 Lean 元程序读取真实类型并自动生成 JSON 编解码与调用 wrapper：支持 `FactStatus`/`Bool`/`Nat`/`Int`/`String`/`Option`/`List`/元组/结构体、无参枚举（`enum` 字符串）、多分支带字段类型（`adt` `{tag,fields}`）、带类型参数结构体/归纳类型实例化、`Fin n`（`fin`）、`Sum`（`sum`）、`Subtype`（筛出合法枚举/数值子集，运行时 `parseSub` 仍把关）、`optParam`/`autoParam` 默认参数剥离、证明字段自动生成（`checkPropWith` 携带提取期合成的显式 `Decidable` 实例）与依赖字段/顶层依赖分支打包；支持有限可枚举定义域函数真值表（`fun-table`）与无限定义域函数公式 DSL（`fn-expr`，纯 Lean `evalDsl` 求值还原真实 Lean 闭包）、返回值函数参数外提与字段点求值、`Prop` 命题输出判定为三值（`kind:"tri"`, `fromProp:true`）；参数总数上限 64（含外提参数），隐式参数由 Lean 推断，0 参常量模型支持。全部映射类别、DSL 算子语义、Prop 判定与样本合法域规则详见 [`docs/bridge-mapping.md`](docs/bridge-mapping.md)；同类规则即代码、法律形式化语言与 Agent 核验工具横向对比见 [`docs/competitive-analysis.md`](docs/competitive-analysis.md)。
+- 模型自带 `quote` 是否逐字不再作为能否接入的条件，统一标 `quoteVerbatim`；给用户看的原文一律由全语料核验器查锁定语料。所有类型可转换模型必须通过通用 schema 样本与预计算组合的原生真跑才标 `supported: true`；wrapper 编译失败子批会自动二分隔离重生成兜底，隔离仍失败或样本运行报错的模型会如实标 `supported: false` 并写明具体原因，不靠跳过失败对拍样本凑数。
 - 网页读取轻量摘要 `summary.json`（不含完整参数嵌套 schema），单个模型的完整 `params`/`result` 由 `StaticRunner` 按 `spec-packs/` 分包懒加载；`manifest.json` 保持完整模型清单供 Node 脚本、CLI/MCP 与对拍使用。
-- 当前构建实测可算模型规模与覆盖法律数以 `manifest.json` / `catalog.json` 为准（v0.3.0 构建实测可算模型 23,984 个、占全库 24,503 个公开 `LegalModel` 常量的 97.9%，覆盖 439 个法律 ID；其余 519 个暂不可算项均附具体原因，主要为无限定义域函数参数等不宜硬转 JSON 的类型）。法条逐字核对语料覆盖上游 428 个法律/规范实体、21,082 个语料 `.md` 文件。
+- 当前构建实测（上游锁定 `c1f95ab18…`，本轮原生 `build:models` 与映射提取实测）可算模型为 **24,503 个**、占全库扫描到的 24,503 个公开 `LegalModel` 常量的 **100%**（`catalog.json` 中 `supported:false` 数量为 **0**，wrapper 首轮编译失败批 0、隔离剔除 0，样本/预计算原生真跑排除 0；每模型 8 组 schema 样本共 196,024 条向量连同预计算组合在 `bridge_native` 上全部 `ok:true`），覆盖 **444** 个法律 ID。法条逐字核对语料覆盖上游 428 个法律/规范实体、21,082 个语料 `.md` 文件。
 
 ### 2. 草案对撞（立法预检演示）
 

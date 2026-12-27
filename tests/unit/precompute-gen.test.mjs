@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cartesian, generateInputCombinations } from '../../scripts/build-model-data.mjs';
-import { generateSchemaSamples, validateArgsAgainstSchema } from '../../scripts/schema-samples.mjs';
+import { generateSchemaSamples, validateArgsAgainstSchema, domainForParam } from '../../scripts/schema-samples.mjs';
 import { defaultArgForParam, parseRawParamInput } from '../../lib/bridge/param-defaults.ts';
 import { generateRootWrapperSource } from '../../scripts/build-model-data.mjs';
 
@@ -80,4 +80,68 @@ test('generateRootWrapperSource sorts ids by code-point order compatible with Le
   const expected = [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   assert.deepEqual(foundIds, expected, 'allTableArr 必须按与 Lean < 一致的码元顺序排列');
   for (let i = 1; i < foundIds.length; i += 1) assert.ok(foundIds[i - 1] < foundIds[i]);
+});
+
+test('fn-expr 公式函数参数样本合法且校验器拒绝非法公式', () => {
+  const params = [{
+    index: 0, kind: 'fn-expr', name: 'f', typeLabel: '(Nat → FactStatus)',
+    args: [{ name: 'arg', kind: 'int', typeLabel: 'Nat' }],
+    ret: { name: 'item', kind: 'tri', typeLabel: 'FactStatus' },
+  }];
+  const spec = { id: 'm_fnexpr', params };
+  const samples = generateSchemaSamples(spec, 8);
+  assert.ok(samples.length >= 5);
+  for (const sv of samples) {
+    assert.equal(validateArgsAgainstSchema(params, sv.args), null, `合法公式样本应通过：${JSON.stringify(sv.args)}`);
+  }
+  assert.match(validateArgsAgainstSchema(params, [{ op: 'unknown-op' }]), /未知公式算子/);
+  assert.match(validateArgsAgainstSchema(params, [{ op: 'arg', index: 5 }]), /arg index/);
+  assert.match(validateArgsAgainstSchema(params, [{ op: 'var', name: 'nobody' }]), /未绑定变量/);
+});
+
+test('带证明字段的 struct/adt 合法样本池（sampleDomain/sampleFields）被样本与组合共同优先采用', () => {
+  const sParams = [{
+    index: 0, kind: 'struct', name: 'p0', typeLabel: 'struct',
+    fields: [
+      { name: 'den', kind: 'int', leanType: 'Nat', typeLabel: 'Nat' },
+      { name: 'num', kind: 'int', leanType: 'Nat', typeLabel: 'Nat' },
+    ],
+    sampleDomain: [
+      { den: 1, num: 3 },
+      { den: 2, num: 5 },
+      { den: 4, num: 1 },
+    ],
+  }, {
+    index: 1, kind: 'adt', name: 'p1', typeLabel: 'U',
+    cases: [
+      { tag: 'okBranch', fields: [{ name: 'x', kind: 'int', leanType: 'Nat', typeLabel: 'Nat' }], sampleFields: [{ x: 7 }, { x: 9 }] },
+      { tag: 'freeBranch', fields: [{ name: 'y', kind: 'bool', typeLabel: 'Bool' }] },
+    ],
+  }];
+  const spec = { id: 'm_pool', params: sParams };
+  const poolA = domainForParam(sParams[0]);
+  assert.equal(poolA.length, 3, 'struct sampleDomain 直接作为参数值域');
+  for (const sv of generateSchemaSamples(spec, 8)) {
+    assert.equal(validateArgsAgainstSchema(sParams, sv.args), null);
+    assert.ok(sParams[0].sampleDomain.some((o) => o.den === sv.args[0].den && o.num === sv.args[0].num), 'struct 样本参数必须来自 sampleDomain');
+    if (sv.args[1].tag === 'okBranch') assert.ok(sv.args[1].fields.x === 7 || sv.args[1].fields.x === 9, 'okBranch 字段值必须来自 sampleFields');
+  }
+  const combos = generateInputCombinations(spec, 512, 32).combos;
+  assert.ok(combos.length > 0);
+  for (const row of combos) {
+    assert.equal(validateArgsAgainstSchema(sParams, row), null);
+    assert.ok(sParams[0].sampleDomain.some((o) => o.den === row[0].den && o.num === row[0].num));
+  }
+});
+
+test('数值 Subtype allowedNumbers（含负数 Int）样本域与校验一致', () => {
+  const params = [
+    { index: 0, name: 'd', kind: 'int', leanType: 'Int', typeLabel: 'Int(受约束)', allowedNumbers: [-10, -1, 1, 2, 5] },
+    { index: 1, name: 'n', kind: 'int', leanType: 'Nat', typeLabel: 'Nat(受约束)', allowedNumbers: [0, 2, 4] },
+  ];
+  assert.deepEqual(domainForParam(params[0]), params[0].allowedNumbers);
+  assert.deepEqual(domainForParam(params[1]), params[1].allowedNumbers);
+  const spec = { id: 'm_allowed_nums', params };
+  for (const sv of generateSchemaSamples(spec, 8)) assert.equal(validateArgsAgainstSchema(params, sv.args), null);
+  for (const row of generateInputCombinations(spec, 512, 32).combos) assert.equal(validateArgsAgainstSchema(params, row), null);
 });

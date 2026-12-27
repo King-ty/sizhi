@@ -270,8 +270,9 @@ export function getNodeLogicEval(engine = 'wasm', root = REPO_ROOT) {
 
 export const PARAM_FORMAT_HINT = [
   'args 数组顺序对应 ModelSpec.params：tri 取 "established"/"negated"/"undetermined"（bool 也可作三值参数）；',
-  'option-int / option 未知填 null，int（Nat）取非负整数，bool 取 true/false，string 取字符串；',
+  'option-int / option 未知填 null，int（Nat）取非负整数（若 params 项带 allowedNumbers 则只能取其中整数），bool 取 true/false，string 取字符串；',
   'list 取 JSON 数组，tuple 取固定长度数组，struct 取按字段名组织的 JSON 对象；',
-  'enum 取 values 数组中的字符串，adt 取 {tag, fields:{字段名:值}}，fin 取 0..size-1 整数，sum 取 {tag:"inl"|"inr", value}，fun-table 取含全部 domainKeys 的真值表对象（系统还原为真实 Lean 函数）；params 末尾若含返回函数外提参数，按顺序传普通值即可；',
+  'enum 取 values 数组中的字符串，adt 取 {tag, fields:{字段名:值}}（依赖分支打包参数同 adt 格式），fin 取 0..size-1 整数，sum 取 {tag:"inl"|"inr", value}，fun-table 取含全部 domainKeys 的真值表对象（系统还原为真实 Lean 函数）；',
+  'fn-expr（无限定义域函数参数）取 JSON 公式对象（op 支持 lit/arg/var/let/field/not/and/or/implies/cmp/if/add/sub/mul/div/toBool/toTri），系统经 Lean 求值器生成真实函数传入原版模型；params 末尾若含返回函数外提/点求值参数，按顺序传普通值即可；返回树中的 Prop 命题已按输入判定输出三值字符串；',
   'selfcheck 的 logic AST：{op:"var",id:"论据id",extract?:{field:"字段名"}|{index:0}} | {op:"lit",value:"established"} | {op:"not",arg} | {op:"and"/"or",args:[...]} | {op:"implies",a,b} | {op:"cmp",cmpOp:"<=",a,b}。',
 ].join('');

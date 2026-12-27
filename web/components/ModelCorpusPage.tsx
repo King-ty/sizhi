@@ -285,6 +285,9 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                     {p.kind === 'enum' && p.values && (
                       <div className="muted small" data-testid={`param-enum-hint-${i}`}>可选枚举字符串：{p.values.join(' / ')}</div>
                     )}
+                    {p.kind === 'fn-expr' && (
+                      <div className="muted small" data-testid={`param-funexpr-hint-${i}`}>函数参数：填 JSON 公式对象（含 op 字段，支持 lit/arg/field/cmp/if/and/or/not 等算子），直接点试算由原版 Lean 模型现场验证</div>
+                    )}
                     {p.kind === 'fun-table' && p.domainKeys && (
                       <div className="muted small">真值表 JSON 对象，须包含全部键：{p.domainKeys.join(', ')}</div>
                     )}

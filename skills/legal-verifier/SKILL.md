@@ -77,8 +77,10 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 | `adt` | `{ "tag": "<cases 中的 tag>", "fields": { ... } }` | 多分支类型，每个分支字段见 `cases[].fields` |
 | `sum` | `{ "tag": "inl", "value": ... }` 或 `{ "tag": "inr", "value": ... }` | 左/右二选一 |
 | `fun-table` | 完整真值表对象（键须含 `domainKeys` 全部键名） | 例 `{"alpha":"established","beta":"negated"}`；系统会把它还原为真实 Lean 函数传入原版模型，缺键会被拒 |
+| `fn-expr` | JSON 公式对象（含 `op` 字段） | 用于无限定义域函数参数：支持 `lit`/`arg`/`var`/`let`/`field`/`not`/`and`/`or`/`implies`/`cmp`/`if`/`add`/`sub`/`mul`/`div`/`toBool`/`toTri`；系统经 Lean 求值器生成真实函数传入原版模型 |
+| `adt`（依赖分支打包） | 同 `adt`：`{"tag":"<枚举分支>","fields":{"p0":...}}` | 当后续参数类型依赖前置枚举值时合并为单参数（如 `Basis e`），按 `tag` 分支传对应字段值 |
 
-注意：部分返回函数类型的模型已由构建器做「参数外提」——`params` 末尾追加的参数就是原模型返回函数所需的输入参数。你只需按 `params` 顺序传普通 JSON 值，`args` 长度等于 `params` 长度即可，无需理解内部函数结构。
+注意（外提、点求值与命题判定）：部分模型返回函数或含 `Candidate` 等带函数字段的结构体，构建器会做「参数外提/点求值」——`params` 末尾追加的参数就是这些函数所需的普通输入参数；运行时系统会把这些参数传给对应函数，并在 Lean 端把返回的 `Prop` 命题编译为纯计算判定与 K3 三值组合后填入 `"established"`/`"negated"`/`"undetermined"` 三值字符串。若模型本身直接返回 `Prop`（如区间罚款判定），输出同样为判定后的三值字符串（schema `result.fromProp` 标记；无法数学穷举的子项诚实为 `"undetermined"`，自证结论须为确定的 `established`/`negated`）。你只需按 `params` 顺序传普通 JSON 值即可。详见仓库 `docs/bridge-mapping.md`。
 
 ## 三、调用方式
 

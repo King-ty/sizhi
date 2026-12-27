@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { runSelfCheck, validateSelfCheckRequest } from '../../lib/selfcheck/engine.ts';
+import { runSelfCheck, validateSelfCheckRequest, extractClaimTriValue } from '../../lib/selfcheck/engine.ts';
 import { formatDiagnosticText } from '../../lib/selfcheck/diagnostic.ts';
 import { getNodeBridge, getNodeLogicEval, loadCorpusBundle, loadNodeCorpusResolver } from '../../cli/node-runtime.mjs';
 import { generateSchemaSamples, validateArgsAgainstSchema } from '../../scripts/schema-samples.mjs';
@@ -347,4 +347,268 @@ test('新类型接入：含 enum 参数的可算模型自证可 pass，篡改声
     if (passedOnce) break;
   }
   assert.ok(passedOnce, '至少应找到一个能以 established 通过的 enum 参数模型完成自证闭环');
+});
+
+const NC_MAT_ID = 'mat-new-class-1';
+const NC_EXCERPT = '本案相关事实已逐项核对';
+const NC_BASE_TEXT = '虚构卷宗核查台账记载：本案相关事实已逐项核对并登记在案，承办人员核对签名确认无误，记录完整可查。';
+const NC_QUOTES = [{
+  citation: '《中华人民共和国行政许可法》第四十二条',
+  lawTitle: '中华人民共和国行政许可法',
+  article: '42',
+  text: '除可以当场作出行政许可决定的外，行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定。',
+}];
+
+function ncEvidence(args) {
+  const excerpts = [];
+  const evidence = [];
+  args.forEach((val, idx) => {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const ex = `经核定登记数值为${val}元整`;
+      excerpts.push(ex);
+      evidence.push({ argIndex: idx, excerpt: ex, materialId: NC_MAT_ID });
+    } else {
+      excerpts.push(NC_EXCERPT);
+      evidence.push({ argIndex: idx, excerpt: NC_EXCERPT, materialId: NC_MAT_ID });
+    }
+  });
+  const text = NC_BASE_TEXT + [...new Set(excerpts)].map((e) => `${e}。`).join('');
+  return { text, evidence };
+}
+
+function hasNegNumber(args) {
+  return args.some((v) => typeof v === 'number' && v < 0);
+}
+
+function ncBuildReq(m, args, rResult, extract) {
+  const { text, evidence } = ncEvidence(args);
+  const triVal = extractClaimTriValue(rResult, extract);
+  const claim = {
+    id: 'c1', modelId: m.id, args,
+    expectedResult: structuredClone(rResult),
+    expectedConclusion: triVal,
+    evidence,
+  };
+  if (extract) claim.extract = extract;
+  const logic = extract ? { op: 'var', id: 'c1', extract } : { op: 'var', id: 'c1' };
+  return {
+    conclusion: triVal,
+    claims: [claim],
+    logic,
+    quotes: structuredClone(NC_QUOTES),
+    caseMaterials: [{ id: NC_MAT_ID, title: '虚构核查台账', text }],
+  };
+}
+
+function ncExtractOptions(m) {
+  const opts = [];
+  if (m.result && m.result.kind === 'tri') opts.push(undefined);
+  if (m.result && typeof m.result.triField === 'string' && m.result.triField) opts.push({ field: m.result.triField });
+  for (const f of (m.result && m.result.triFields) || []) {
+    if (typeof f === 'string' && !opts.some((o) => o && o.field === f)) opts.push({ field: f });
+  }
+  if (opts.length === 0) opts.push(undefined);
+  return opts;
+}
+
+async function assertNcPassAndReject(req, label) {
+  const deps = await getDeps();
+  const rep = await runSelfCheck(req, deps);
+  assert.equal(rep.overall, 'pass', `${label} 自证应通过：${rep.textDiagnostic}`);
+  assertConsistency(rep);
+
+  const bad = structuredClone(req);
+  bad.conclusion = bad.conclusion === 'established' ? 'negated' : 'established';
+  bad.claims[0].expectedConclusion = bad.conclusion;
+  const repBad = await runSelfCheck(bad, deps);
+  assert.equal(repBad.overall, 'rejected', `${label} 篡改声称后必须 rejected`);
+  assertConsistency(repBad);
+}
+
+test('全库目录 100% 可算：catalog 无 supported:false 且 manifest 数与全库一致', () => {
+  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/catalog.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  assert.ok(catalog.totalModels >= 24503, `catalog 总数 ${catalog.totalModels}`);
+  assert.equal(catalog.supportedCount, catalog.totalModels, 'supportedCount 应等于 totalModels');
+  assert.equal(catalog.models.filter((m) => m.supported === false).length, 0, 'catalog 中 supported:false 必须为 0');
+  assert.equal(manifest.models.length, catalog.totalModels, 'manifest 可算模型数应等于全库总数');
+});
+
+test('新类型接入①：Subtype 白名单参数模型自证可 pass，篡改声称后 rejected', async () => {
+  const deps = await getDeps();
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const candidates = (manifest.models || []).filter((m) =>
+    m.supported === true && Array.isArray(m.params) && m.params.length >= 1 && m.params.length <= 6
+    && m.params.some((p) => (p.kind === 'enum' && p.typeLabel === 'SubtypeEnum') || (Array.isArray(p.allowedNumbers) && p.allowedNumbers.length > 0)),
+  );
+  assert.ok(candidates.length > 0, '应存在含 Subtype 白名单参数的可算模型');
+  let done = false;
+  for (const m of candidates.slice(0, 120)) {
+    for (const sv of generateSchemaSamples(m, 8)) {
+      if (hasNegNumber(sv.args)) continue;
+      const r = await deps.bridge.run(m.id, sv.args);
+      if (r.status !== 'ok') continue;
+      for (const ex of ncExtractOptions(m)) {
+        const tv = extractClaimTriValue(r.result, ex);
+        if (tv !== 'established' && tv !== 'negated') continue;
+        await assertNcPassAndReject(ncBuildReq(m, sv.args, r.result, ex), `Subtype 模型 ${m.id}`);
+        done = true;
+        break;
+      }
+      if (done) break;
+    }
+    if (done) break;
+  }
+  assert.ok(done, '至少一个 Subtype 白名单参数模型完成 pass + rejected 自证');
+});
+
+test('新类型接入②：Prop 输出判定三值模型（art50Model 罚款区间）按输入区分真假且自证闭环', async () => {
+  const deps = await getDeps();
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const art50 = (manifest.models || []).find((m) => m.id === 'CnLaw.Semantics.FilmIndustry.art50Model' && m.supported === true);
+  assert.ok(art50, 'art50Model 应为可算模型');
+  assert.equal(art50.result.kind, 'tri');
+  assert.equal(art50.result.fromProp, true);
+
+  const inputPairs = [
+    [6000000, 20000000], [20000000, 6000000], [100, 100], [1000000, 5000000],
+    [50000000, 1000000], [0, 0], [10000000, 30000000], [80000000, 2000000],
+  ];
+  let estPair = null;
+  let negPair = null;
+  let estRes = null;
+  for (const args of inputPairs) {
+    const r = await deps.bridge.run(art50.id, args);
+    assert.equal(r.status, 'ok');
+    if (r.result === 'established' && !estPair) { estPair = args; estRes = r.result; }
+    if (r.result === 'negated' && !negPair) negPair = args;
+  }
+  assert.ok(estPair && negPair, 'art50Model 对不同输入应真实产出 established 与 negated 两种判定');
+  await assertNcPassAndReject(ncBuildReq(art50, estPair, estRes, undefined), 'art50Model Prop 判定');
+
+  const swapped = ncBuildReq(art50, negPair, estRes, undefined);
+  const repSwap = await runSelfCheck(swapped, deps);
+  assert.equal(repSwap.overall, 'rejected', '换成结论为 negated 的输入但仍声称 established 必须打回');
+});
+
+test('新类型接入③：返回 Candidate 点求值模型自证可 pass，篡改结论与结果后 rejected', async () => {
+  const deps = await getDeps();
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const candidates = (manifest.models || []).filter((m) =>
+    m.supported === true && m.result && m.result.kind === 'struct'
+    && Array.isArray(m.result.fields) && m.result.fields.some((f) => f === 'holds' || f === 'applies' || f === 'violated'),
+  );
+  assert.ok(candidates.length > 0, '应存在含 holds/applies 等字段的 Candidate 结构返回模型');
+  let done = false;
+  for (const m of candidates.slice(0, 200)) {
+    const fieldsToTry = [...new Set(['violated', 'holds', 'applies', ...(m.result.triFields || [])])]
+      .filter((f) => m.result.fields.includes(f));
+    for (const sv of generateSchemaSamples(m, 8)) {
+      if (hasNegNumber(sv.args)) continue;
+      const r = await deps.bridge.run(m.id, sv.args);
+      if (r.status !== 'ok') continue;
+      for (const field of fieldsToTry) {
+        const ex = { field };
+        const tv = extractClaimTriValue(r.result, ex);
+        if (tv !== 'established' && tv !== 'negated') continue;
+        const req = ncBuildReq(m, sv.args, r.result, ex);
+        await assertNcPassAndReject(req, `Candidate 点求值模型 ${m.id} 字段 ${field}`);
+
+        const badField = structuredClone(req);
+        badField.claims[0].expectedResult = { ...badField.claims[0].expectedResult, [field]: 'undetermined' };
+        const repBadField = await runSelfCheck(badField, deps);
+        assert.equal(repBadField.overall, 'rejected', '篡改模型结果字段值后必须 rejected');
+        done = true;
+        break;
+      }
+      if (done) break;
+    }
+    if (done) break;
+  }
+  assert.ok(done, '至少一个 Candidate 点求值模型完成 pass + rejected 自证');
+});
+
+test('新类型接入④：fn-expr 函数参数模型传合法 JSON 公式通过、篡改公式使结论不符或篡改声称被打回', async () => {
+  const deps = await getDeps();
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const candidates = (manifest.models || []).filter((m) =>
+    m.supported === true && Array.isArray(m.params) && m.params.some((p) => p.kind === 'fn-expr'),
+  );
+  assert.ok(candidates.length > 0, '应存在含 fn-expr 参数的可算模型');
+
+  function formulaPool(p) {
+    const rk = p.ret && p.ret.kind;
+    if (rk === 'tri') {
+      return [
+        { op: 'lit', value: 'established' },
+        { op: 'lit', value: 'negated' },
+        { op: 'not', arg: { op: 'lit', value: 'negated' } },
+      ];
+    }
+    if (rk === 'bool') return [{ op: 'lit', value: true }, { op: 'lit', value: false }];
+    if (rk === 'enum' && Array.isArray(p.ret.values) && p.ret.values.length >= 2) {
+      return [{ op: 'lit', value: p.ret.values[0] }, { op: 'lit', value: p.ret.values[p.ret.values.length - 1] }];
+    }
+    return [{ op: 'lit', value: 0 }, { op: 'lit', value: 1 }, { op: 'lit', value: 10 }];
+  }
+
+  let done = false;
+  for (const m of candidates.slice(0, 250)) {
+    const fi = m.params.findIndex((p) => p.kind === 'fn-expr');
+    const pool = formulaPool(m.params[fi]);
+    for (const sv of generateSchemaSamples(m, 8)) {
+      if (hasNegNumber(sv.args)) continue;
+      const runs = [];
+      for (const f of pool) {
+        const args = sv.args.map((a, idx) => (idx === fi ? structuredClone(f) : a));
+        const r = await deps.bridge.run(m.id, args);
+        if (r.status === 'ok') runs.push({ formula: f, args, result: r.result });
+      }
+      for (let i = 0; i < runs.length && !done; i += 1) {
+        for (let j = 0; j < runs.length && !done; j += 1) {
+          if (i === j) continue;
+          if (JSON.stringify(runs[i].result) === JSON.stringify(runs[j].result)) continue;
+          for (const ex of ncExtractOptions(m)) {
+            const tv = extractClaimTriValue(runs[i].result, ex);
+            if (tv !== 'established' && tv !== 'negated') continue;
+            const req = ncBuildReq(m, runs[i].args, runs[i].result, ex);
+            await assertNcPassAndReject(req, `fn-expr 模型 ${m.id}`);
+
+            const tamperFormula = structuredClone(req);
+            tamperFormula.claims[0].args = runs[j].args.map((a, idx) => (idx === fi ? structuredClone(runs[j].formula) : structuredClone(runs[i].args[idx])));
+            const repTf = await runSelfCheck(tamperFormula, deps);
+            assert.equal(repTf.overall, 'rejected', '篡改 fn-expr 公式使模型结果与声称不符时必须 rejected');
+            assertConsistency(repTf);
+            done = true;
+            break;
+          }
+        }
+      }
+      if (done) break;
+    }
+    if (done) break;
+  }
+  assert.ok(done, '至少一个 fn-expr 模型完成公式驱动结果变化验证与 pass/rejected 闭环');
+});
+
+test('docs/bridge-mapping.md 内 JSON 示例块均通过真实 schema 校验与 WASM 现场真算', async () => {
+  const doc = fs.readFileSync(path.join(ROOT, 'docs/bridge-mapping.md'), 'utf8');
+  const mStart = doc.indexOf('<!-- DOC_EXAMPLES_START -->');
+  const mEnd = doc.indexOf('<!-- DOC_EXAMPLES_END -->');
+  assert.ok(mStart >= 0 && mEnd > mStart, 'bridge-mapping.md 应包含 DOC_EXAMPLES 示例标记区');
+  const section = doc.slice(mStart, mEnd);
+  const blocks = [...section.matchAll(/```json\s*\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
+  assert.ok(blocks.length >= 4, `示例块数量应 ≥4（实得 ${blocks.length}）`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const byId = new Map(manifest.models.map((m) => [m.id, m]));
+  const deps = await getDeps();
+  for (const ex of blocks) {
+    assert.equal(typeof ex.modelId, 'string');
+    assert.ok(Array.isArray(ex.args));
+    const spec = byId.get(ex.modelId);
+    assert.ok(spec && spec.supported === true, `示例模型 ${ex.modelId} 应为 supported:true`);
+    assert.equal(validateArgsAgainstSchema(spec.params, ex.args), null, `示例模型 ${ex.modelId} args 应通过 schema 校验`);
+    const r = await deps.bridge.run(ex.modelId, ex.args);
+    assert.equal(r.status, 'ok', `示例模型 ${ex.modelId} args 经 WASM 真算应返回 status=ok`);
+  }
 });
