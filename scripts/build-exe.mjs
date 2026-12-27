@@ -8,10 +8,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 function findTool(envKey, name, fallbacks = []) {
@@ -104,6 +106,23 @@ export function buildWithBun(bundleFile, outFile) {
   return { file: outFile, sizeBytes: fs.statSync(outFile).size };
 }
 
+function resolvePostjectRunner() {
+  if (process.env.POSTJECT_BIN && fs.existsSync(process.env.POSTJECT_BIN)) {
+    return process.env.POSTJECT_BIN.endsWith('.js')
+      ? { cmd: process.execPath, prefix: [process.env.POSTJECT_BIN] }
+      : { cmd: process.env.POSTJECT_BIN, prefix: [] };
+  }
+  const candidates = [];
+  try {
+    candidates.push(path.join(path.dirname(require.resolve('postject/package.json')), 'dist', 'cli.js'));
+  } catch {}
+  candidates.push(path.join(ROOT, 'node_modules', 'postject', 'dist', 'cli.js'));
+  for (const cli of candidates) {
+    if (fs.existsSync(cli)) return { cmd: process.execPath, prefix: [cli] };
+  }
+  return { cmd: 'postject', prefix: [] };
+}
+
 export function buildWithNodeSea(bundleFile, outFile) {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   const workDir = path.dirname(bundleFile);
@@ -125,10 +144,10 @@ export function buildWithNodeSea(bundleFile, outFile) {
     try { execFileSync('codesign', ['--remove-signature', outFile], { stdio: 'pipe' }); } catch { /* unsigned copy ok */ }
   }
 
-  const postjectBin = findTool('POSTJECT_BIN', 'postject', ['/tmp/sizhi-poc-tools/node_modules/.bin/postject']);
-  const args = [outFile, 'NODE_SEA_BLOB', blobPath, '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'];
+  const postjectRunner = resolvePostjectRunner();
+  const args = [...postjectRunner.prefix, outFile, 'NODE_SEA_BLOB', blobPath, '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'];
   if (process.platform === 'darwin') args.push('--macho-segment-name', 'NODE_SEA');
-  execFileSync(postjectBin, args, { stdio: 'pipe', timeout: 120_000, encoding: 'utf8' });
+  execFileSync(postjectRunner.cmd, args, { stdio: 'pipe', timeout: 120_000, encoding: 'utf8' });
 
   if (process.platform === 'darwin') {
     execFileSync('codesign', ['--sign', '-', '--force', outFile], { stdio: 'pipe', timeout: 60_000 });
