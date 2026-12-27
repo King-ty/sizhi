@@ -86,7 +86,7 @@ async function runBin(bin, args, opts = {}) {
   return new Promise((resolve) => {
     const child = spawn(bin, args, {
       cwd: opts.cwd || opts.cleanCwd || os.tmpdir(),
-      env: opts.env || { PATH: '/usr/bin:/bin', HOME: opts.homeDir || os.tmpdir() },
+      env: opts.env || cleanEnv(opts.homeDir || os.tmpdir(), opts.tmpDir),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const outChunks = [];
@@ -114,7 +114,29 @@ async function runBin(bin, args, opts = {}) {
   });
 }
 
+function cleanEnv(homeDir, tmpDir) {
+  if (process.platform === 'win32') {
+    const sysRoot = process.env.SystemRoot || 'C:/Windows';
+    return {
+      PATH: path.join(sysRoot, 'System32'),
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+      TEMP: tmpDir || os.tmpdir(),
+      TMP: tmpDir || os.tmpdir(),
+      SystemRoot: sysRoot,
+      WINDIR: sysRoot,
+      ComSpec: process.env.ComSpec || path.join(sysRoot, 'System32', 'cmd.exe'),
+      PATHEXT: process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD',
+      NO_COLOR: '1',
+    };
+  }
+  return { PATH: '/usr/bin:/bin', HOME: homeDir, TMPDIR: tmpDir || os.tmpdir(), NO_COLOR: '1' };
+}
+
 function parseJsonOut(r, label) {
+  if (/未知远程客户端命令/.test(r.stdout) || /未知远程客户端命令/.test(r.stderr)) {
+    throw new Error(`${label} 输出混入双入口/远程客户端错误：${(r.stderr || r.stdout).slice(0, 200)}`);
+  }
   try { return JSON.parse(r.stdout); } catch {
     throw new Error(`${label} 输出非合法 JSON（退出码 ${r.code}）：stdout=${r.stdout.slice(0, 200)} stderr=${r.stderr.slice(0, 300)}`);
   }
@@ -152,12 +174,12 @@ export async function verifyPackagedExecutables(opts = {}) {
     fs.mkdirSync(homeDir, { recursive: true });
     assertNoLocalPublicOrResources(cleanCwd, smallIsoDir);
 
-    const baseEnv = { PATH: '/usr/bin:/bin', HOME: homeDir, NO_COLOR: '1' };
+    const baseEnv = cleanEnv(homeDir, tmp);
     const cacheDir = path.join(tmp, 'http-cache');
 
     const v = await runBin(smallBin, ['--version'], { env: baseEnv, cwd: cleanCwd });
     report.checks.version = { code: v.code, stdout: v.stdout.trim() };
-    assertTrue(v.code === 0 && v.stdout.trim() === PKG.version, `--version 失败：${JSON.stringify(report.checks.version)}`);
+    assertTrue(v.code === 0 && v.stdout.trim() === PKG.version && v.stderr.trim() === '', `--version 失败或 stderr 非空：${JSON.stringify({ code: v.code, stdout: v.stdout.slice(0, 200), stderr: v.stderr.slice(0, 200) })}`);
 
     // 静态源仅含运行时资源
     const httpSrv = await startRuntimeOnlyStaticServer();
@@ -204,6 +226,52 @@ export async function verifyPackagedExecutables(opts = {}) {
       } finally {
         await tamperSrv.close();
       }
+      // 小首包完整目录 serve 开箱测试（不拷成孤立二进制、不传 --dist-dir，cwd 也不在包目录）
+      const smallPkgDir = path.join(tmp, 'small-pkg-dir');
+      fs.cpSync(summary.smallStageDir, smallPkgDir, { recursive: true });
+      const smallPkgBin = path.join(smallPkgDir, binName);
+      const smallServePort = await getFreePort();
+      const smallServeCache = path.join(tmp, 'small-serve-cache');
+      const spChild = spawn(smallPkgBin, ['serve', '--port', String(smallServePort), '--base-url', httpSrv.url, '--cache-dir', smallServeCache], {
+        cwd: cleanCwd,
+        env: baseEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let spErr = '';
+      let spOut = '';
+      spChild.stderr.on('data', (c) => { spErr += c.toString(); });
+      spChild.stdout.on('data', (c) => { spOut += c.toString(); });
+      try {
+        let spToken = '';
+        for (let i = 0; i < 100; i += 1) {
+          const m = spErr.match(/token=([0-9a-f]+)/);
+          if (m) { spToken = m[1]; break; }
+          if (spChild.exitCode !== null) break;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        assertTrue(Boolean(spToken), `小首包发行包目录 serve 未启动（无 token）：${spErr.slice(0, 300)} ${spOut.slice(0, 200)}`);
+        assertTrue(!spErr.includes('未知远程客户端命令') && !spOut.includes('未知远程客户端命令'), 'serve 混入了双入口错误');
+        const sBase = `http://127.0.0.1:${smallServePort}`;
+        const htmlR = await fetch(sBase + '/');
+        const htmlTxt = await htmlR.text();
+        assertTrue(htmlR.status === 200 && htmlTxt.includes('<script'), `小首包 serve 首页未返回打包网页：${htmlR.status}`);
+        const srcMatch = htmlTxt.match(/src="([^"]+\.js)"/);
+        assertTrue(Boolean(srcMatch), '首页缺少打包 JS 引用');
+        const assetUrl = new URL(srcMatch[1], sBase + '/').href;
+        const jsR = await fetch(assetUrl);
+        assertTrue(jsR.status === 200 && (jsR.headers.get('content-type') || '').includes('javascript'), '打包 web-ui JS 资源不可访问');
+        const idxR = await fetch(sBase + '/model-data/models-index.json');
+        const idxJ = await idxR.json();
+        assertTrue(idxR.status === 200 && Array.isArray(idxJ.models) && idxJ.models.length > 1000, 'serve 网页模型索引 /model-data/models-index.json 不可用');
+        const api401 = await fetch(sBase + '/api/models');
+        const api200 = await fetch(sBase + '/api/models?query=art42GeneralTimeLimit', { headers: { Authorization: `Bearer ${spToken}` } });
+        assertTrue(api401.status === 401 && api200.status === 200, '小首包 serve /api/models 鉴权异常');
+        assertTrue(!httpSrv.requestedPaths.some((p) => /precompute-|manifest\.json|catalog\.json|verification-vectors/.test(p)), 'serve 请求了胖清单/QA 资源');
+        report.checks.smallPackageServeOutOfBox = { ok: true, unauthApiStatus: api401.status, authedApiStatus: api200.status, modelIndexCount: idxJ.models.length };
+      } finally {
+        spChild.kill('SIGKILL');
+        await new Promise((r) => spChild.on('exit', r));
+      }
     } finally {
       await httpSrv.close();
     }
@@ -218,7 +286,7 @@ export async function verifyPackagedExecutables(opts = {}) {
     await withMcpClient({
       command: smallBin,
       args: ['mcp'],
-      env: { PATH: '/usr/bin:/bin', HOME: homeDir, SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir, SIZHI_BASE_URL: 'http://127.0.0.1:1/' },
+      env: { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir, SIZHI_BASE_URL: 'http://127.0.0.1:1/' },
       cwd: cleanCwd,
     }, async (client) => {
       const tools = await client.listTools();
@@ -245,7 +313,7 @@ export async function verifyPackagedExecutables(opts = {}) {
     await withMcpClient({
       command: writtenCfg.mcpServers.sizhi.command,
       args: writtenCfg.mcpServers.sizhi.args,
-      env: { PATH: '/usr/bin:/bin', HOME: homeDir, SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir },
+      env: { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir },
       cwd: cleanCwd,
     }, async (client) => {
       const runRes = await client.callTool({ name: 'legal_run_model', arguments: { modelId: ART42, args: [15, 'negated'] } });
@@ -265,7 +333,7 @@ export async function verifyPackagedExecutables(opts = {}) {
     const offlineCopy = path.join(offlineIsoParent, 'offline-bundle');
     fs.cpSync(summary.offlineStageDir, offlineCopy, { recursive: true });
     const offBin = path.join(offlineCopy, binName);
-    const offPackEnv = { PATH: '/usr/bin:/bin', HOME: homeDir, NO_COLOR: '1' };
+    const offPackEnv = cleanEnv(homeDir, tmp);
 
     const ofPassRun = await runBin(offBin, ['selfcheck', PASS_EX, '--compact', '--offline'], { env: offPackEnv, cwd: cleanCwd });
     const ofPass = parseJsonOut(ofPassRun, '全量离线包 --offline selfcheck');
@@ -275,8 +343,8 @@ export async function verifyPackagedExecutables(opts = {}) {
 
     // 全量离线包 serve 冒烟：随机端口启动，无 token 401，带 token /api/run 正常
     const freePort = await getFreePort();
-    const child = spawn(offBin, ['serve', '--port', String(freePort), '--dist-dir', path.join(ROOT, 'dist-web')], {
-      cwd: offlineCopy,
+    const child = spawn(offBin, ['serve', '--port', String(freePort), '--offline'], {
+      cwd: cleanCwd,
       env: offPackEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -299,7 +367,14 @@ export async function verifyPackagedExecutables(opts = {}) {
       });
       const j = await withAuth.json();
       assertTrue(withAuth.status === 200 && j.status === 'ok' && j.result === 'established', '全量离线包 serve /api/run 失败');
-      report.checks.fullOfflineServe = { ok: true, unauthStatus: noAuth.status, authedRunResult: j.result };
+            assertTrue(!serveStderr.includes('未知远程客户端命令'), '离线 serve 混入双入口错误');
+      const oHtml = await fetch(`http://127.0.0.1:${freePort}/`);
+      const oHtmlTxt = await oHtml.text();
+      assertTrue(oHtml.status === 200 && oHtmlTxt.includes('<script'), '离线包 serve 首页未返回打包网页');
+      const oIdx = await fetch(`http://127.0.0.1:${freePort}/model-data/models-index.json`);
+      const oIdxJ = await oIdx.json();
+      assertTrue(oIdx.status === 200 && Array.isArray(oIdxJ.models) && oIdxJ.models.length > 1000, '离线包 serve 断网 /model-data/models-index.json 不可用');
+      report.checks.fullOfflineServe = { ok: true, unauthStatus: noAuth.status, authedRunResult: j.result, ui200: true, offlineModelIndexOk: true };
     } finally {
       child.kill('SIGKILL');
       await new Promise((r) => child.on('exit', r));

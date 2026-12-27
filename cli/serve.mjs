@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createVerifierMcpServer } from './mcp-server.mjs';
-import { getNodeRuntimeDeps, REPO_ROOT } from './node-runtime.mjs';
+import { getNodeRuntimeDeps, resolveNodeResourceSource, REPO_ROOT } from './node-runtime.mjs';
 import {
   getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase, verifyQuoteUseCase,
 } from '../lib/app/usecases.ts';
@@ -75,11 +75,36 @@ export async function startSizhiServe(opts = {}) {
   }
   const port = opts.port !== undefined ? Number(opts.port) : Number(process.env.SIZHI_SERVE_PORT || 4321);
   const root = path.resolve(opts.root || REPO_ROOT);
-  const distDir = path.resolve(opts.distDir || path.join(root, 'dist-web'));
-  const resourcesDir = opts.resourcesDir ? path.resolve(opts.resourcesDir) : null;
-  if (!fs.existsSync(path.join(distDir, 'index.html'))) {
-    throw new Error(`serve 找不到网页静态产物 ${path.join(distDir, 'index.html')}，请先运行 npm run build（或指定 --dist-dir）`);
-  }
+  const exeDir = path.dirname(process.execPath);
+  const distCandidates = opts.distDir
+    ? [path.resolve(opts.distDir)]
+    : [
+        path.join(exeDir, 'web-ui'),
+        path.join(exeDir, 'dist-web'),
+        path.join(root, 'dist-web'),
+        path.join(process.cwd(), 'dist-web'),
+      ];
+  const distDir = distCandidates.find((d) => fs.existsSync(path.join(d, 'index.html'))) || distCandidates[0];
+  const hasWebIndex = fs.existsSync(path.join(distDir, 'index.html'));
+  const exeResourcesDir = path.join(exeDir, 'resources');
+  const resourcesDir = opts.resourcesDir
+    ? path.resolve(opts.resourcesDir)
+    : (fs.existsSync(path.join(exeResourcesDir, 'model-data', 'models-index.json')) ? exeResourcesDir : null);
+  let resourceSourcePromise = null;
+  const getResourceSource = () => {
+    if (!resourceSourcePromise) {
+      resourceSourcePromise = Promise.resolve(resolveNodeResourceSource(root, {
+        ...opts.bridgeOpts,
+        ...(resourcesDir ? { resourcesDir } : {}),
+      }));
+    }
+    return resourceSourcePromise;
+  };
+  const isForbiddenDataFile = (r) => {
+    const base = path.basename(r);
+    return base === 'manifest.json' || base === 'catalog.json' || base === 'summary.json'
+      || base === 'verification-vectors.json' || base.startsWith('precompute-');
+  };
 
   const token = opts.token || process.env.SIZHI_SERVE_TOKEN || crypto.randomBytes(24).toString('hex');
   const getDeps = opts.getDeps || (() => {
@@ -183,28 +208,56 @@ export async function startSizhiServe(opts = {}) {
         return;
       }
 
-      // Static files from dist-web (fallback to resourcesDir for runtime wasm/model-data if configured)
+      // Static files: web-ui/dist-web + local resources, then hash-verified ResourceSource for model-data/wasm
       let rel = pathname.replace(/^\/+/, '');
       if (!rel || rel.endsWith('/')) rel += 'index.html';
-      const tryCandidates = [];
-      const distFull = path.resolve(distDir, rel);
-      if (distFull === distDir || distFull.startsWith(distDir + path.sep)) tryCandidates.push(distFull);
-      if (resourcesDir && (rel.startsWith('wasm/') || rel.startsWith('model-data/'))) {
-        const resFull = path.resolve(resourcesDir, rel);
-        if (resFull.startsWith(resourcesDir + path.sep)) tryCandidates.push(resFull);
+      if (rel.split('/').includes('..')) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('bad path');
+        return;
       }
-      let filePath = tryCandidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
-      if (!filePath && !path.extname(rel)) {
-        const idx = path.join(distDir, 'index.html');
-        if (fs.existsSync(idx)) filePath = idx;
-      }
-      if (!filePath) {
+      if (rel.startsWith('model-data/') && isForbiddenDataFile(rel)) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('not found');
         return;
       }
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream' });
-      fs.createReadStream(filePath).pipe(res);
+      const tryCandidates = [];
+      const distFull = path.resolve(distDir, rel);
+      if (distFull === distDir || distFull.startsWith(distDir + path.sep)) tryCandidates.push(distFull);
+      if (resourcesDir && (rel.startsWith('wasm/') || rel.startsWith('model-data/') || rel.startsWith('wasm-z3/'))) {
+        const resFull = path.resolve(resourcesDir, rel);
+        if (resFull.startsWith(resourcesDir + path.sep)) tryCandidates.push(resFull);
+      }
+      let filePath = tryCandidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+      if (!filePath && !path.extname(rel) && hasWebIndex) {
+        const idx = path.join(distDir, 'index.html');
+        if (fs.existsSync(idx)) filePath = idx;
+      }
+      if (filePath) {
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream' });
+        fs.createReadStream(filePath).pipe(res);
+        return;
+      }
+      if (rel.startsWith('model-data/') || rel.startsWith('wasm/')) {
+        try {
+          const src = await getResourceSource();
+          const bytes = await src.readBytes(rel);
+          res.writeHead(200, { 'Content-Type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+          res.end(Buffer.from(bytes));
+        } catch (e) {
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(`模型运行资源暂不可得（未缓存且无法从资源源读取）：${rel}（${e instanceof Error ? e.message : String(e)}）`);
+        }
+        return;
+      }
+      if (rel === 'index.html' && !hasWebIndex) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><meta charset="utf-8"><title>sizhi serve</title><body style="font-family:sans-serif;padding:24px"><h1>司直 sizhi 本地服务运行中</h1><p>当前未找到网页静态界面（web-ui/index.html），但 API 与 MCP 服务正常可用。</p><ul><li>HTTP API：<code>/api/*</code>（需携带 token）</li><li>MCP Streamable HTTP：<code>/mcp</code>（需携带 token）</li></ul></body></html>');
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('not found');
+      return;
     } catch (e) {
       if (!res.headersSent) {
         sendJson(res, 500, { ok: false, error: e instanceof Error ? e.message : String(e) });
