@@ -22,19 +22,19 @@ function canonical(v) {
 }
 
 async function main() {
-  const dataDir = path.join(ROOT, 'public/model-data');
+  const qaDir = path.join(ROOT, 'qa-data');
   const nativeBin = path.join(ROOT, '.cache/bridge/bin/bridge_native');
-  for (const p of [nativeBin, path.join(dataDir, 'manifest.json'), path.join(ROOT, 'public/wasm/wasm-packs.json')]) {
+  for (const p of [nativeBin, path.join(qaDir, 'manifest.json'), path.join(qaDir, 'verification-vectors.json'), path.join(ROOT, 'public/wasm/wasm-packs.json')]) {
     if (!fs.existsSync(p)) throw new Error(`对拍缺少前置产物：${path.relative(ROOT, p)}`);
   }
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(dataDir, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(qaDir, 'manifest.json'), 'utf8'));
   const supported = manifest.models.filter((m) => m.supported === true);
   const distinctLaws = new Set(supported.map((m) => m.lawId).filter(Boolean));
   if (supported.length < 200) throw new Error(`可算模型数不足 200：${supported.length}`);
   if (distinctLaws.size < 8) throw new Error(`可算模型覆盖法律不足 8 部：${distinctLaws.size}`);
 
-  const vectors = JSON.parse(fs.readFileSync(path.join(dataDir, 'verification-vectors.json'), 'utf8'));
+  const vectors = JSON.parse(fs.readFileSync(path.join(qaDir, 'verification-vectors.json'), 'utf8'));
   const byModel = new Map();
   for (const v of vectors) {
     if (!byModel.has(v.modelId)) byModel.set(v.modelId, []);
@@ -110,7 +110,7 @@ async function main() {
   let precompChecked = 0;
   const preTasks = [];
   for (const lf of manifest.lawFiles) {
-    const bundle = JSON.parse(fs.readFileSync(path.join(dataDir, lf.file), 'utf8'));
+    const bundle = JSON.parse(fs.readFileSync(path.join(qaDir, lf.file), 'utf8'));
     for (const [modelId, payload] of Object.entries(bundle.models)) {
       if (!supportedIds.has(modelId)) continue;
       for (const entry of payload.entries.slice(0, 2)) preTasks.push({ modelId, entry });

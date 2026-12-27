@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
+import path from 'node:path';
 import { createPlainStaticServer } from '../../scripts/serve-dist.mjs';
 
 interface VectorItem {
@@ -30,11 +31,10 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     await page.goto('/');
     await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
 
-    const parity = await page.evaluate(async () => {
-      const r = await fetch('model-data/verification-vectors.json');
-      const vecs: VectorItem[] = await r.json();
-      const stride = Math.max(1, Math.floor(vecs.length / 800));
-      const sampled = vecs.filter((_, i) => i % stride === 0).slice(0, 800);
+    const vecs: VectorItem[] = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'qa-data/verification-vectors.json'), 'utf8'));
+    const stride = Math.max(1, Math.floor(vecs.length / 800));
+    const sampled = vecs.filter((_, i) => i % stride === 0).slice(0, 800);
+    const parity = await page.evaluate(async (sampled: VectorItem[]) => {
       const api = (window as unknown as {
         __RS_BRIDGE__: {
           runWasm: (id: string, args: unknown[]) => Promise<{ status: string; result?: unknown }>;
@@ -49,7 +49,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
       const r15 = await api.runWasm(m42, [15, 'negated']);
       const rFresh = await api.runWasm(m42, [654321, 'negated']);
       return { compared: sampled.length, mismatches, r15, rFresh };
-    });
+    }, sampled);
 
     expect(parity.compared).toBeGreaterThan(100);
     expect(parity.mismatches).toBe(0);
@@ -102,11 +102,8 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     await expect(page.getByTestId('run-check-btn')).toBeEnabled({ timeout: 60_000 });
     expect(Number(await page.getByTestId('tested-count').innerText())).toBeGreaterThan(0);
 
-    const exIds = await page.evaluate(async () => {
-      const api = (window as unknown as { __RS_BRIDGE__: { listModels: () => Promise<{ id: string; precomputeMode: string }[]> } }).__RS_BRIDGE__;
-      const list = await api.listModels();
-      return list.filter((m) => m.precomputeMode === 'exhaustive').map((m) => m.id);
-    });
+    const manifestQa = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'qa-data/manifest.json'), 'utf8')) as { models: Array<{ id: string; precomputeMode?: string }> };
+    const exIds = manifestQa.models.filter((m) => m.precomputeMode === 'exhaustive').map((m) => m.id);
     expect(exIds.length).toBeGreaterThan(0);
 
     let foundConflict = false;

@@ -77,35 +77,77 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 | `adt` | `{ "tag": "<cases 中的 tag>", "fields": { ... } }` | 多分支类型，每个分支字段见 `cases[].fields` |
 | `sum` | `{ "tag": "inl", "value": ... }` 或 `{ "tag": "inr", "value": ... }` | 左/右二选一 |
 | `fun-table` | 完整真值表对象（键须含 `domainKeys` 全部键名） | 例 `{"alpha":"established","beta":"negated"}`；系统会把它还原为真实 Lean 函数传入原版模型，缺键会被拒 |
+| `fn-expr` | JSON 公式对象（含 `op` 字段） | 用于无限定义域函数参数：支持 `lit`/`arg`/`var`/`let`/`field`/`not`/`and`/`or`/`implies`/`cmp`/`if`/`add`/`sub`/`mul`/`div`/`toBool`/`toTri`；系统经 Lean 求值器生成真实函数传入原版模型 |
+| `adt`（依赖分支打包） | 同 `adt`：`{"tag":"<枚举分支>","fields":{"p0":...}}` | 当后续参数类型依赖前置枚举值时合并为单参数（如 `Basis e`），按 `tag` 分支传对应字段值 |
 
-注意：部分返回函数类型的模型已由构建器做「参数外提」——`params` 末尾追加的参数就是原模型返回函数所需的输入参数。你只需按 `params` 顺序传普通 JSON 值，`args` 长度等于 `params` 长度即可，无需理解内部函数结构。
+注意（外提、点求值与命题判定）：部分模型返回函数或含 `Candidate` 等带函数字段的结构体，构建器会做「参数外提/点求值」——`params` 末尾追加的参数就是这些函数所需的普通输入参数；运行时系统会把这些参数传给对应函数，并在 Lean 端把返回的 `Prop` 命题编译为纯计算判定与 K3 三值组合后填入 `"established"`/`"negated"`/`"undetermined"` 三值字符串。若模型本身直接返回 `Prop`（如区间罚款判定），输出同样为判定后的三值字符串（schema `result.fromProp` 标记；无法数学穷举的子项诚实为 `"undetermined"`，自证结论须为确定的 `established`/`negated`）。你只需按 `params` 顺序传普通 JSON 值即可。详见仓库 `docs/bridge-mapping.md`。
 
-## 三、调用方式
+## 三、调用方式（三种路径，按场景选）
 
-前提：`sizhi` 仓库根目录 `<REPO>` 已有构建产物。使用者最简方式是在 `<REPO>` 运行 `npm run fetch:artifacts` 从公开 Release 一键拉取预编译 WASM 分包与全语料分包（公开仓免登录、无需 Lean 或 `gh`）。也可自行 `npm run build:models` 与 `npm run build:wasm`。
+源码仓库开发调试时可在仓库根目录运行 `npm run fetch:artifacts`（默认只拉运行时资源到 `public/`；加 `-- --include-qa` 额外拉取开发/CI 验收资源到独立 `qa-data/`）或自行 `npm run build:models` / `npm run build:wasm`。给终端用户/Agent 使用推荐下面三条路径：
 
-### 方式 A：MCP（4 个只读本地工具）
+### 方式一：本地已装 MCP（本地 Agent 首选，最省事）
 
-在 `<REPO>` 启动 stdio 服务：`npm run mcp`（即 `node --experimental-strip-types cli/mcp-server.mjs`，默认 WASM 引擎，无需 Lean 环境）。
+- 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。
+- 手动配置 stdio MCP 时命令就是 `<sizhi可执行绝对路径>`，参数 `["mcp"]`（在源码仓库内也可 `npm run mcp` 或 `node --experimental-strip-types cli/mcp-server.mjs`）。
+- 4 个只读工具：
+  1. `legal_list_models` `{ query?, limit?, includeUnsupported? }`：默认列出可现场真算的模型（含 `id`、`lawTitle`、`article`、`quoteVerbatim`、`conclusion`）。设 `includeUnsupported: true` 可检索全库目录（含暂不可算项及 `skipReason`）。
+  2. `legal_get_model_spec` `{ modelId }`：读取 `params`（`index`、`name`（通常为 `p0/p1`）、`kind`、`typeLabel`、`leanType`、`unit`、结构体 `fields` / `item` / `element` / `items`）、`result`（`triField` 提示等）、完整上游说明原文 `conclusion`、`scopeNote`、`externalFacts` / `externalFactsArr`（需外部认定的事实数组）、`assumptions`（建模约定数组）、`quote` 与 `quoteVerbatim`。
+  3. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。
+  4. `legal_selfcheck` `{ request }`：核心自证工具。返回完整报告 JSON（`overall: "pass"|"rejected"`、`checks[]`、`keyFacts.irrelevant/critical`、`textDiagnostic`、`stats`、`reportHash`、`reproducibility` 与 `boundaryNotes`）。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；只有 schema 不合法才返回 `isError: true`。
 
-1. `legal_list_models` `{ query?, limit?, includeUnsupported? }`：默认列出可现场真算的模型（含 `id`、`lawTitle`、`article`、`quoteVerbatim`、`conclusion`）。设 `includeUnsupported: true` 可检索全库目录（含暂不可算项及 `skipReason`）。
-2. `legal_get_model_spec` `{ modelId }`：读取 `params`（`index`、`kind`、`typeLabel`、`leanType`、`unit`、`factHint` 中文事实说明、结构体 `fields` / `item` / `element` / `items`）、`result`（`triField` 提示等）、`conclusion`、`scopeNote`、`quote` 与 `quoteVerbatim`。
-3. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。
-4. `legal_selfcheck` `{ request }`：核心自证工具。返回完整报告 JSON（`overall: "pass"|"rejected"`、`checks[]`（`code/title/target/actual/expected/ok/reason/help`）、`keyFacts.irrelevant/critical`、`textDiagnostic`、`stats`、`boundaryNotes`）。`rejected` 是正常业务结果（不标 `isError`）；只有 schema 不合法才返回 `isError: true`。
+### 方式二：免装本地 exe，直接用静态站 WASM（CDN 模式，适合可联网的沙箱 Agent）
 
-### 方式 B：CLI（无需 MCP 客户端时）
+Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13，Node 22 需加 `--experimental-strip-types`）且能访问静态资源站 URL 时，可以直接拉取公网静态站的 `.wasm` 分包、参数分包与法条语料在沙箱本地计算（静态站只出静态文件，无后端服务器）：
 
-在 `<REPO>` 下运行：
+- 默认公网资源基 URL：`https://king-ty.github.io/sizhi/`（须该静态站已部署新版运行索引 `model-data/models-index.json`；若返回 `models-index.json` 404 属预期的 fail-closed 提示，请用 `--base-url` 指定已更新到新版资源的静态站地址或先用全量离线包）。
+- CLI 用法（`<REPO>` 为含 `client/index.mjs` 的源码目录）：
+  ```sh
+  node --experimental-strip-types <REPO>/client/index.mjs list 行政许可法 --base-url https://king-ty.github.io/sizhi/
+  node --experimental-strip-types <REPO>/client/index.mjs spec <modelId> --base-url https://king-ty.github.io/sizhi/
+  node --experimental-strip-types <REPO>/client/index.mjs run <modelId> '[35,"negated"]' --base-url https://king-ty.github.io/sizhi/
+  node --experimental-strip-types <REPO>/client/index.mjs selfcheck <bundle.json> --base-url https://king-ty.github.io/sizhi/
+  ```
+  - 缓存与离线：默认不加 `--cache-dir` 时使用**纯内存缓存 + SHA-256 校验**（不在当前目录写任何文件，沙箱无持久盘也能跑；单进程内分包自动复用，不跨进程保留）；加 `--cache-dir <目录>` 使用**磁盘缓存**（原子写入、SHA-256 校验、跨进程复用），再次运行时加 `--offline` 可完全断网命中缓存复跑。
+  - `selfcheck` 退出码与本地一致：`0`=pass、`1`=rejected、`2`=格式/运行错误。也可执行 `sizhi remote ...`（单文件二进制内置同一入口）或 `npm run verify:cdn` 查看自动化实测。
 
-- `node --experimental-strip-types cli/verify.mjs selfcheck <bundle.json>`：输出报告 JSON；加 `--text` 直接打印编译器风诊断文本 `textDiagnostic`；加 `--engine native` 使用本地原生桥接二进制（需先 `npm run build:models`）。也支持 `--stdin` 从管道读 JSON。别名 `verify` 同义。
-  - 退出码：`0` = pass；`1` = rejected（读 stdout 的 `checks[].help`）；`2` = JSON/schema 错误或运行异常（读 stderr）。
-- `node --experimental-strip-types cli/verify.mjs list [关键词] [--all]`、`spec <modelId>`、`run <modelId> '<argsJson>'`：查目录、查参数签名、单跑模型。
-- 仓库内置示例（真实通过 / 真实打回 / 消元样例）见 `skills/legal-verifier/examples/` 下的 `selfcheck.example.json`、`selfcheck.reject.example.json`、`selfcheck.elimination.example.json`。
+- 程序内 API（给沙箱脚本直接调用）：
+  ```js
+  import { createSizhiRemoteClient } from '<REPO>/client/index.mjs';
+  const c = await createSizhiRemoteClient({ baseUrl: 'https://king-ty.github.io/sizhi/', useMemoryCache: true });
+  // c.listModels({ text, limit }) / c.getModelSpec(modelId) / c.run(modelId, args) / c.selfCheck(bundle) / c.verifyQuote(quotes)
+  ```
+
+### 方式三：本地 CLI 与 人类直接使用（绕过 MCP）
+
+- 本地 CLI（需本机有运行资源或配 `--base-url` 按需拉取；退出码 `0`=pass、`1`=rejected、`2`=格式/运行错误）：
+  - 源码内：`node --experimental-strip-types cli/verify.mjs selfcheck <bundle.json>`（或单文件 `./sizhi selfcheck <bundle.json>`）。加 `--text` 打印 `textDiagnostic`，`--stdin` 从管道读，`--compact` 压缩 JSON，`--offline` / `--base-url` / `--cache-dir` 控制按需缓存。
+  - 其他子命令：`list [关键词] [--all]`、`spec <modelId>`、`run <modelId> '<argsJson>'`。
+  - 内置示例（真实通过 / 打回 / 消元）：`skills/legal-verifier/examples/` 下 `selfcheck.example.json`、`selfcheck.reject.example.json`、`selfcheck.elimination.example.json`。
+- 人类专业用户直接上手：`sizhi serve`（只监听本机回环地址，API/MCP 需带 token，页面网址 `http://127.0.0.1:<端口>/?token=<启动打印的token>`）或公网静态网页：在「法条与模型库」用中文表单试算、导出 Markdown 审阅单，在「逻辑搭建」可视化组合多模型规则，或在本页手动粘贴论据包 JSON 自证。
 
 ## 四、推荐工作流
 
-1. 听懂用户案情 → 用 `legal_list_models` / `legal_get_model_spec` 找合适 `modelId` 与参数口径（仔细看 `factHint` 和 `scopeNote`，注意单位是分/元、工作日/自然日、是否扣除法定不计入期间等）。
+1. 听懂用户案情 → 用 `legal_list_models` / `legal_get_model_spec` 找合适 `modelId` 与参数口径（结合 `externalFacts`/`externalFactsArr` 原文清单、`assumptions`、`conclusion`、`scopeNote`、参数 `typeLabel`/`unit` 与结构体字段名综合理解每个参数填什么，不做逐参数位置硬猜；注意单位是分/元、工作日/自然日、是否扣除法定不计入期间等）。先在工具列表里选定 `modelId`，绝不凭印象拼 `modelId`。
 2. 把案情事实映射成 `args`；有原话依据的填实值并附 `evidence`（摘录卷宗连续原话、数值要对上），没把握的填 `undetermined`/`null`。
 3. 组装 `conclusion`、`logic`、`quotes`、`caseMaterials` 调 `legal_selfcheck`。
 4. 若 `rejected`：逐项读 `reason`/`help` 修正后由你决定是否再提交；不要为骗过检查而篡改模型输出含义或编造引文/原话。
 5. 若 `pass`：用自然语言给用户准确回答，结合 `scopeNote` 说明适用边界，并如实列出 `keyFacts.critical` 关键前提及其原话依据，说明 `keyFacts.irrelevant` 中无需额外核对的事实。
+
+### 常见打回原因 → 对应改法速查表
+
+以下 `code` 对应报告 `checks[].code`，优先按该项实际 `help` 修改，下表帮助你快速定位方向：
+
+| 检查项 `code` / 典型 `reason` 特征 | 常见原因 | 对应改法 |
+| --- | --- | --- |
+| `model-truth`：「声称与原版模型真算结果不一致」 | `expectedResult`/`expectedConclusion` 填错，或 `extract` 取错字段 | 先用 `legal_run_model` 真算一次同参数，把实算输出原样填入 `expectedResult`（或字段三值填 `expectedConclusion`），再重交 |
+| `model-truth`：`run` 报错 / `args` 解析失败 / 参数 schema 不符 | 参数顺序错位、`int` 传了字符串、`struct`/`adt` 字段名写错、`enum` 值不在 `values` 内、`fun-table` 缺键 | 重新读 `legal_get_model_spec` 的 `params`：按 `index` 位置对齐，严格按 `kind` 对应 JSON 类型传值；结合 `externalFactsArr`/`assumptions` 原文与 `fields` 字段名核对参数顺序与含义，不要把两个事实对调 |
+| `logic-entailment`：`连接公式实算结果 established 与声称结论 C=negated 不一致` 或反向 | `logic` 的 `and/or/not/implies` 方向写反，或 `var.id` 指错论据 | 核对 `logic` AST 与 `claims[].id` 对应关系（`implies` 用 `a`/`b`），确认每条论据实算值后按法律推理方向重连；也可先把 `conclusion` 改为 `logic` 实算结果检查一致性，再回到论据本身找错误 |
+| `logic-entailment`：公式结果为 `undetermined` 或 `conclusion` 填了 `undetermined` | 某条论据三值为未知（参数传了 `undetermined`）导致 K3 公式无法定真值，或结论未确定 | 找到哪些 `tri` 参数因缺证据被填了 `undetermined`，补充对应卷宗原话 `evidence` 后改为 `established`/`negated`；`conclusion` 只能是 `established` 或 `negated` |
+| `quote-verbatim`：`未在锁定语料中找到` / `引文实际出自...而非标注的第 X 条` | 引文改写、标点被改、凭模型摘要当原文、法名或条号张冠李戴、版次不符 | 到锁定语料或官方文本复制逐字原文（仅空白差异可忽略，标点与字词不可改）；`citation`（如 `《中华人民共和国行政许可法》第四十二条`）或 `lawTitle`+`article`+`edition` 写真实出处；`quoteVerbatim: false` 的模型自带 `quote` 只作参考不作 `quotes` 原文 |
+| `evidence-anchor`：摘录去空白 `<6` 字 | 摘录太短 | 摘抄卷宗里连续完整的一句原话（去空白后至少 6 字），不要只截两三个字 |
+| `evidence-anchor`：`未在卷宗原文中逐字找到` / `caseMaterials 中不存在 materialId=...` | 凭记忆改写了引文、`materialId` 拼错或漏传 `caseMaterials` | 从 `caseMaterials[].text` 里原样复制连续片段作为 `excerpt`，确保 `evidence.materialId` 对应 `caseMaterials` 中存在的 `id`（不确定材料 id 时可省略 `materialId` 在全材料中找）；未提供卷宗则补 `caseMaterials` |
+| `evidence-anchor`：`数值参数值为 X，但摘录中的数字为 [...]` | 摘录句子没写这个数字，或单位换算不一致（元/分、万元/元） | 换成直接写明该数值的卷宗原句；注意模型 `unit` 是分/元还是工作日/自然日；若卷宗原文没写该数，把该参数显式标为 `undetermined`（`Option` 参数填 `null`）豁免原话进入消元 |
+| `evidence-anchor`：「非未知参数未附任何 evidence」 | 参数填了实值却漏了 `evidence` | 有卷宗原话就补 `{ argIndex, materialId, excerpt }`；确实没有原话依据的事实参数改填 `undetermined`/`null`（别硬编证据） |
+
+**通过后如实说明的底线**：`pass` 只说明「在你提交的模型参数、公式、引文与卷宗文本下四关全过」。其中第④关卷宗原话核对**仅确认该文字在卷宗材料中出现，不等于该事实已在法律上被证明为真**；回复用户时必须如实说明 `keyFacts.critical` 关键前提与原话出处，不得用「系统已证明事实为真」这类话术过度承诺。

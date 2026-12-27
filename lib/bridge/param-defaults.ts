@@ -35,6 +35,10 @@ export function defaultArgForParam(p: ParamSpec | Omit<ParamSpec, 'index'> | Par
     }
     case 'sum':
       return { tag: 'inl', value: p.left ? defaultArgForParam(p.left) : null };
+    case 'fn-expr': {
+      const retVal = p.ret ? defaultArgForParam(p.ret) : 'established';
+      return { op: 'lit', value: retVal };
+    }
     case 'fun-table': {
       const obj: { [k: string]: JsonValue } = {};
       for (const k of p.domainKeys || []) obj[k] = p.ret ? defaultArgForParam(p.ret) : 'established';

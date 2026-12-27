@@ -68,6 +68,12 @@ export interface SelfCheckRequest {
   caseMaterials: { id: string; title?: string; text: string }[];
 }
 
+export interface SelfCheckReproducibility {
+  upstreamCommit: string;
+  corpusContentHash: string;
+  modelOutputs: Record<string, JsonValue>;
+}
+
 export interface SelfCheckReport {
   format: 'sizhi-selfcheck';
   version: 1;
@@ -75,6 +81,8 @@ export interface SelfCheckReport {
   conclusion: string;
   computedConclusion: string | null;
   upstreamCommit: string;
+  reproducibility: SelfCheckReproducibility;
+  reportHash: string;
   checks: SelfCheckItem[];
   keyFacts: SelfCheckKeyFacts;
   textDiagnostic: string;

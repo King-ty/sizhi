@@ -1,7 +1,7 @@
 {
   "name": "sizhi",
   "version": "0.3.0",
-  "description": "司直 Sizhi：法律判断核验与规则对撞工作台",
+  "description": "司直 Sizhi：给 AI 法律回答「验真」的规则核验器",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -28,7 +28,12 @@
     "upstream:sync": "node scripts/sync-upstream.mjs",
     "verify": "node scripts/verify.mjs",
     "prepare:vendor": "node scripts/prepare-vendor.mjs",
-    "build:stories": "node scripts/gen-demo-stories.mjs"
+    "build:stories": "node scripts/gen-demo-stories.mjs",
+    "build:exe": "node scripts/build-exe.mjs --target sea",
+    "package:local": "node scripts/package-local.mjs",
+    "verify:exe": "node --experimental-strip-types --no-warnings scripts/verify-exe.mjs",
+    "sizhi": "node --experimental-strip-types --no-warnings cli/sizhi.mjs",
+    "verify:cdn": "node --experimental-strip-types --no-warnings scripts/verify-cdn.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -46,5 +51,8 @@
     "oxlint": "^1.15.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
+  },
+  "bin": {
+    "sizhi": "cli/sizhi.mjs"
   }
 }

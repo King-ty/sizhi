@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge } from '../lib/bridge/types.ts';
 import type { DraftRule } from '../lib/ir/types.ts';
-import { StaticRunner } from '../lib/bridge/static-runner.ts';
-import { WasmRunner } from '../lib/bridge/wasm-runner.ts';
+
 import type { ModelInputMapping } from '../lib/collide/mapping.ts';
 import type { CollisionReport } from '../lib/collide/report.ts';
 import { renderMarkdownReport } from '../lib/collide/report.ts';
@@ -10,48 +9,38 @@ import type { Z3WorkerClient } from '../lib/z3/client.ts';
 import type { WorkspaceSnapshot } from './state.ts';
 import { loadLocalSnapshot, makeBackup, saveLocalSnapshot } from './state.ts';
 import { buildStarterForModel } from './starter.ts';
-import { loadWasmPackModule, makePackAwareWasmCallFn } from './wasm-loader.ts';
+import { getWebWasmBridge } from './wasm-loader.ts';
 import { WorkbenchPage } from './components/WorkbenchPage.tsx';
 import { ReportPage } from './components/ReportPage.tsx';
 import { SelfCheckDemoPage } from './components/SelfCheckDemoPage.tsx';
 import { ModelCorpusPage } from './components/ModelCorpusPage.tsx';
+import { LogicBuilderPage } from './components/LogicBuilderPage.tsx';
 
-type TabKey = 'selfcheck' | 'workbench' | 'library';
+type TabKey = 'selfcheck' | 'workbench' | 'library' | 'builder';
 
 function initialTab(): TabKey {
   const h = window.location.hash.replace(/^#/, '');
   if (h === 'workbench') return 'workbench';
   if (h === 'library') return 'library';
+  if (h === 'builder') return 'builder';
   return 'selfcheck';
 }
 
 export function App() {
-  const staticBridge = useMemo<ModelBridge>(() => new StaticRunner({
-    manifestUrl: `${import.meta.env.BASE_URL || './'}model-data/summary.json`.replace(/([^:]\/)\/+/g, '$1'),
-    fetchJson: async (url: string) => {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(`加载模型数据失败（HTTP ${r.status}）`);
-      return r.json();
-    },
-  }), []);
-
-  const [wasmBridge, setWasmBridge] = useState<ModelBridge | null>(null);
+  const wasmBridge = useMemo(() => getWebWasmBridge(), []);
   const [wasmStatus, setWasmStatus] = useState<'loading' | 'ready' | 'error'>('loading');
 
   useEffect(() => {
     let cancelled = false;
-    loadWasmPackModule(0)
+    wasmBridge.getPackModule(0)
       .then(() => {
-        if (cancelled) return;
-        setWasmBridge(new WasmRunner(staticBridge, makePackAwareWasmCallFn()));
-        setWasmStatus('ready');
+        if (!cancelled) setWasmStatus('ready');
       })
       .catch(() => {
-        if (cancelled) return;
-        setWasmStatus('error');
+        if (!cancelled) setWasmStatus('error');
       });
     return () => { cancelled = true; };
-  }, [staticBridge]);
+  }, [wasmBridge]);
 
   const savedRef = useRef<WorkspaceSnapshot | null>(loadLocalSnapshot());
   const [tab, setTab] = useState<TabKey>(initialTab);
@@ -63,9 +52,11 @@ export function App() {
   const [modelOptions, setModelOptions] = useState<{ id: string; title: string }[]>([]);
   const [lastReport, setLastReport] = useState<CollisionReport | null>(null);
   const [lastMarkdown, setLastMarkdown] = useState('');
+  const [installCopyHint, setInstallCopyHint] = useState('');
+  const [installCmdOpen, setInstallCmdOpen] = useState(false);
 
   useEffect(() => {
-    staticBridge.listModels()
+    wasmBridge.listModels()
       .then((list) => {
         setModelOptions(list.map((m) => ({
           id: m.id,
@@ -73,14 +64,14 @@ export function App() {
         })));
       })
       .catch(() => {});
-  }, [staticBridge]);
+  }, [wasmBridge]);
 
   const initStarterFor = useCallback(async (id: string) => {
-    const spec = await staticBridge.getModelSpec(id);
+    const spec = await wasmBridge.getModelSpec(id);
     const st = buildStarterForModel(spec);
     setDraft(st.rule);
     setMapping(st.mapping);
-  }, [staticBridge]);
+  }, [wasmBridge]);
 
   useEffect(() => {
     if (modelOptions.length === 0) return;
@@ -93,8 +84,8 @@ export function App() {
 
   useEffect(() => {
     if (!selectedModelId) return;
-    saveLocalSnapshot(makeBackup({ selectedModelId, engine: wasmBridge ? 'wasm' : 'precompute', rule: draft, mapping }));
-  }, [selectedModelId, draft, mapping, wasmBridge]);
+    saveLocalSnapshot(makeBackup({ selectedModelId, engine: 'wasm', rule: draft, mapping }));
+  }, [selectedModelId, draft, mapping]);
 
   useEffect(() => {
     window.location.hash = tab === 'selfcheck' ? '' : `#${tab}`;
@@ -119,27 +110,27 @@ export function App() {
 
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__RS_BRIDGE__ = {
-      runWasm: wasmBridge ? (id: string, args: JsonValue[]) => wasmBridge.run(id, args) : null,
-      runPrecompute: (id: string, args: JsonValue[]) => staticBridge.run(id, args),
-      listModels: () => staticBridge.listModels(),
+      runWasm: (id: string, args: JsonValue[]) => wasmBridge.run(id, args),
+      listModels: () => wasmBridge.listModels(),
     };
-  }, [wasmBridge, staticBridge]);
+  }, [wasmBridge]);
 
   const z3ClientRef = useRef<Z3WorkerClient | null>(null);
   const z3InitRef = useRef<boolean>(false);
-  const activeBridge: ModelBridge = wasmBridge || staticBridge;
+  const activeBridge: ModelBridge = wasmBridge;
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
           <h1>司直 Sizhi</h1>
-          <span className="subtitle">Agent 法律论据自证 · 规则对撞工作台</span>
+          <span className="subtitle">AI 回答验真 · 法律人审阅试算 · 规则对撞与逻辑搭建</span>
         </div>
         <nav className="nav-tabs" aria-label="主导航">
           <button type="button" className={tab === 'selfcheck' ? 'active' : ''} data-testid="nav-selfcheck" onClick={() => setTab('selfcheck')}>Agent 自证演示</button>
           <button type="button" className={tab === 'workbench' ? 'active' : ''} data-testid="nav-workbench" onClick={() => setTab('workbench')}>草案对撞</button>
           <button type="button" className={tab === 'library' ? 'active' : ''} data-testid="nav-library" onClick={() => setTab('library')}>法条与模型库</button>
+          <button type="button" className={tab === 'builder' ? 'active' : ''} data-testid="nav-builder" onClick={() => setTab('builder')}>逻辑搭建</button>
         </nav>
         <div className="engine-bar">
           <span className="tag" data-testid="wasm-status" data-status={wasmStatus}>
@@ -156,12 +147,40 @@ export function App() {
       )}
 
       <main className="main-content">
+        {tab === 'selfcheck' && (
+          <section className="panel" data-testid="install-agent-card" style={{ marginBottom: 16 }}>
+            <div className="row-between">
+              <h2 style={{ marginBottom: 4 }}>司直：给 AI 法律回答「验真」的规则核验器</h2>
+              <span className="tag">模型与公式 Lean 实算 · 法条原文逐字核对</span>
+            </div>
+            <p className="small" style={{ marginBottom: 4 }} data-testid="value-prop-3lines">
+              ① 司直用原版 Lean 法律模型、纯 Lean 三值逻辑与哈希锁定法条原文核验 Agent 论据，只给「验证通过」或「打回重写」，不猜中文关键词。<br />
+              ② 专业法律人也可以绕过 Agent：到「法条与模型库」按中文表单填参数试算并导出审阅单，或到「逻辑搭建」用连线组合多条规则看结论翻转。<br />
+              ③ 给 Agent 接入有两种省事方式：下载单文件本地版一键配置 MCP/Skill，或在支持 Node 的沙箱里直接拉取本静态站的 WASM 模型远程自证。
+            </p>
+            <div className="toolbar no-print" style={{ marginTop: 10 }}>
+              <a className="btn btn-primary" data-testid="releases-download-link" href="https://github.com/King-ty/sizhi/releases" target="_blank" rel="noreferrer">下载本地单文件版（GitHub Releases）</a>
+              <button type="button" className="btn" data-testid="copy-install-cmd-btn" onClick={async () => {
+                const text = './sizhi install   # 本地配置 MCP + Skill\n./sizhi serve    # 启动本地网页+API+MCP HTTP 服务（仅本机回环，带 token）\n# 免装 exe 的 Node 沙箱直用静态站 WASM：node --experimental-strip-types client/index.mjs selfcheck <bundle.json> --base-url ' + window.location.origin + '/';
+                try { await navigator.clipboard.writeText(text); setInstallCopyHint('已复制安装与接入命令'); } catch { setInstallCopyHint('浏览器未授权剪贴板，请查看下方命令文本'); }
+                setInstallCmdOpen(true);
+              }}>复制安装 / 接入命令</button>
+              <button type="button" className="btn-small" data-testid="quick-go-library" onClick={() => setTab('library')}>直接试：中文表单与模型库</button>
+              <button type="button" className="btn-small" data-testid="quick-go-builder" onClick={() => setTab('builder')}>直接试：逻辑搭建</button>
+            </div>
+            {installCopyHint && <div className="small muted" data-testid="copy-install-hint">{installCopyHint}</div>}
+            <details open={installCmdOpen} onToggle={(e) => setInstallCmdOpen(e.currentTarget.open)} style={{ marginTop: 6 }}>
+              <summary className="small muted">查看命令文本（安装、本地服务与免装 exe CDN 调用示例）</summary>
+              <pre className="code-viewer mono small" data-testid="install-cmd-text">{'./sizhi install                  # 自动写入本机 Agent 的 MCP 配置与 SKILL.md\n./sizhi serve                    # 本地一体化服务（网页 + HTTP API + MCP Streamable HTTP，带 token）\n./sizhi selfcheck bundle.json --offline --cache-dir ~/.cache/sizhi/http-cache  # 小首包离线缓存复跑\nnode --experimental-strip-types client/index.mjs selfcheck bundle.json --base-url <本页地址> --memory  # 免装 exe 沙箱直用 WASM'}</pre>
+            </details>
+          </section>
+        )}
         {tab === 'selfcheck' && <SelfCheckDemoPage wasmBridge={wasmBridge} wasmReady={wasmStatus === 'ready'} />}
         {tab === 'workbench' && selectedModelId && (
           <>
             <WorkbenchPage
               bridge={activeBridge}
-              engine={wasmBridge ? 'wasm' : 'precompute'}
+              engine="wasm"
               selectedModelId={selectedModelId}
               onSelectModel={handleSelectModelInWorkbench}
               onImportSnapshot={handleImportSnapshot}
@@ -186,6 +205,7 @@ export function App() {
           </>
         )}
         {tab === 'library' && <ModelCorpusPage bridge={activeBridge} onUseModel={handleUseModel} />}
+        {tab === 'builder' && <LogicBuilderPage bridge={activeBridge} logicEval={wasmBridge.logicEval()} />}
       </main>
 
       <footer className="footer">

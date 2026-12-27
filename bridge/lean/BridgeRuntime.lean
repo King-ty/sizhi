@@ -148,6 +148,21 @@ def triOr (a b : CnLaw.Organization.FactStatus) : CnLaw.Organization.FactStatus 
   | .negated, .negated => .negated
   | _, _ => .undetermined
 
+def triIf (c a b : CnLaw.Organization.FactStatus) : CnLaw.Organization.FactStatus :=
+  match c with
+  | .established => a
+  | .negated => b
+  | .undetermined =>
+    match a, b with
+    | .established, .established => .established
+    | .negated, .negated => .negated
+    | .undetermined, .undetermined => .undetermined
+    | _, _ => .undetermined
+
+def checkPropWith (p : Prop) (inst : Decidable p) (errMsg : String) : Except String (PLift p) :=
+  letI : Decidable p := inst
+  if h : p then .ok (PLift.up h) else .error errMsg
+
 def triOrd (a : CnLaw.Organization.FactStatus) : Nat :=
   match a with
   | .negated => 0
@@ -269,5 +284,196 @@ def evalLogicJson (logicStr resultsStr : String) : String :=
   | .ok lj, .ok rj => responseJson (evalLogic lj rj)
   | .error e, _ => responseJson (.error ("logic JSON 解析失败: " ++ e))
   | _, .error e => responseJson (.error ("results JSON 解析失败: " ++ e))
+
+
+-- JSON 公式 DSL（用于外部传入无限定义域函数参数）：全部求值由本文件的纯 Lean 代码执行。
+def dslSupportedOps : List String :=
+  ["lit", "arg", "var", "let", "field", "not", "and", "or", "implies", "cmp", "if", "add", "sub", "mul", "div", "toBool", "toTri"]
+
+private partial def validateDslLoop (dsl : Val) (numArgs : Nat) (bound : List String) (fuel : Nat) : Except String Unit := do
+  if fuel == 0 then throw "公式校验深度超出预算"
+  let op ← parseString (← objField dsl "op")
+  if !(dslSupportedOps.contains op) then throw ("不支持的公式算子 op: " ++ op)
+  match op with
+  | "lit" => pure ()
+  | "arg" =>
+    let idx ← parseNat (← objField dsl "index")
+    if idx < numArgs then pure () else throw ("arg 索引超出函数参数个数: " ++ toString idx)
+  | "var" =>
+    let name ← parseString (← objField dsl "name")
+    if bound.contains name then pure () else throw ("公式引用了未绑定变量: " ++ name)
+  | "let" =>
+    let name ← parseString (← objField dsl "name")
+    validateDslLoop (← objField dsl "value") numArgs bound (fuel - 1)
+    validateDslLoop (← objField dsl "body") numArgs (name :: bound) (fuel - 1)
+  | "field" =>
+    let _ := (← parseString (← objField dsl "field"))
+    validateDslLoop (← objField dsl "arg") numArgs bound (fuel - 1)
+  | "not" | "toBool" | "toTri" =>
+    validateDslLoop (← objField dsl "arg") numArgs bound (fuel - 1)
+  | "and" | "or" | "add" | "sub" | "mul" | "div" =>
+    let arr ← RuleSandbox.BJson.asArr (← objField dsl "args")
+    for child in arr do
+      validateDslLoop child numArgs bound (fuel - 1)
+  | "implies" =>
+    validateDslLoop (← objField dsl "a") numArgs bound (fuel - 1)
+    validateDslLoop (← objField dsl "b") numArgs bound (fuel - 1)
+  | "cmp" =>
+    let cmpOp ← parseString (← objField dsl "cmpOp")
+    if !(["==", "!=", "<", "<=", ">", ">="].contains cmpOp) then throw ("不支持的 cmpOp: " ++ cmpOp)
+    let subArgs ← RuleSandbox.BJson.asArr (← objField dsl "args")
+    if subArgs.size != 2 then throw "cmp 的 args 必须恰好 2 个操作数"
+    for child in subArgs do
+      validateDslLoop child numArgs bound (fuel - 1)
+  | "if" =>
+    validateDslLoop (← objField dsl "cond") numArgs bound (fuel - 1)
+    validateDslLoop (← objField dsl "then") numArgs bound (fuel - 1)
+    validateDslLoop (← objField dsl "else") numArgs bound (fuel - 1)
+  | _ => throw ("未知公式算子: " ++ op)
+
+def parseFnExprDsl (j : Val) (numArgs : Nat) : Except String Val := do
+  validateDslLoop j numArgs [] 1000
+  pure j
+
+private def evalDslCmp (cmpOp : String) (a b : Val) : Except String Val := do
+  match cmpOp with
+  | "==" => pure (serTri (if RuleSandbox.BJson.toStr a == RuleSandbox.BJson.toStr b then .established else .negated))
+  | "!=" => pure (serTri (if RuleSandbox.BJson.toStr a != RuleSandbox.BJson.toStr b then .established else .negated))
+  | _ =>
+    let x ← parseInt a
+    let y ← parseInt b
+    let ok :=
+      if cmpOp == "<" then x < y
+      else if cmpOp == "<=" then x ≤ y
+      else if cmpOp == ">" then x > y
+      else x ≥ y
+    pure (serTri (if ok then .established else .negated))
+
+partial def evalDsl (dsl : Val) (fnArgs : Array Val) (env : List (String × Val)) (fuel : Nat) : Except String Val := do
+  if fuel == 0 then throw "公式求值步数超出预算"
+  let op ← parseString (← objField dsl "op")
+  match op with
+  | "lit" => objField dsl "value"
+  | "arg" =>
+    let idx ← parseNat (← objField dsl "index")
+    if idx < fnArgs.size then pure fnArgs[idx]! else throw "arg 索引超出运行时参数数组"
+  | "var" =>
+    let name ← parseString (← objField dsl "name")
+    match env.find? (fun p => p.1 == name) with
+    | some p => pure p.2
+    | none => throw ("未绑定变量: " ++ name)
+  | "let" =>
+    let name ← parseString (← objField dsl "name")
+    let vVal ← evalDsl (← objField dsl "value") fnArgs env (fuel - 1)
+    evalDsl (← objField dsl "body") fnArgs ((name, vVal) :: env) (fuel - 1)
+  | "field" =>
+    let fname ← parseString (← objField dsl "field")
+    let v ← evalDsl (← objField dsl "arg") fnArgs env (fuel - 1)
+    match v with
+    | .null => pure .null
+    | _ => objField v fname
+  | "not" =>
+    let t ← parseTri (← evalDsl (← objField dsl "arg") fnArgs env (fuel - 1))
+    pure (serTri (triNot t))
+  | "toBool" =>
+    let v ← evalDsl (← objField dsl "arg") fnArgs env (fuel - 1)
+    match v with
+    | .bool b => pure (.bool b)
+    | _ =>
+      let t ← parseTri v
+      pure (.bool (t == .established))
+  | "toTri" =>
+    let v ← evalDsl (← objField dsl "arg") fnArgs env (fuel - 1)
+    match v with
+    | .bool true => pure (serTri .established)
+    | .bool false => pure (serTri .negated)
+    | _ =>
+      let t ← parseTri v
+      pure (serTri t)
+  | "and" =>
+    let arr ← RuleSandbox.BJson.asArr (← objField dsl "args")
+    let mut acc : CnLaw.Organization.FactStatus := .established
+    for child in arr do
+      let t ← parseTri (← evalDsl child fnArgs env (fuel - 1))
+      acc := triAnd acc t
+    pure (serTri acc)
+  | "or" =>
+    let arr ← RuleSandbox.BJson.asArr (← objField dsl "args")
+    let mut acc : CnLaw.Organization.FactStatus := .negated
+    for child in arr do
+      let t ← parseTri (← evalDsl child fnArgs env (fuel - 1))
+      acc := triOr acc t
+    pure (serTri acc)
+  | "implies" =>
+    let a ← parseTri (← evalDsl (← objField dsl "a") fnArgs env (fuel - 1))
+    let b ← parseTri (← evalDsl (← objField dsl "b") fnArgs env (fuel - 1))
+    pure (serTri (triOr (triNot a) b))
+  | "cmp" =>
+    let cmpOp ← parseString (← objField dsl "cmpOp")
+    let arr ← RuleSandbox.BJson.asArr (← objField dsl "args")
+    if arr.size != 2 then throw "cmp args 长度须为 2"
+    let a ← evalDsl arr[0]! fnArgs env (fuel - 1)
+    let b ← evalDsl arr[1]! fnArgs env (fuel - 1)
+    evalDslCmp cmpOp a b
+  | "if" =>
+    let cv ← evalDsl (← objField dsl "cond") fnArgs env (fuel - 1)
+    match cv with
+    | .bool true => evalDsl (← objField dsl "then") fnArgs env (fuel - 1)
+    | .bool false => evalDsl (← objField dsl "else") fnArgs env (fuel - 1)
+    | _ =>
+      let t ← parseTri cv
+      match t with
+      | .established => evalDsl (← objField dsl "then") fnArgs env (fuel - 1)
+      | .negated => evalDsl (← objField dsl "else") fnArgs env (fuel - 1)
+      | .undetermined =>
+        let tv ← evalDsl (← objField dsl "then") fnArgs env (fuel - 1)
+        let ev ← evalDsl (← objField dsl "else") fnArgs env (fuel - 1)
+        if RuleSandbox.BJson.toStr tv == RuleSandbox.BJson.toStr ev then pure tv else pure (serTri .undetermined)
+  | "add" | "sub" | "mul" | "div" =>
+    let arr ← RuleSandbox.BJson.asArr (← objField dsl "args")
+    let nums ← arr.toList.mapM (fun x => do let v ← evalDsl x fnArgs env (fuel - 1); parseInt v)
+    let res : Int :=
+      match op, nums with
+      | "add", a :: b :: _ => a + b
+      | "sub", a :: b :: _ => a - b
+      | "mul", a :: b :: _ => a * b
+      | "div", a :: b :: _ => a / b
+      | "add", [a] => a
+      | _, _ => 0
+    pure (Val.num res)
+  | _ => throw ("未知公式算子: " ++ op)
+
+def runDslInto {α : Type} (fallback : α) (parser : Val → Except String α) (dsl : Val) (args : Array Val) : α :=
+  match evalDsl dsl args [] 10000 with
+  | .ok resJ =>
+    match parser resJ with
+    | .ok v => v
+    | .error _ => fallback
+  | .error _ => fallback
+
+
+def tagFieldStr (j : Val) : String :=
+  match j with
+  | .obj fs =>
+    match fs.find? (fun p => p.1 == "tag") with
+    | some (_, .str s) => s
+    | _ => ""
+  | _ => ""
+
+def evalDslReturnsTrue (dsl : Val) (args : Array Val) : Bool :=
+  match evalDsl dsl args [] 10000 with
+  | .ok v =>
+    match parseTri v with
+    | .ok t => t == .established
+    | .error _ => false
+  | .error _ => false
+
+def evalDslPropVal (dsl : Val) (args : Array Val) : Prop :=
+  if evalDslReturnsTrue dsl args then True else False
+
+def parsePropVal (j : Val) : Except String Prop :=
+  match parseTri j with
+  | .ok t => pure (if t == .established then True else False)
+  | .error _ => .error "Prop 参数须为三值字符串或布尔值"
 
 end RuleSandbox.Bridge

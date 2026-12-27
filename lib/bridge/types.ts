@@ -17,11 +17,13 @@ export type ParamKind =
   | 'fin'
   | 'sum'
   | 'fun-table'
+  | 'fn-expr'
   | 'other';
 
 export interface AdtCaseSpec {
   tag: string;
   fields: ParamFieldSpec[];
+  sampleFields?: JsonValue[];
 }
 
 export interface ParamFieldSpec {
@@ -35,7 +37,6 @@ export interface ParamFieldSpec {
   item?: ParamFieldSpec;
   element?: ParamFieldSpec;
   items?: ParamFieldSpec[];
-  factHint?: string;
   values?: string[];
   cases?: AdtCaseSpec[];
   size?: number;
@@ -43,6 +44,9 @@ export interface ParamFieldSpec {
   right?: ParamFieldSpec;
   domainKeys?: string[];
   ret?: ParamFieldSpec;
+  args?: ParamFieldSpec[];
+  allowedNumbers?: number[];
+  sampleDomain?: JsonValue[];
 }
 
 export interface ParamSpec extends ParamFieldSpec {
@@ -78,31 +82,38 @@ export interface ResultSpec {
   items?: ResultSpec[];
   values?: string[];
   ret?: ResultSpec;
+  fromProp?: boolean;
 }
 
 export interface ModelSummary {
   id: string;
-  module: string;
+  module?: string;
   name: string;
   lawId: string;
   lawTitle?: string;
   edition: string;
   article: string;
   paragraph: string;
-  quote: string;
+  quote?: string;
   quoteVerbatim?: boolean;
-  conclusion: string;
+  conclusion?: string;
   scopeNote?: string;
   externalFacts?: string;
   supported: boolean;
   skipReason?: string;
-  precomputeMode: 'exhaustive' | 'sample' | 'unsupported';
+  precomputeMode?: 'exhaustive' | 'sample' | 'unsupported';
   paramCount: number;
 }
 
 export interface ModelSpec extends ModelSummary {
+  module: string;
+  quote: string;
+  conclusion: string;
+  precomputeMode: 'exhaustive' | 'sample' | 'unsupported';
   params: ParamSpec[];
   result: ResultSpec;
+  externalFactsArr?: string[];
+  assumptions?: string[];
   dataFile?: string;
   quoteVerified?: boolean;
   quoteSourceFile?: string;

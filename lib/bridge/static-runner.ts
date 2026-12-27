@@ -99,14 +99,14 @@ export class StaticRunner implements ModelBridge {
     if (packIdx === undefined || !packFile) throw new Error(`模型缺少参数分包索引：${modelId}`);
     let pack = this.specPackCache.get(packIdx);
     if (!pack) {
-      const raw = (await this.source.fetchJson(this.resolveUrl(packFile))) as { models?: Record<string, { params: ParamSpec[]; result: ResultSpec }> };
+      const raw = (await this.source.fetchJson(this.resolveUrl(packFile))) as { models?: Record<string, Partial<ModelSpec> & { params: ParamSpec[]; result: ResultSpec }> };
       if (!raw || typeof raw.models !== 'object') throw new Error(`参数分包格式错误：${packFile}`);
       pack = raw.models;
       this.specPackCache.set(packIdx, pack);
     }
     const extra = pack[modelId];
     if (!extra) throw new Error(`参数分包 ${packFile} 中未找到模型：${modelId}`);
-    const fullSpec: ModelSpec = { ...spec, params: extra.params, result: extra.result };
+    const fullSpec: ModelSpec = { ...spec, ...extra };
     this.resolvedSpecCache.set(modelId, fullSpec);
     return fullSpec;
   }

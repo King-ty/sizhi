@@ -55,6 +55,11 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
     lines.push(`note: 存在 ${report.stats.failed} 项硬指标未过，按上面 help 修改论据包后重新自证（重试由调用方 Agent 自行决定）。`);
   }
 
+  if (report.reportHash) {
+    lines.push('');
+    lines.push(`note: reportHash=${report.reportHash}（复现一致性内容指纹：同上游 commit、同语料哈希、同输入与同模型实算结果则相同，不证明法律解释本身正确）`);
+  }
+
   lines.push('');
   lines.push('边界说明：');
   for (const n of report.boundaryNotes) lines.push(`  - ${n}`);

@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// Unified `sizhi` entry: --version | mcp | install | uninstall | serve | selfcheck(list/spec/run...).
+
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { startStdioMcp } from './mcp-server.mjs';
+import { runVerifyCli } from './verify.mjs';
+import { runInstallCli } from './install.mjs';
+import { runServeCli } from './serve.mjs';
+import { runRemoteCli } from '../client/index.mjs';
+
+const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
+
+function versionText() {
+  return globalThis.__SIZHI_VERSION__ || '0.3.0';
+}
+
+function extractBridgeOpts(argv) {
+  const bridgeOpts = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--offline') bridgeOpts.offline = true;
+    else if (a === '--base-url') bridgeOpts.baseUrl = argv[++i];
+    else if (a === '--cache-dir') bridgeOpts.cacheDir = argv[++i];
+    else rest.push(a);
+  }
+  return { bridgeOpts, rest };
+}
+
+export async function runSizhiMain(argv = process.argv.slice(2)) {
+  if (argv.includes('--version') || argv.includes('-v') || argv[0] === 'version') {
+    process.stdout.write(`${versionText()}\n`);
+    return 0;
+  }
+
+  const cmd = argv[0];
+  const sub = argv.slice(1);
+  if (cmd === 'mcp') {
+    const { bridgeOpts } = extractBridgeOpts(sub);
+    const engineArgIdx = sub.indexOf('--engine');
+    const engine = engineArgIdx >= 0 ? (sub[engineArgIdx + 1] || 'wasm') : (process.env.SIZHI_MODEL_ENGINE || 'wasm');
+    await startStdioMcp({ engine, bridgeOpts });
+    return undefined; // keep process alive on stdio
+  }
+  if (cmd === 'install') {
+    return runInstallCli(sub, 'install');
+  }
+  if (cmd === 'uninstall') {
+    return runInstallCli(sub, 'uninstall');
+  }
+  if (cmd === 'remote') {
+    return runRemoteCli(sub);
+  }
+  if (cmd === 'serve') {
+    await runServeCli(sub);
+    return undefined; // keep process alive on HTTP listen
+  }
+
+  return runVerifyCli(argv);
+}
+
+if (!IS_BUNDLED && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  runSizhiMain().then((code) => {
+    if (typeof code === 'number') process.exitCode = code;
+  }).catch((e) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    process.stderr.write(JSON.stringify({ ok: false, error: msg }) + '\n');
+    process.exitCode = 2;
+  });
+}

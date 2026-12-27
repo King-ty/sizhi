@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultConcurrency, fetchRepoFiles, mapPool, resolveEmscriptenEnv, run } from './wasm-env.mjs';
+import { writeResourceHashes } from './runtime-hashes.mjs';
 import { generateRootWrapperSource } from './build-model-data.mjs';
 import { indexCText, collectClosureFromIndex, emitCombinedSpecsC, isPureFunctionBody } from './c-func-extract.mjs';
 import { leanEnv, leanPrefix, leanCompileFile, parseLeanRuntimeImports, computeModuleClosure } from './bridge-compile.mjs';
@@ -705,7 +706,7 @@ async function main() {
     }
     const modelToPack = {};
     for (const pr of packResults) for (const id of pr.modelIds) modelToPack[id] = pr.packIndex;
-    const publicPacks = packResults.map((pr) => ({ mjs: pr.mjs, wasm: pr.wasm, modelCount: pr.modelCount, bytes: pr.bytes }));
+    const publicPacks = packResults.map((pr) => ({ mjs: pr.mjs, wasm: pr.wasm, modelCount: pr.modelCount, bytes: pr.bytes, sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(outDir, pr.wasm))).digest('hex') }));
     fs.writeFileSync(path.join(outDir, 'wasm-packs.json'), JSON.stringify({
       format: 'sizhi-wasm-packs',
       version: 1,
@@ -716,7 +717,7 @@ async function main() {
 
     // Fail-closed post-link real execution smoke on every pack (prevents silently stubbed initializers).
     const { pathToFileURL } = await import('node:url');
-    const vecPath = path.join(ROOT, 'public/model-data/verification-vectors.json');
+    const vecPath = path.join(ROOT, 'qa-data/verification-vectors.json');
     const vecs = JSON.parse(fs.readFileSync(vecPath, 'utf8'));
     for (const pr of packResults) {
       const mod = await import(pathToFileURL(path.join(outDir, pr.mjs)).href).then((m) => m.default({ locateFile: (f) => path.join(outDir, f) }));
@@ -744,6 +745,7 @@ async function main() {
         if (!usedObjCachePaths.has(full)) fs.rmSync(full, { force: true });
       }
     }
+    writeResourceHashes(path.join(ROOT, 'public'));
     console.log(`[build:wasm] 全部 ${packResults.length} 个分包均 ≤15MB（最大 ${(maxBytes / 1024 / 1024).toFixed(2)} MB），已通过每包真实模型与公式冒烟自检，共接入 ${supported.length} 个可算模型。`);
     return;
   }

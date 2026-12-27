@@ -30,6 +30,11 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
       <div className="muted small">
         结论 C：<code>{report.conclusion}</code> ｜ Lean 公式实算：<code data-testid={`${testIdPrefix}-computed`}>{report.computedConclusion ?? '未得出'}</code> ｜ 模型真跑 {report.stats.modelRuns} 次 · Lean 公式求值 {report.stats.logicEvals} 次
       </div>
+      {report.reportHash && (
+        <div className="muted small mono" data-testid={`${testIdPrefix}-report-hash`} title="同一上游版本、语料、输入与模型实算结果下复跑哈希相同；不证明法律解释正确">
+          reportHash：{report.reportHash}
+        </div>
+      )}
       <div className="toolbar report-view-switch">
         <button type="button" className={`btn-small ${tab === 'cards' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-cards`} onClick={() => setTab('cards')}>逐项卡片</button>
         <button type="button" className={`btn-small ${tab === 'text' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-text`} onClick={() => setTab('text')}>编译器风文本</button>

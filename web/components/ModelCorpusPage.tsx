@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ModelSummary } from '../../lib/bridge/types.ts';
-import { parseRawParamInput, sampleArgsForParams } from '../../lib/bridge/param-defaults.ts';
+import { defaultArgForParam, sampleArgsForParams } from '../../lib/bridge/param-defaults.ts';
+import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
+import { buildModelReviewMarkdown, computeModelReviewHash, triToZhLabel } from '../../lib/selfcheck/review-export.ts';
+import { ParamValueInput } from './ParamValueInput.tsx';
 import type { CorpusBundle } from '../../lib/verify/types.ts';
 import type { CorpusPackResolver } from '../../lib/verify/citation.ts';
 import { articleMatchesFile, parseArticleNumber, resolveLawInRegistry } from '../../lib/verify/citation.ts';
@@ -20,19 +23,51 @@ interface LockedFileInfo {
   canonicalTitle: string;
 }
 
+function ArgsJsonPanel({ args, onApply }: { args: JsonValue[]; onApply: (next: JsonValue[]) => void }) {
+  const [errText, setErrText] = useState('');
+  const key = JSON.stringify(args);
+  return (
+    <details className="no-print" data-testid="trial-json-details" style={{ marginTop: 8 }}>
+      <summary className="small muted">JSON 模式查看 / 编辑整组参数（点开后可直接改 JSON 数组）</summary>
+      <textarea
+        key={key}
+        className="code-area"
+        rows={4}
+        defaultValue={key}
+        data-testid="trial-args-json"
+        onChange={(e) => {
+          try {
+            const parsed = JSON.parse(e.target.value) as unknown;
+            if (!Array.isArray(parsed)) { setErrText('JSON 必须是参数数组'); return; }
+            setErrText('');
+            onApply(parsed as JsonValue[]);
+          } catch (err) {
+            setErrText(`JSON 数组语法错误：${err instanceof Error ? err.message : String(err)}`);
+          }
+        }}
+      />
+      {errText && <div className="error-text small" data-testid="trial-json-error">{errText}</div>}
+    </details>
+  );
+}
+
 export function ModelCorpusPage({ bridge, onUseModel }: Props) {
   const [search, setSearch] = useState('');
   const [includeUnsupported, setIncludeUnsupported] = useState(true);
-  const [catalogAll, setCatalogAll] = useState<ModelSpec[]>([]);
   const [models, setModels] = useState<ModelSummary[]>([]);
+  const [listLoading, setListLoading] = useState(false);
   const [totalMatch, setTotalMatch] = useState(0);
   const [selected, setSelected] = useState<ModelSpec | null>(null);
   const [lockedArticle, setLockedArticle] = useState<LockedFileInfo | null>(null);
   const [lockedError, setLockedError] = useState('');
-  const [paramInputs, setParamInputs] = useState<string[]>([]);
+  const [paramValues, setParamValues] = useState<JsonValue[]>([]);
+  const [draftErrorMap, setDraftErrorMap] = useState<Record<number, boolean>>({});
   const [trialRunning, setTrialRunning] = useState(false);
   const [trialResult, setTrialResult] = useState<{ status: string; result?: JsonValue; message?: string } | null>(null);
   const [trialInputError, setTrialInputError] = useState('');
+  const [reviewMdOpen, setReviewMdOpen] = useState(false);
+  const [copyHint, setCopyHint] = useState('');
+  const [upstreamCommit, setUpstreamCommit] = useState('');
 
   const [corpus, setCorpus] = useState<CorpusBundle | null>(null);
   const [resolver, setResolver] = useState<CorpusPackResolver | null>(null);
@@ -51,26 +86,17 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    const base = `${import.meta.env.BASE_URL || './'}model-data/`.replace(/([^:]\/)\/+/g, '$1');
-    const url = new URL(`${base}catalog.json`, document.baseURI).href;
-    fetch(url)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog 加载失败 HTTP ${r.status}`))))
-      .then((j: { models: ModelSpec[] }) => { if (!cancelled && Array.isArray(j.models)) setCatalogAll(j.models); })
-      .catch(() => {});
+    setListLoading(true);
+    bridge.listModels({ text: search.trim() || undefined, includeUnsupported })
+      .then((list) => {
+        if (cancelled) return;
+        setTotalMatch(list.length);
+        setModels(list.slice(0, 200));
+        setListLoading(false);
+      })
+      .catch(() => { if (!cancelled) setListLoading(false); });
     return () => { cancelled = true; };
-  }, []);
-
-  useEffect(() => {
-    if (catalogAll.length === 0) return;
-    const q = search.trim().toLowerCase();
-    const list = catalogAll.filter((m) => {
-      if (!includeUnsupported && !m.supported) return false;
-      if (!q) return true;
-      return [m.id, m.name, m.lawTitle || '', String(m.article), m.quote, m.conclusion].join(' ').toLowerCase().includes(q);
-    });
-    setTotalMatch(list.length);
-    setModels(list.slice(0, 200));
-  }, [catalogAll, search, includeUnsupported]);
+  }, [bridge, search, includeUnsupported]);
 
   const findLockedFileByPath = async (lawTitle: string | undefined, lawId: string | undefined, filePath: string): Promise<LockedFileInfo | null> => {
     if (!resolver) return null;
@@ -110,37 +136,90 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     setLockedArticle({ file: strict.file, text: strict.text, sha256: strict.sha256, canonicalTitle: law.canonicalTitle });
   }, [resolver]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const b = bridge as unknown as { getUpstreamCommit?: () => Promise<string> };
+    if (typeof b.getUpstreamCommit === 'function') {
+      b.getUpstreamCommit().then((c) => { if (!cancelled) setUpstreamCommit(c); }).catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [bridge]);
+
   const selectModel = useCallback(async (id: string) => {
-    const fromCatalog = catalogAll.find((m) => m.id === id);
-    const spec = fromCatalog || await bridge.getModelSpec(id);
+    const spec = await bridge.getModelSpec(id);
     setSelected(spec);
     setTrialResult(null);
     setTrialInputError('');
-    setParamInputs(spec.params.map((p) => {
-      const sample = sampleArgsForParams([p], 2)[0];
-      return typeof sample === 'string' ? sample : JSON.stringify(sample);
-    }));
+    setCopyHint('');
+    setDraftErrorMap({});
+    setParamValues(spec.params.map((p) => defaultArgForParam(p)));
     await loadLockedArticle(spec);
-  }, [catalogAll, bridge, loadLockedArticle]);
+  }, [bridge, loadLockedArticle]);
 
   useEffect(() => {
-    if (selected || catalogAll.length === 0) return;
-    const pick = catalogAll.find((m) => m.supported && m.id.endsWith('DecisionAndTimeLimits.art42GeneralTimeLimit'))
-      || catalogAll.find((m) => m.supported);
+    if (selected || models.length === 0) return;
+    const pick = models.find((m) => m.supported && m.id.endsWith('DecisionAndTimeLimits.art42GeneralTimeLimit'))
+      || models.find((m) => m.supported)
+      || models[0];
     if (pick) void selectModel(pick.id);
-  }, [catalogAll, selected, selectModel]);
+  }, [models, selected, selectModel]);
+
+  const paramSchemaErrors = useMemo(
+    () => (selected ? validateParamValues(selected.params, paramValues) : []),
+    [selected, paramValues],
+  );
+  const hasDraftErrors = Object.values(draftErrorMap).some(Boolean);
+  const hasAnyFormError = paramSchemaErrors.some(Boolean) || hasDraftErrors;
+
+  const reviewInput = useMemo(() => {
+    if (!selected) return null;
+    const efArr = selected.externalFactsArr && selected.externalFactsArr.length > 0
+      ? selected.externalFactsArr
+      : (selected.externalFacts ? selected.externalFacts.split('；').filter(Boolean) : []);
+    return {
+      modelId: selected.id,
+      lawId: selected.lawId,
+      lawTitle: selected.lawTitle || selected.lawId,
+      article: selected.article,
+      paragraph: selected.paragraph,
+      edition: selected.edition,
+      lockedArticleText: lockedArticle ? lockedArticle.text : null,
+      lockedArticleFile: lockedArticle ? lockedArticle.file : null,
+      lockedArticleSha256: lockedArticle ? lockedArticle.sha256 : null,
+      modelQuote: selected.quote,
+      quoteVerbatim: Boolean(selected.quoteVerbatim),
+      quoteSourceFile: selected.quoteSourceFile,
+      quoteFileSha256: selected.quoteFileSha256,
+      conclusion: selected.conclusion,
+      scopeNote: selected.scopeNote,
+      externalFactsArr: efArr,
+      assumptions: selected.assumptions || [],
+      params: selected.params.map((p, i) => ({
+        name: p.name,
+        typeLabel: p.typeLabel,
+        kind: p.kind,
+        unit: p.unit,
+        value: paramValues[i] !== undefined ? paramValues[i] : null,
+      })),
+      runStatus: trialResult ? trialResult.status : 'not-run',
+      runMessage: trialResult?.message || '',
+      modelResult: trialResult?.result,
+      upstreamCommit,
+    };
+  }, [selected, lockedArticle, paramValues, trialResult, upstreamCommit]);
+
+  const reviewMarkdown = useMemo(() => (reviewInput ? buildModelReviewMarkdown(reviewInput) : ''), [reviewInput]);
+  const reviewHash = useMemo(() => (reviewInput ? computeModelReviewHash(reviewInput) : ''), [reviewInput]);
 
   const runTrial = async () => {
     if (!selected) return;
     setTrialInputError('');
-    setTrialResult(null);
-    let args: JsonValue[];
-    try {
-      args = selected.params.map((p, i) => parseRawParamInput(paramInputs[i] ?? '', { ...p, index: i }));
-    } catch (e) {
-      setTrialInputError(e instanceof Error ? e.message : String(e));
+    if (hasAnyFormError) {
+      setTrialInputError(paramSchemaErrors.filter(Boolean).join('；') || '请先修正参数输入格式');
       return;
     }
+    const args: JsonValue[] = paramValues.slice();
+    setTrialResult(null);
     setTrialRunning(true);
     try {
       const r = await bridge.run(selected.id, args);
@@ -150,6 +229,18 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     } finally {
       setTrialRunning(false);
     }
+  };
+
+  const copyReviewMarkdown = async () => {
+    setReviewMdOpen(true);
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(reviewMarkdown);
+        setCopyHint('已复制 Markdown 审阅单到剪贴板（下方也可手动复制）');
+        return;
+      }
+    } catch { /* fall through to manual textarea */ }
+    setCopyHint('已展开 Markdown 全文，可直接全选复制');
   };
 
   const runQuote = async () => {
@@ -197,7 +288,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     setQuoteText('');
   };
 
-  const lawsCountLabel = useMemo(() => `匹配 ${totalMatch} 个模型${totalMatch > 200 ? '（列表显示前 200 个，可继续输入关键词缩小范围）' : ''}`, [totalMatch]);
+  const lawsCountLabel = useMemo(() => `${listLoading ? '检索中 · ' : ''}匹配 ${totalMatch} 个模型${totalMatch > 200 ? '（列表显示前 200 个，可继续输入关键词缩小范围）' : ''}`, [totalMatch, listLoading]);
 
   return (
     <div data-testid="library-page">
@@ -210,7 +301,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
           <div className="toolbar">
             <input
               type="search"
-              placeholder="搜索法名、条号、模型名或结论（如 行政许可法、第四十二条）"
+              placeholder="搜索法名、条号或模型名（如 行政许可法、第四十二条）"
               data-testid="lib-search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -232,7 +323,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                   </span>
                 </div>
                 <div className="mono small">{m.id}</div>
-                <div className="muted small quote-clamp">{m.conclusion || m.quote}</div>
+                <div className="muted small quote-clamp">版次 {m.edition || '—'} · 参数 {m.paramCount} 个</div>
               </div>
             ))}
           </div>
@@ -264,9 +355,27 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 {selected.quoteVerbatim ? '（已逐字命中语料）' : '（模型自带摘要或非逐字引文，请以以上锁定语料原文为准）'}
               </div>
               <blockquote className="law-quote small-quote" data-testid="lib-model-quote">{selected.quote || '（无 quote）'}</blockquote>
-              <p className="small" data-testid="model-conclusion">结论口径：{selected.conclusion || '—'}</p>
-              {selected.scopeNote && <p className="muted small">适用范围：{selected.scopeNote}</p>}
-              {selected.externalFacts && <p className="muted small">外部事实口径：{selected.externalFacts}</p>}
+              <div className="model-notes-card" data-testid="model-reading-notes">
+                <h4>模型说明原文（上游原文完整照搬，不拆句硬配）</h4>
+                <p className="small" data-testid="model-conclusion">结论口径（conclusion）：<span data-testid="model-note-conclusion">{selected.conclusion || '（上游未列）'}</span></p>
+                <div className="small" data-testid="model-note-external-facts">
+                  需外部认定的事实（externalFacts）：
+                  {(selected.externalFactsArr && selected.externalFactsArr.length > 0 ? selected.externalFactsArr : (selected.externalFacts ? selected.externalFacts.split('；').filter(Boolean) : [])).length > 0 ? (
+                    <ul>
+                      {(selected.externalFactsArr && selected.externalFactsArr.length > 0 ? selected.externalFactsArr : (selected.externalFacts || '').split('；').filter(Boolean)).map((s, idx) => <li key={idx}>{s}</li>)}
+                    </ul>
+                  ) : <span className="muted">（上游未列）</span>}
+                </div>
+                <div className="small" data-testid="model-note-assumptions">
+                  建模约定（assumptions）：
+                  {selected.assumptions && selected.assumptions.length > 0 ? (
+                    <ul>
+                      {selected.assumptions.map((s, idx) => <li key={idx}>{s}</li>)}
+                    </ul>
+                  ) : <span className="muted">（上游未列）</span>}
+                </div>
+                <p className="small muted" style={{ marginBottom: 0 }} data-testid="model-note-scope">适用范围（scopeNote）：{selected.scopeNote || '（上游未列）'}</p>
+              </div>
 
               {!selected.supported && (
                 <div className="feedback-box small" data-testid="model-skip-reason">
@@ -274,37 +383,45 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 </div>
               )}
 
-              <h4>手动填参 · 原版 Lean WASM 真值试算</h4>
+              <h4>手动填参（中文友好控件） · 原版 Lean WASM 真值试算</h4>
               {selected.params.length === 0 && <p className="muted small">该模型为 0 参数常量模型，直接点击试算即可。</p>}
               {selected.params.map((p, i) => (
                 <div className="form-param-row" key={i} data-testid={`param-row-${i}`}>
                   <label style={{ minWidth: 260 }}>
-                    参数 {i + 1}：<code>{p.typeLabel}</code>
+                    参数 {i + 1}（<code>{p.name}</code>）：<code>{p.typeLabel}</code>
                     <span className="muted small">（{p.kind}{p.unit && p.unit !== 'none' ? `，单位 ${unitToZh(p.unit)}` : ''}）</span>
-                    {p.factHint && <div className="muted small">{p.factHint}</div>}
                     {p.kind === 'enum' && p.values && (
                       <div className="muted small" data-testid={`param-enum-hint-${i}`}>可选枚举字符串：{p.values.join(' / ')}</div>
                     )}
+                    {p.kind === 'fn-expr' && (
+                      <div className="muted small" data-testid={`param-funexpr-hint-${i}`}>函数参数：默认选公式预设（恒成立/恒不成立/阈值条件等），也可切到「自定义 JSON 公式」编辑 lit/arg/cmp/and 等 DSL 公式</div>
+                    )}
                     {p.kind === 'fun-table' && p.domainKeys && (
-                      <div className="muted small">真值表 JSON 对象，须包含全部键：{p.domainKeys.join(', ')}</div>
+                      <div className="muted small">真值表：须为以下每个定义域键选择返回值：{p.domainKeys.join(', ')}</div>
                     )}
                   </label>
-                  <input
-                    type="text"
-                    data-testid={`param-input-${i}`}
-                    value={paramInputs[i] ?? ''}
-                    onChange={(e) => setParamInputs((prev) => prev.map((x, j) => (j === i ? e.target.value : x)))}
-                  />
+                  <div style={{ flex: 1 }}>
+                    <ParamValueInput
+                      spec={p}
+                      value={paramValues[i] !== undefined ? paramValues[i] : defaultArgForParam(p)}
+                      onChange={(next) => setParamValues((prev) => prev.map((x, j) => (j === i ? next : x)))}
+                      baseTestId={`param-input-${i}`}
+                      onDraftError={(hasErr) => setDraftErrorMap((prev) => ({ ...prev, [i]: hasErr }))}
+                    />
+                    {paramSchemaErrors[i] && <div className="error-text small" data-testid={`param-schema-error-${i}`}>{paramSchemaErrors[i]}</div>}
+                  </div>
                 </div>
               ))}
+              <ArgsJsonPanel args={paramValues} onApply={(next) => { setParamValues(next); setTrialInputError(''); }} />
               {trialInputError && <div className="error-text" data-testid="trial-input-error">{trialInputError}</div>}
-              <div className="toolbar">
-                <button type="button" className="btn-primary" data-testid="run-model-trial-btn" disabled={!selected.supported || trialRunning} onClick={runTrial}>
+              <div className="toolbar no-print">
+                <button type="button" className="btn-primary" data-testid="run-model-trial-btn" disabled={!selected.supported || trialRunning || hasAnyFormError} onClick={runTrial}>
                   {trialRunning ? '模型真算中…' : '用 WASM 真算模型'}
                 </button>
                 <button type="button" className="btn" data-testid="fill-sample-args" onClick={() => {
                   const args = sampleArgsForParams(selected.params, 4);
-                  setParamInputs(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))));
+                  setParamValues(args);
+                  setDraftErrorMap({});
                   setTrialInputError('');
                 }}>填入另一组示例参数</button>
                 {selected.supported && (
@@ -314,10 +431,40 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
               {trialResult && (
                 <div className={`manual-out ${trialResult.status === 'ok' ? '' : 'error-text'}`} data-testid="trial-result" data-status={trialResult.status}>
                   {trialResult.status === 'ok'
-                    ? `模型实算输出：${JSON.stringify(trialResult.result)}`
+                    ? `模型实算输出：${JSON.stringify(trialResult.result)}${typeof trialResult.result === 'string' ? `（${triToZhLabel(trialResult.result)}）` : ''}`
                     : `本次未算出：${trialResult.message || trialResult.status}`}
                 </div>
               )}
+
+              <div className="model-review-card" data-testid="model-review-card">
+                <h4 style={{ marginTop: 0 }}>规则试算审阅报告卡</h4>
+                <div className="mono small muted" data-testid="review-hash">reviewHash：{reviewHash}</div>
+                <div className="small" data-testid="review-law-line">
+                  规则出处：{selected.lawTitle || selected.lawId} 第 {selected.article} 条{selected.paragraph ? ` 第 ${selected.paragraph} 款` : ''}（版次 {selected.edition || '—'}） · <code className="small">{selected.id}</code>
+                </div>
+                <div className="small" data-testid="review-quote-status">
+                  {lockedArticle ? `法条原文：已加载锁定语料原文（${lockedArticle.file}，SHA-256 前 16 位 ${lockedArticle.sha256.slice(0, 16)}）` : '法条原文：尚未加载到锁定语料原文'}
+                  ｜ 模型自带 quote：{selected.quoteVerbatim ? '逐字命中锁定语料' : '非逐字原文，仅参考不冒充原文'}
+                </div>
+                <div className="small" data-testid="review-params-summary">
+                  参数填入值摘要：{paramValues.length > 0 ? paramValues.map((v, i) => `${selected.params[i]?.name || `p${i}`}=${JSON.stringify(v)}`).join('；') : '（0 参数模型）'}
+                </div>
+                <div className="small" data-testid="review-result-line" style={{ fontWeight: 600, marginTop: 4 }}>
+                  模型实算结论：{trialResult ? (trialResult.status === 'ok' ? `${JSON.stringify(trialResult.result)}${typeof trialResult.result === 'string' ? `（${triToZhLabel(trialResult.result)}）` : ''}` : `未算出（${trialResult.message || trialResult.status}）`) : '尚未点击试算（点击上方「用 WASM 真算模型」）'}
+                </div>
+                <p className="muted small" style={{ marginBottom: 6 }}>
+                  诚实说明：本卡证明「这组参数喂入该原版 Lean 模型得到上述实算输出」，不代替法条完整语义审查；任何卷宗原话核对仅确认文字在卷宗中出现，不等于该事实已在法律上被证明为真。
+                </p>
+                <div className="toolbar no-print">
+                  <button type="button" className="btn-small btn-primary" data-testid="copy-review-md-btn" onClick={copyReviewMarkdown}>复制 Markdown 审阅单</button>
+                  <button type="button" className="btn-small" data-testid="print-review-btn" onClick={() => window.print()}>打印审阅报告</button>
+                  <span className="small muted" data-testid="review-copy-hint">{copyHint}</span>
+                </div>
+                <details className="no-print" open={reviewMdOpen} onToggle={(e) => setReviewMdOpen(e.currentTarget.open)}>
+                  <summary className="small muted">查看 / 手动复制 Markdown 全文</summary>
+                  <textarea className="code-area" rows={12} readOnly value={reviewMarkdown} data-testid="review-md-text" />
+                </details>
+              </div>
             </>
           ) : (
             <p className="muted">正在加载模型详情…</p>
