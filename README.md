@@ -125,7 +125,7 @@ npm run test:e2e         # Playwright 浏览器端到端（端口 4185）
   - `adapters/`（L1 适配层）实现 `ResourceSource`（`LocalFsSource`、`CachedHttpSource`（SHA-256 校验、原子写磁盘缓存、`--offline`）、`FetchResourceSource`、纯内存哈希校验源 `HashVerifyingMemorySource`），并提供跨端共享的 **`WasmModelBridge`**（通过 `ResourceSource` 取 `.wasm` 字节实例化模型分包，LRU 上限统一 8，`logicEval` 走包 0 的 `logic_eval_c`）与共享语料解析器。Node 专属实现放 `adapters/node-*.ts`。
   - 宿主薄适配：`web/wasm-loader.ts` 与 `cli/node-runtime.mjs` 只负责组装 `ResourceSource` 与加载环境对应的 glue 工厂（网页动态 URL `import()`；源码 Node 从本地/缓存路径加载；打包单文件通过构建期静态 `glueRegistry` 内嵌全部 84 个 glue 工厂，无需外部 `.mjs`）。因此网页、CLI、MCP、`serve` 与打包二进制运行同一套 `.wasm` 分包，均不需要安装 Lean。
 
-上游版本固定在 `third_party/lean-cn-law` submodule，并记录在 `config/upstream.json`；升级用 `npm run upstream:sync -- --to <commit>` 手动执行并审阅差异，不直接改 submodule 内源文件。生成的模型 JSON、语料分包和 `.wasm` 不入 git，只通过 Release 产物包 `sizhi-artifacts-*.tar.gz` 分发。构建桥接与演示故事脚本见 `scripts/`，验收记录见 `docs/STATUS.md` 与 `docs/CHECKLIST.md`。
+上游版本固定在 `third_party/lean-cn-law` submodule，并记录在 `config/upstream.json`；升级用 `npm run upstream:sync -- --to <commit>` 手动执行并审阅差异，不直接改 submodule 内源文件。生成的模型 JSON、语料分包和 `.wasm` 不入 git，只通过 Release 产物包 `sizhi-artifacts-*.tar.gz` 分发。构建桥接与演示故事脚本见 `scripts/`，验收记录与实测状态见 `docs/STATUS.md`。
 
 ## CLI 与 MCP 速查
 
