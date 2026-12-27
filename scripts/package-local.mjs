@@ -128,8 +128,8 @@ export async function buildLocalPackages(opts = {}) {
 
   const smallTar = path.join(outDir, `${smallName}.tar.gz`);
   const offlineTar = path.join(outDir, `${offlineName}.tar.gz`);
-  execFileSync('tar', ['-czf', smallTar, '-C', stageRoot, smallName], { stdio: 'pipe', timeout: 180_000 });
-  execFileSync('tar', ['-czf', offlineTar, '-C', stageRoot, offlineName], { stdio: 'pipe', timeout: 300_000 });
+  execFileSync('tar', ['-czf', path.basename(smallTar), '-C', stageRoot, smallName], { cwd: outDir, stdio: 'pipe', timeout: 180_000 });
+  execFileSync('tar', ['-czf', path.basename(offlineTar), '-C', stageRoot, offlineName], { cwd: outDir, stdio: 'pipe', timeout: 300_000 });
 
   const summary = {
     platformTarget,
