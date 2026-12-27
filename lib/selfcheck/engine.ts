@@ -5,6 +5,7 @@ import { runQuoteChecks } from '../verify/quote-check.ts';
 import { normWs } from '../verify/text.ts';
 import type { QuoteInput } from '../verify/types.ts';
 import { formatDiagnosticText } from './diagnostic.ts';
+import { canonicalJson, sha256Hex } from './sha256.ts';
 import type {
   ClaimEvidenceInput,
   SelfCheckClaimInput,
@@ -154,6 +155,20 @@ function unknownValueForKind(kind: string | undefined): { can: boolean; value: J
   if (kind === 'tri') return { can: true, value: 'undetermined' };
   if (kind === 'option-int' || kind === 'option') return { can: true, value: null };
   return { can: false, value: null };
+}
+
+const ANCHOR_HONEST_NOTE = '提示：卷宗原话核对仅确认该文字在卷宗材料中出现，不等于该事实已在法律上被证明为真。';
+const corpusHashCache = new WeakMap<object, string>();
+
+function computeCorpusContentHash(corpus: { upstreamCommit: string; files: { file: string; sha256: string }[] }): string {
+  const cached = corpusHashCache.get(corpus as object);
+  if (cached) return cached;
+  const list = [...corpus.files]
+    .map((f) => ({ file: f.file, sha256: f.sha256 }))
+    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  const hex = sha256Hex(canonicalJson(list));
+  corpusHashCache.set(corpus as object, hex);
+  return hex;
 }
 
 export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promise<SelfCheckReport> {
@@ -450,6 +465,13 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
     });
   }
 
+  for (let i = 0; i < checks.length; i += 1) {
+    const c = checks[i];
+    if (c.code === 'evidence-anchor' && !c.help.includes(ANCHOR_HONEST_NOTE)) {
+      checks[i] = { ...c, help: `${c.help} ${ANCHOR_HONEST_NOTE}` };
+    }
+  }
+
   const failedCount = checks.filter((c) => !c.ok).length;
   const passedCount = checks.length - failedCount;
   const overall: SelfCheckReport['overall'] = failedCount === 0 ? 'pass' : 'rejected';
@@ -522,13 +544,34 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
     }
   }
 
+  const upstreamCommit = deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown';
+  const corpusContentHash = computeCorpusContentHash(deps.corpus);
+  const reproducibility = { upstreamCommit, corpusContentHash, modelOutputs: { ...actualResults } };
+  const hashPayload = {
+    upstreamCommit,
+    corpusContentHash,
+    input: {
+      conclusion: req.conclusion,
+      claims: req.claims,
+      logic: req.logic,
+      quotes: req.quotes,
+      caseMaterials: req.caseMaterials,
+    },
+    modelOutputs: reproducibility.modelOutputs,
+    overall,
+    computedConclusion,
+  };
+  const reportHash = sha256Hex(canonicalJson(hashPayload));
+
   const reportWithoutText: Omit<SelfCheckReport, 'textDiagnostic'> = {
     format: 'sizhi-selfcheck',
     version: 1,
     overall,
     conclusion: req.conclusion,
     computedConclusion,
-    upstreamCommit: deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown',
+    upstreamCommit,
+    reproducibility,
+    reportHash,
     checks,
     keyFacts,
     stats: {

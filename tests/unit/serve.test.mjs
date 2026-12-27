@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { startSizhiServe } from '../../cli/serve.mjs';
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const ART42 = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit';
+
+function cliJson(args) {
+  const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', 'cli/verify.mjs', ...args, '--compact'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (r.status !== 0 && r.status !== 1) throw new Error(`CLI 意外退出码 ${r.status}：${r.stderr}`);
+  return JSON.parse(r.stdout);
+}
+
+test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck 与本地 CLI 一致、MCP Streamable HTTP 客户端握手且 rejected 非 isError', async () => {
+  await assert.rejects(() => startSizhiServe({ host: '0.0.0.0', port: 0, root: ROOT }), /回环/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-serve-test-'));
+  const handle = await startSizhiServe({ port: 0, host: '127.0.0.1', token: 'serve-test-token', root: ROOT, sessionFile: path.join(tmp, 'session.json') });
+  const base = handle.url;
+  const authHeaders = { Authorization: 'Bearer serve-test-token' };
+
+  try {
+    assert.equal(fs.statSync(path.join(tmp, 'session.json')).mode & 0o777, 0o600, '会话 token 文件权限应为 600');
+
+    // 无 token 拒绝（401/403）
+    for (const u of ['/api/health', '/api/models', '/api/spec?modelId=x']) {
+      const r = await fetch(base + u);
+      assert.ok(r.status === 401 || r.status === 403, `${u} 无 token 应拒绝，实得 ${r.status}`);
+    }
+    const mcpNoAuth = await fetch(base + '/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', params: {}, id: 1 }),
+    });
+    assert.ok(mcpNoAuth.status === 401 || mcpNoAuth.status === 403, `/mcp 无 token 应拒绝，实得 ${mcpNoAuth.status}`);
+
+    // 带 token HTTP API 可用
+    const modelsRes = await fetch(base + '/api/models?query=art42GeneralTimeLimit', { headers: authHeaders });
+    assert.equal(modelsRes.status, 200);
+    const modelsJ = await modelsRes.json();
+    assert.ok(modelsJ.models.some((m) => m.id === ART42));
+
+    // run 与本地 CLI 一致
+    const runArgs = ['run', ART42, JSON.stringify([35, 'negated'])];
+    const apiRunRes = await fetch(base + '/api/run', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelId: ART42, args: [35, 'negated'] }),
+    });
+    assert.equal(apiRunRes.status, 200);
+    const apiRun = await apiRunRes.json();
+    const cliRun = cliJson(runArgs);
+    assert.deepEqual(apiRun, cliRun, 'HTTP /api/run 结果必须与本地 CLI run 一致');
+
+    // selfcheck pass 与 rejected 对比本地 CLI（rejected 在 API 返回 HTTP 200 且 overall=rejected）
+    const passFile = 'skills/legal-verifier/examples/selfcheck.example.json';
+    const rejFile = 'skills/legal-verifier/examples/selfcheck.reject.example.json';
+    const passBody = JSON.parse(fs.readFileSync(path.join(ROOT, passFile), 'utf8'));
+    const rejBody = JSON.parse(fs.readFileSync(path.join(ROOT, rejFile), 'utf8'));
+
+    const apiPass = await (await fetch(base + '/api/selfcheck', {
+      method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(passBody),
+    })).json();
+    const cliPass = cliJson(['selfcheck', passFile]);
+    assert.deepEqual(apiPass, cliPass, 'HTTP /api/selfcheck pass 结果必须与本地 CLI 一致（含 reportHash）');
+
+    const rejRes = await fetch(base + '/api/selfcheck', {
+      method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(rejBody),
+    });
+    assert.equal(rejRes.status, 200);
+    const apiRej = await rejRes.json();
+    assert.equal(apiRej.overall, 'rejected');
+    assert.deepEqual(apiRej, cliJson(['selfcheck', rejFile]));
+
+    // 官方 MCP SDK Streamable HTTP Client 握手与工具调用
+    const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+      requestInit: { headers: authHeaders },
+    });
+    const client = new Client({ name: 'sizhi-test-client', version: '1.0.0' });
+    await client.connect(transport);
+    try {
+      const tools = await client.listTools();
+      const names = tools.tools.map((t) => t.name).sort();
+      assert.deepEqual(names, ['legal_get_model_spec', 'legal_list_models', 'legal_run_model', 'legal_selfcheck']);
+
+      const mcpRej = await client.callTool({ name: 'legal_selfcheck', arguments: { request: rejBody } });
+      assert.notEqual(mcpRej.isError, true, 'rejected 不得标 isError');
+      const rejParsed = JSON.parse(mcpRej.content[0].text);
+      assert.equal(rejParsed.overall, 'rejected');
+
+      const mcpPass = await client.callTool({ name: 'legal_selfcheck', arguments: { request: passBody } });
+      assert.notEqual(mcpPass.isError, true);
+      assert.equal(JSON.parse(mcpPass.content[0].text).overall, 'pass');
+    } finally {
+      await client.close();
+    }
+  } finally {
+    await handle.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

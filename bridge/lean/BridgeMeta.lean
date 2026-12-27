@@ -1790,15 +1790,11 @@ private partial def paramFieldJson (fname : String) (d : TDesc) (ctx : String) :
   | _ =>
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "other"), ("kind", Json.str "other"), ("unit", Json.str "none")]
 
-private def paramSpecJson (d : TDesc) (idx : Nat) (ctx factHint : String) : Json :=
+private def paramSpecJson (d : TDesc) (idx : Nat) (ctx : String) : Json :=
   let base := paramFieldJson ("p" ++ toString idx) d ctx
-  let baseWithIdx := match base with
-    | .obj fields => Lean.Json.mkObj (("index", toJson idx) :: fields.toList)
-    | other => other
-  if factHint.isEmpty then baseWithIdx
-  else match baseWithIdx with
-    | .obj fields => Lean.Json.mkObj (("factHint", Json.str factHint) :: fields.toList)
-    | other => other
+  match base with
+  | .obj fields => Lean.Json.mkObj (("index", toJson idx) :: fields.toList)
+  | other => other
 
 private partial def resultSpecJson (d : TDesc) : Json :=
   match d with
@@ -1984,7 +1980,8 @@ def metaJsonOfModel {α : Type} (m : CnLaw.LegalModel α) : String :=
     ("conclusion", Json.str m.reading.conclusion),
     ("scopeNote", Json.str m.reading.scopeNote),
     ("externalFactsArr", Json.arr (m.reading.externalFacts.toArray.map Json.str)),
-    ("externalFacts", Json.str (String.intercalate "；" m.reading.externalFacts))
+    ("externalFacts", Json.str (String.intercalate "；" m.reading.externalFacts)),
+    ("assumptions", Json.arr (m.reading.assumptions.toArray.map Json.str))
   ])
 
 def namespaceNameOf (batchTag : String) : String :=
@@ -2096,13 +2093,14 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
   let metaExpr ← mkAppM `RuleSandbox.BridgeMeta.metaJsonOfModel #[mkConst n]
   let metaRes ← Lean.Meta.evalExpr String (mkConst ``String) metaExpr
   let metaParsed := match Lean.Json.parse metaRes with | .ok j => j | .error _ => Json.mkObj []
-  let (lawId, edition, article, paragraph, quote, conclusion, scopeNote, extFacts, extArr) :=
+  let (lawId, edition, article, paragraph, quote, conclusion, scopeNote, extFacts, extArr, assumpArr) :=
     match metaParsed with
     | .obj o =>
       let gs := fun k => match o.get? k with | some (.str s) => s | _ => ""
       let ga := match o.get? "externalFactsArr" with | some (.arr a) => a | _ => #[]
-      (gs "lawId", gs "edition", gs "article", gs "paragraph", gs "quote", gs "conclusion", gs "scopeNote", gs "externalFacts", ga)
-    | _ => ("", "", "", "", "", "", "", "", #[])
+      let gaa := match o.get? "assumptions" with | some (.arr a) => a | _ => #[]
+      (gs "lawId", gs "edition", gs "article", gs "paragraph", gs "quote", gs "conclusion", gs "scopeNote", gs "externalFacts", ga, gaa)
+    | _ => ("", "", "", "", "", "", "", "", #[], #[])
   let ctxText := quote ++ " " ++ conclusion ++ " " ++ extFacts
   let mut reason := ""
   let mut paramsJson := Json.arr #[]
@@ -2156,10 +2154,7 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
               topPlan := plan
               outDesc := outD
               allParamDescs := jsonDs
-              let topJsonDs := plan.filter (fun p => !isProofFieldD p)
-              let pj := jsonDs.mapIdx (fun i d =>
-                let hint := if i < topJsonDs.length && extArr.size == topJsonDs.length then (match extArr[i]? with | some (.str s) => s | _ => "") else ""
-                paramSpecJson d i ctxText hint)
+              let pj := jsonDs.mapIdx (fun i d => paramSpecJson d i ctxText)
               paramsJson := Json.arr pj.toArray
               resultJson := resultSpecJson outDesc
   | _ => reason := "非标准 LegalModel 类型参数"
@@ -2178,6 +2173,8 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
       ("conclusion", Json.str conclusion),
       ("scopeNote", Json.str scopeNote),
       ("externalFacts", Json.str extFacts),
+      ("externalFactsArr", Json.arr extArr),
+      ("assumptions", Json.arr assumpArr),
       ("typeSupported", Json.bool true),
       ("params", paramsJson),
       ("result", resultJson)

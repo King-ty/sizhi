@@ -23,7 +23,8 @@ export function verifyBridgeData(root = ROOT) {
   if (actualCommit !== cfg.commit) throw new Error('submodule commit 与 upstream.json 不一致');
 
   const dataDir = path.join(root, 'public/model-data');
-  const manifest = JSON.parse(fs.readFileSync(path.join(dataDir, 'manifest.json'), 'utf8'));
+  const qaDir = path.join(root, 'qa-data');
+  const manifest = JSON.parse(fs.readFileSync(path.join(qaDir, 'manifest.json'), 'utf8'));
   if (manifest.format !== 'rule-sandbox-manifest') throw new Error('manifest 格式不正确');
   if (!Array.isArray(manifest.models) || manifest.models.length === 0) throw new Error('manifest 模型目录为空');
 
@@ -62,7 +63,7 @@ export function verifyBridgeData(root = ROOT) {
   const expected = new Map();
   const supportedSet = new Set(supported.map((m) => m.id));
   outer: for (const lawEntry of manifest.lawFiles) {
-    const fileJson = JSON.parse(fs.readFileSync(path.join(dataDir, lawEntry.file), 'utf8'));
+    const fileJson = JSON.parse(fs.readFileSync(path.join(qaDir, lawEntry.file), 'utf8'));
     for (const [modelId, payload] of Object.entries(fileJson.models)) {
       if (!supportedSet.has(modelId)) continue;
       const entries = payload.entries;
@@ -106,10 +107,12 @@ export function verifyBridgeData(root = ROOT) {
     if (!fs.existsSync(p) || fs.statSync(p).size < 16) throw new Error(`缺少有效 WASM 产物：public/wasm/${f}`);
   }
 
-  for (const f of ['corpus-bundle.json', 'corpus-registry.json', 'catalog.json']) {
+  for (const f of ['corpus-bundle.json', 'corpus-registry.json', 'models-index.json']) {
     const p = path.join(dataDir, f);
-    if (!fs.existsSync(p) || fs.statSync(p).size < 16) throw new Error(`缺少模型/语料数据文件：public/model-data/${f}`);
+    if (!fs.existsSync(p) || fs.statSync(p).size < 16) throw new Error(`缺少运行时模型/语料数据文件：public/model-data/${f}`);
   }
+  const qaCatalog = path.join(qaDir, 'catalog.json');
+  if (!fs.existsSync(qaCatalog) || fs.statSync(qaCatalog).size < 16) throw new Error('缺少开发者验收目录 qa-data/catalog.json（请运行 npm run fetch:artifacts -- --include-qa 或 npm run build:models）');
 
   console.log(`[smoke-bridge] 通过：目录模型 ${manifest.models.length} 个，可算 ${supported.length} 个（覆盖法律 ID ${distinctLawIds.size} 个），逐字引文哈希与内容核验 ${verbatimChecked} 条全部通过；${sampleJobs.length} 组原生重算与预计算一致；--eval 与 --logic 正常；WASM 分包产物就绪。`);
   return true;

@@ -1,19 +1,24 @@
-// Shared Node runtime for CLI and MCP server: runs original Lean model functions via cross-compiled
-// WASM packs (default) or StaticRunner precomputed tables. Never writes to stdout (safe for MCP stdio).
+// Shared Node runtime for CLI, MCP server and local HTTP server.
+// Default model runs use shared WasmModelBridge over ResourceSource; metadata uses IndexModelBridge
+// (models-index.json + spec-packs only, never fat manifest/catalog/precompute files).
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { StaticRunner } from '../lib/bridge/static-runner.ts';
-import { WasmRunner } from '../lib/bridge/wasm-runner.ts';
-import { makeWasmLogicEvalFn } from '../lib/bridge/logic-eval.ts';
+import { IndexModelBridge } from '../lib/bridge/index-model-bridge.ts';
+import { joinRelPath } from '../lib/bridge/resource-source.ts';
+import { WasmModelBridge } from '../adapters/wasm-model-bridge.ts';
+import os from 'node:os';
+import { LocalFsSource, CachedHttpSource } from '../adapters/node-resource-sources.ts';
+import { buildCorpusResolverFromRegistry, createCorpusResolverFromSource, loadCorpusBundleFromSource } from '../adapters/corpus-resolver.ts';
+
+import { DEFAULT_PUBLIC_BASE_URL } from '../lib/bridge/defaults.ts';
+export { DEFAULT_PUBLIC_BASE_URL };
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-const bridgeCache = new Map();
-const logicCache = new Map();
-const packModuleCache = new Map();
 
 export function loadCorpusBundle(root = REPO_ROOT) {
   const p = path.join(root, 'public/model-data/corpus-bundle.json');
@@ -25,87 +30,53 @@ export function loadCorpusBundle(root = REPO_ROOT) {
   return bundle;
 }
 
-let cachedRegistryResolver = null;
+const corpusResolverCache = new Map();
 
 export function loadNodeCorpusResolver(root = REPO_ROOT) {
-  if (cachedRegistryResolver && cachedRegistryResolver.root === root) return cachedRegistryResolver.resolver;
-  const dataDir = path.join(root, 'public/model-data');
-  const regPath = path.join(dataDir, 'corpus-registry.json');
+  if (corpusResolverCache.has(root)) return corpusResolverCache.get(root);
+  const localPublic = new LocalFsSource(path.join(root, 'public'));
+  const regPath = path.join(root, 'public/model-data/corpus-registry.json');
   if (!fs.existsSync(regPath)) {
     throw new Error('缺少全语料注册表 public/model-data/corpus-registry.json，请先运行 npm run fetch:artifacts 或 npm run build:models');
   }
   const registry = JSON.parse(fs.readFileSync(regPath, 'utf8'));
-  if (!registry || registry.format !== 'sizhi-corpus-registry' || !Array.isArray(registry.laws)) {
-    throw new Error('corpus-registry.json 格式不正确');
-  }
-
-  const packCache = new Map();
-  const loadPackFiles = async (packPath) => {
-    if (packCache.has(packPath)) return packCache.get(packPath);
-    const p = path.join(dataDir, packPath);
-    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
-    if (!j || j.format !== 'sizhi-corpus-pack' || !Array.isArray(j.files)) {
-      throw new Error(`语料分包格式错误：${packPath}`);
-    }
-    packCache.set(packPath, j.files);
-    return j.files;
-  };
-
-  let allFilesPromise = null;
-  const searchAllPacks = async () => {
-    if (allFilesPromise) return allFilesPromise;
-    allFilesPromise = (async () => {
-      const seen = new Set();
-      const out = [];
-      for (const law of registry.laws) {
-        const files = await loadPackFiles(law.pack);
-        for (const f of files) {
-          if (seen.has(f.file)) continue;
-          seen.add(f.file);
-          out.push(f);
-        }
-      }
-      return out;
-    })();
-    return allFilesPromise;
-  };
-
-  const resolver = { registry, loadPackFiles, searchAllPacks };
-  cachedRegistryResolver = { root, resolver };
+  const resolver = buildCorpusResolverFromRegistry(registry, (rel) => localPublic.readJson(rel), 'model-data');
+  corpusResolverCache.set(root, resolver);
   return resolver;
 }
 
-const catalogCache = new Map();
+export async function loadNodeCorpusResolverAsync(resources, dataBase = 'model-data') {
+  const raw = await resources.readJson(joinRelPath(dataBase, 'corpus-registry.json'));
+  return buildCorpusResolverFromRegistry(raw, (rel) => resources.readJson(rel), dataBase);
+}
 
-export function loadCatalogModels(root = REPO_ROOT) {
-  if (catalogCache.has(root)) return catalogCache.get(root);
-  const p = path.join(root, 'public/model-data/catalog.json');
-  if (!fs.existsSync(p)) return null;
-  const j = JSON.parse(fs.readFileSync(p, 'utf8'));
-  const models = Array.isArray(j.models) ? j.models : [];
-  catalogCache.set(root, models);
-  return models;
+const indexBridgeCache = new Map();
+
+export function getNodeIndexBridge(root = REPO_ROOT, resources = null) {
+  if (!resources && indexBridgeCache.has(root)) return indexBridgeCache.get(root);
+  const bridge = new IndexModelBridge({
+    source: resources || new LocalFsSource(path.join(root, 'public')),
+    dataBase: 'model-data',
+  });
+  if (!resources) indexBridgeCache.set(root, bridge);
+  return bridge;
 }
 
 export function listCatalogModels(filter = {}, root = REPO_ROOT) {
-  const cat = loadCatalogModels(root);
-  if (!cat || !filter.includeUnsupported) {
-    const st = loadStaticBridge(root);
-    return st.listModels(filter);
-  }
-  const q = String(filter.text || '').trim().toLowerCase();
-  return Promise.resolve(cat.filter((m) => {
-    if (!filter.includeUnsupported && m.supported === false) return false;
-    if (filter.lawId && m.lawId !== filter.lawId) return false;
-    if (!q) return true;
-    return [m.id, m.name, m.lawTitle || '', String(m.article), m.quote || '', m.conclusion || ''].join(' ').toLowerCase().includes(q);
-  }));
+  return getNodeIndexBridge(root).listModels({
+    text: filter.text,
+    lawId: filter.lawId,
+    includeUnsupported: Boolean(filter.includeUnsupported),
+  });
 }
 
+// Developer-only precompute table runner (reads qa-data/, never part of default web/CLI runtime).
 export function loadStaticBridge(root = REPO_ROOT) {
-  const dataDir = path.join(root, 'public/model-data');
-  const manifestPath = path.join(dataDir, 'manifest.json');
-  if (!fs.existsSync(manifestPath)) throw new Error('缺少 public/model-data/manifest.json，请先运行 npm run build:models 或 npm run fetch:artifacts');
+  const qaDir = path.join(root, 'qa-data');
+  const manifestPath = path.join(qaDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error('缺少开发者预计算资源 qa-data/manifest.json。precompute 模式仅限开发者验收使用（运行 npm run build:models 或 npm run fetch:artifacts -- --include-qa）；默认自证/试算请使用 wasm 引擎（不依赖 qa-data）。');
+  }
   const inner = new StaticRunner({
     manifestUrl: manifestPath,
     fetchJson: async (url) => JSON.parse(fs.readFileSync(String(url), 'utf8')),
@@ -116,9 +87,12 @@ export function loadStaticBridge(root = REPO_ROOT) {
       try {
         return await inner.getModelSpec(modelId);
       } catch (e) {
-        const cat = loadCatalogModels(root);
-        const hit = cat?.find((m) => m.id === modelId);
-        if (hit) return hit;
+        const catPath = path.join(qaDir, 'catalog.json');
+        if (fs.existsSync(catPath)) {
+          const cat = JSON.parse(fs.readFileSync(catPath, 'utf8'));
+          const hit = (cat.models || []).find((m) => m.id === modelId);
+          if (hit) return hit;
+        }
         throw e;
       }
     },
@@ -128,19 +102,17 @@ export function loadStaticBridge(root = REPO_ROOT) {
 
 function nativeBinPath(root) {
   const p = path.join(root, '.cache/bridge/bin/bridge_native');
-  if (!fs.existsSync(p)) throw new Error(`找不到原生桥接可执行文件：${p}，请先运行 npm run build:models`);
+  if (!fs.existsSync(p)) throw new Error(`找不到原生桥接可执行文件：${p}，请先运行 npm run build:models（原生桥仅用于 CI/开发对拍）`);
   return p;
 }
 
 function getNativeBridge(root = REPO_ROOT) {
-  const key = `${root}::native`;
-  if (bridgeCache.has(key)) return bridgeCache.get(key);
-  const staticBridge = loadStaticBridge(root);
-  const bin = nativeBinPath(root);
-  const bridge = {
-    listModels: (filter) => staticBridge.listModels(filter),
-    getModelSpec: (id) => staticBridge.getModelSpec(id),
+  const indexBridge = getNodeIndexBridge(root);
+  return {
+    listModels: (filter) => indexBridge.listModels(filter),
+    getModelSpec: (id) => indexBridge.getModelSpec(id),
     async run(modelId, args) {
+      const bin = nativeBinPath(root);
       try {
         const out = execFileSync(bin, ['--eval', modelId, JSON.stringify(args)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
         const parsed = JSON.parse(out.trim());
@@ -151,109 +123,154 @@ function getNativeBridge(root = REPO_ROOT) {
       }
     },
   };
-  bridgeCache.set(key, bridge);
-  return bridge;
 }
 
-const wasmPackIndexCache = new Map();
-
-function loadWasmPackIndex(root) {
-  if (wasmPackIndexCache.has(root)) return wasmPackIndexCache.get(root);
-  const wasmDir = path.join(root, 'public/wasm');
-  const idxPath = path.join(wasmDir, 'wasm-packs.json');
-  let result;
-  if (fs.existsSync(idxPath)) {
-    const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
-    result = {
-      packs: idx.packs || [],
-      modelToPack: new Map(Object.entries(idx.modelToPack || {}).map(([k, v]) => [k, Number(v)])),
-    };
-  } else {
-    result = { packs: [{ mjs: 'bridge_models.mjs', wasm: 'bridge_models.wasm' }], modelToPack: null };
+async function materializeMjsLocalPath(resources, mjsRelPath, root) {
+  if (typeof resources.materializeFile === 'function') {
+    return resources.materializeFile(joinRelPath('wasm', mjsRelPath));
   }
-  wasmPackIndexCache.set(root, result);
-  return result;
-}
-
-const PACK_MODULE_CACHE_LIMIT = 8;
-
-async function getPackModule(root, packIndex) {
-  const key = `${root}::pack::${packIndex}`;
-  if (packModuleCache.has(key)) {
-    const existing = packModuleCache.get(key);
-    packModuleCache.delete(key);
-    packModuleCache.set(key, existing);
-    return existing;
+  const bytes = await resources.readBytes(joinRelPath('wasm', mjsRelPath));
+  const digest = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  const dir = path.join(root, '.cache/sizhi-node-glue');
+  fs.mkdirSync(dir, { recursive: true });
+  const out = path.join(dir, `${path.basename(mjsRelPath, '.mjs')}-${digest}.mjs`);
+  if (!fs.existsSync(out)) {
+    const tmp = `${out}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, out);
   }
-  const promise = (async () => {
-    const wasmDir = path.join(root, 'public/wasm');
-    const idx = loadWasmPackIndex(root);
-    const pack = idx.packs[packIndex] || idx.packs[0];
-    if (!pack) throw new Error('wasm-packs.json 中没有可用分包');
-    const mjsPath = path.join(wasmDir, pack.mjs);
-    const wasmPath = path.join(wasmDir, pack.wasm || 'bridge_models.wasm');
-    if (!fs.existsSync(mjsPath) || !fs.existsSync(wasmPath)) {
-      throw new Error(`缺少 WASM 分包产物 ${pack.mjs} / ${pack.wasm}`);
-    }
-    const factory = (await import(pathToFileURL(mjsPath).href)).default;
-    const mod = await factory({ locateFile: (file) => path.join(wasmDir, file) });
-    if (mod._bridge_init_c() !== 1) throw new Error(`模型 WASM 分包 ${pack.mjs} 初始化失败`);
-    return mod;
-  })();
-  packModuleCache.set(key, promise);
-  if (packModuleCache.size > PACK_MODULE_CACHE_LIMIT) {
-    const oldestKey = packModuleCache.keys().next().value;
-    if (oldestKey && oldestKey !== key) packModuleCache.delete(oldestKey);
-  }
-  return promise;
+  return out;
 }
 
-async function resolvePackIndex(root, modelId) {
-  const idx = loadWasmPackIndex(root);
-  if (idx.modelToPack && idx.modelToPack.has(modelId)) return idx.modelToPack.get(modelId);
-  if (idx.packs.length === 1) return 0;
-  throw new Error(`WASM 分包索引未收录模型 ${modelId}（该模型可能未接入可算集合）`);
+const wasmBridgeCache = new Map();
+const httpSourceCache = new Map();
+const localFsSourceCache = new Map();
+let bundledGlueRegistry = null;
+
+export function setBundledGlueRegistry(reg) {
+  bundledGlueRegistry = reg;
 }
 
-export async function getNodeBridge(engine = 'wasm', root = REPO_ROOT) {
-  const key = `${root}::${engine}`;
-  if (bridgeCache.has(key)) return bridgeCache.get(key);
-  const promise = (async () => {
-    const staticBridge = loadStaticBridge(root);
-    if (engine === 'precompute') return staticBridge;
-    if (engine === 'native') return getNativeBridge(root);
-    if (engine !== 'wasm') throw new Error(`未知模型引擎：${engine}（支持 wasm / precompute / native）`);
-    const callWasm = async (modelId, argsJson) => {
-      const pi = await resolvePackIndex(root, modelId);
-      const mod = await getPackModule(root, pi);
-      const ptr = Number(mod.ccall('bridge_call_c', 'number', ['string', 'string'], [modelId, argsJson]));
-      if (!ptr) return JSON.stringify({ ok: false, error: 'WASM 返回空指针' });
-      try {
-        return mod.UTF8ToString(ptr);
-      } finally {
-        mod._bridge_free_c(ptr);
+function getLocalFsSource(dir) {
+  const abs = path.resolve(dir);
+  if (!localFsSourceCache.has(abs)) localFsSourceCache.set(abs, new LocalFsSource(abs));
+  return localFsSourceCache.get(abs);
+}
+
+export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
+  if (opts.resources) return opts.resources;
+  const offline = opts.offline !== undefined ? Boolean(opts.offline) : process.env.SIZHI_OFFLINE === '1';
+  const explicitBase = opts.baseUrl || process.env.SIZHI_BASE_URL || '';
+
+  // 显式 --base-url（非 offline）优先走 HTTP 按需拉取；其余情况若存在本地运行资源目录则直接用本地文件（天然零网络）
+  const preferHttpNow = opts.forceHttp || (explicitBase && !offline);
+  if (!preferHttpNow) {
+    const candidates = [
+      opts.resourcesDir || process.env.SIZHI_RESOURCES_DIR,
+      path.join(path.dirname(process.execPath), 'resources'),
+      path.join(path.dirname(process.execPath), '..', 'resources'),
+      path.join(path.dirname(process.execPath), '..', 'share', 'sizhi', 'resources'),
+      path.join(root, 'resources'),
+      path.join(root, 'public'),
+    ].filter(Boolean);
+    for (const cand of candidates) {
+      const dir = path.resolve(cand);
+      if (fs.existsSync(path.join(dir, 'model-data/models-index.json'))) {
+        return getLocalFsSource(dir);
       }
-    };
-    return new WasmRunner(staticBridge, callWasm);
+    }
+  }
+
+  const resolvedBase = explicitBase || DEFAULT_PUBLIC_BASE_URL;
+  const cacheDir = path.resolve(opts.cacheDir || process.env.SIZHI_CACHE_DIR || path.join(os.homedir(), '.cache/sizhi/http-cache'));
+  const key = `${resolvedBase}::${cacheDir}::${offline ? 'offline' : 'online'}`;
+  if (!httpSourceCache.has(key)) {
+    httpSourceCache.set(key, new CachedHttpSource({
+      baseUrl: resolvedBase,
+      cacheDir,
+      offline,
+      loadHashes: async () => {
+        try {
+          const src = httpSourceCache.get(key);
+          const j = await src.readJson('model-data/resource-hashes.json');
+          return j && j.hashes ? j.hashes : {};
+        } catch {
+          return {};
+        }
+      },
+    }));
+  }
+  return httpSourceCache.get(key);
+}
+
+export function getNodeWasmBridge(root = REPO_ROOT, opts = {}) {
+  const resources = resolveNodeResourceSource(root, opts);
+  const key = opts.cacheKey || `${path.resolve(root)}::${resources.name}`;
+  if (!opts.bypassCache && wasmBridgeCache.has(key)) return Promise.resolve(wasmBridgeCache.get(key));
+  const promise = (async () => {
+    const indexBridge = opts.indexBridge || new IndexModelBridge({ source: resources, dataBase: 'model-data' });
+    return new WasmModelBridge({
+      resources,
+      metadata: indexBridge,
+      wasmBase: 'wasm',
+      maxCachedPacks: opts.maxCachedPacks ?? 8,
+      loadGlue: async (mjsRel) => {
+        const reg = opts.glueRegistry || bundledGlueRegistry;
+        if (reg && reg[mjsRel]) return reg[mjsRel];
+        if (opts.glueLoader) return opts.glueLoader(mjsRel);
+        const mjsPath = await materializeMjsLocalPath(resources, mjsRel, root);
+        const mod = await import(pathToFileURL(mjsPath).href);
+        return mod.default;
+      },
+    });
   })();
-  bridgeCache.set(key, promise);
+  if (!opts.bypassCache) wasmBridgeCache.set(key, promise);
   return promise;
 }
 
-export function getNodeLogicEval(engine = 'wasm', root = REPO_ROOT) {
-  const key = `${root}::${engine}`;
-  if (logicCache.has(key)) return logicCache.get(key);
-  if (engine === 'wasm') {
-    const fn = async (logic, results) => {
-      const mod = await getPackModule(root, 0);
-      return makeWasmLogicEvalFn(mod)(logic, results);
-    };
-    logicCache.set(key, fn);
-    return fn;
+export async function getNodeRuntimeDeps(engine = 'wasm', root = REPO_ROOT, opts = {}) {
+  const resources = engine === 'wasm' ? resolveNodeResourceSource(root, opts) : null;
+  const bridge = await getNodeBridge(engine, root, engine === 'wasm' ? { ...opts, resources } : {});
+  const logicEval = getNodeLogicEval(engine, root, engine === 'wasm' ? { ...opts, resources } : {});
+  const corpus = resources ? await loadCorpusBundleFromSource(resources, 'model-data') : loadCorpusBundle(root);
+  const corpusResolver = resources
+    ? await createCorpusResolverFromSource(resources, 'model-data')
+    : loadNodeCorpusResolver(root);
+  return { bridge, logicEval, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit };
+}
+
+const nativeBridgeCache = new Map();
+const staticBridgeCache = new Map();
+
+export async function getNodeBridge(engine = 'wasm', root = REPO_ROOT, opts = {}) {
+  if (engine === 'precompute') {
+    const key = path.resolve(root);
+    if (!staticBridgeCache.has(key)) staticBridgeCache.set(key, loadStaticBridge(key));
+    return staticBridgeCache.get(key);
   }
   if (engine === 'native') {
-    const bin = nativeBinPath(root);
+    const key = path.resolve(root);
+    if (!nativeBridgeCache.has(key)) nativeBridgeCache.set(key, getNativeBridge(key));
+    return nativeBridgeCache.get(key);
+  }
+  if (engine !== 'wasm') throw new Error(`未知模型引擎：${engine}（支持 wasm / native / 开发者 precompute）`);
+  return getNodeWasmBridge(root, opts);
+}
+
+const logicCache = new Map();
+
+export function getNodeLogicEval(engine = 'wasm', root = REPO_ROOT, opts = {}) {
+  if (engine === 'wasm') {
+    return async (logic, results) => {
+      const bridge = await getNodeWasmBridge(root, opts);
+      return bridge.logicEval()(logic, results);
+    };
+  }
+  if (engine === 'native') {
+    const key = `${root}::native-logic`;
+    if (logicCache.has(key)) return logicCache.get(key);
     const fn = async (logic, results) => {
+      const bin = nativeBinPath(root);
       const out = execFileSync(bin, ['--logic', JSON.stringify(logic), JSON.stringify(results)], {
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,

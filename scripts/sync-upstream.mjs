@@ -37,12 +37,13 @@ export function syncUpstream(targetSha) {
   const dirty = git(subRoot, ['status', '--short']);
   if (dirty) throw new Error(`submodule 工作区不干净，拒绝切换版本：\n${dirty}`);
 
-  const prevManifestPath = path.join(ROOT, 'public/model-data/manifest.json');
+  const prevQaManifest = path.join(ROOT, 'qa-data/manifest.json');
+  const prevManifestPath = fs.existsSync(prevQaManifest) ? prevQaManifest : path.join(ROOT, 'public/model-data/manifest.json');
   const prevResults = new Map();
   if (fs.existsSync(prevManifestPath)) {
     const prevManifest = JSON.parse(fs.readFileSync(prevManifestPath, 'utf8'));
     for (const lf of prevManifest.lawFiles || []) {
-      const p = path.join(ROOT, 'public/model-data', lf.file);
+      const p = path.join(ROOT, prevManifestPath.includes('/qa-data/') ? 'qa-data' : 'public/model-data', lf.file);
       if (!fs.existsSync(p)) continue;
       const j = JSON.parse(fs.readFileSync(p, 'utf8'));
       for (const [mid, payload] of Object.entries(j.models || {})) {
@@ -65,7 +66,7 @@ export function syncUpstream(targetSha) {
 
   let changedOutputs = 0;
   let compared = 0;
-  const afterDir = path.join(ROOT, 'public/model-data');
+  const afterDir = path.join(ROOT, 'qa-data');
   for (const lf of JSON.parse(fs.readFileSync(path.join(afterDir, 'manifest.json'), 'utf8')).lawFiles || []) {
     const j = JSON.parse(fs.readFileSync(path.join(afterDir, lf.file), 'utf8'));
     for (const [mid, payload] of Object.entries(j.models || {})) {

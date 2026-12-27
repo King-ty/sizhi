@@ -17,5 +17,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["lib", "web", "tests"]
+  "include": ["lib", "adapters", "web", "tests"]
 }

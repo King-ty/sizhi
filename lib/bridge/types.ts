@@ -37,7 +37,6 @@ export interface ParamFieldSpec {
   item?: ParamFieldSpec;
   element?: ParamFieldSpec;
   items?: ParamFieldSpec[];
-  factHint?: string;
   values?: string[];
   cases?: AdtCaseSpec[];
   size?: number;
@@ -88,27 +87,33 @@ export interface ResultSpec {
 
 export interface ModelSummary {
   id: string;
-  module: string;
+  module?: string;
   name: string;
   lawId: string;
   lawTitle?: string;
   edition: string;
   article: string;
   paragraph: string;
-  quote: string;
+  quote?: string;
   quoteVerbatim?: boolean;
-  conclusion: string;
+  conclusion?: string;
   scopeNote?: string;
   externalFacts?: string;
   supported: boolean;
   skipReason?: string;
-  precomputeMode: 'exhaustive' | 'sample' | 'unsupported';
+  precomputeMode?: 'exhaustive' | 'sample' | 'unsupported';
   paramCount: number;
 }
 
 export interface ModelSpec extends ModelSummary {
+  module: string;
+  quote: string;
+  conclusion: string;
+  precomputeMode: 'exhaustive' | 'sample' | 'unsupported';
   params: ParamSpec[];
   result: ResultSpec;
+  externalFactsArr?: string[];
+  assumptions?: string[];
   dataFile?: string;
   quoteVerified?: boolean;
   quoteSourceFile?: string;

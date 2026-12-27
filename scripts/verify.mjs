@@ -25,7 +25,7 @@ const unitFiles = fs.readdirSync(path.join(ROOT, 'tests/unit'))
   .map((f) => path.join('tests/unit', f))
   .sort();
 
-run(process.execPath, ['scripts/prepare-vendor.mjs']);
+run(process.execPath, ['scripts/prepare-vendor.mjs', '--include-qa']);
 run(process.execPath, ['scripts/check-source-privacy.mjs', '--history']);
 run(path.join(BIN, 'tsc'), ['--noEmit']);
 run(path.join(BIN, 'oxlint'), ['--deny-warnings']);
@@ -53,9 +53,8 @@ if (fs.existsSync(rejectExample)) {
 
 const builtArtifacts = [
   'dist-web/index.html',
-  'dist-web/model-data/manifest.json',
-  'dist-web/model-data/summary.json',
-  'dist-web/model-data/catalog.json',
+  'dist-web/model-data/models-index.json',
+  'dist-web/model-data/spec-packs/spec-pack-0.json',
   'dist-web/model-data/corpus-bundle.json',
   'dist-web/model-data/corpus-registry.json',
   'dist-web/wasm/bridge_models.wasm',
@@ -72,4 +71,39 @@ for (const rel of builtArtifacts) {
 if (fs.existsSync(path.join(ROOT, 'dist-web/wasm-z3/z3-built.wasm'))) {
   throw new Error('dist-web 中不应包含 pthread 版 z3-built.wasm');
 }
+
+function walkAllFiles(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkAllFiles(p));
+    else if (e.isFile()) out.push(p);
+  }
+  return out;
+}
+
+for (const base of ['public/model-data', 'dist-web/model-data']) {
+  const dir = path.join(ROOT, base);
+  for (const f of fs.readdirSync(dir)) {
+    if (f === 'manifest.json' || f === 'catalog.json' || f === 'summary.json' || f === 'verification-vectors.json' || f.startsWith('precompute-')) {
+      throw new Error(`运行时模型目录 ${base} 不得包含测试/胖清单文件：${f}（这些只应放在 qa-data/）`);
+    }
+  }
+}
+
+for (const f of walkAllFiles(path.join(ROOT, 'dist-web'))) {
+  const rel = path.relative(path.join(ROOT, 'dist-web'), f).split(path.sep).join('/');
+  const bn = path.basename(f);
+  if (rel.startsWith('qa-data/') || rel.includes('/qa-data/') || bn === 'verification-vectors.json' || bn === 'catalog.json' || bn === 'summary.json' || bn.startsWith('precompute-')) {
+    throw new Error(`dist-web 不得混入 QA/预计算文件（fail-closed）：${rel}`);
+  }
+  if (rel.startsWith('model-data/') && bn === 'manifest.json') {
+    throw new Error(`dist-web 不得包含全量胖 manifest.json：${rel}`);
+  }
+  if (rel.startsWith('model-data/') && bn.endsWith('.json') && fs.statSync(f).size > 8 * 1024 * 1024) {
+    throw new Error(`dist-web 运行时 model-data 下 JSON 超过 8MB：${rel}（${fs.statSync(f).size} 字节）`);
+  }
+}
+console.log('[verify] 运行时与 dist-web 数据瘦身断言通过（无 manifest/catalog/summary/precompute/verification-vectors 泄漏，model-data JSON 均 ≤8MB）。');
 console.log('\n[verify] 全部通过（类型、lint、单测、隐私历史检查、引文与哈希核对、原生/WASM 全量向量对拍与 Lean 公式对拍、CLI 通过与打回示例、Vite 静态构建）。');

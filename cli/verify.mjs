@@ -4,13 +4,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { runSelfCheck } from '../lib/selfcheck/engine.ts';
-import {
-  getNodeBridge, getNodeLogicEval, listCatalogModels, loadCorpusBundle, loadNodeCorpusResolver, PARAM_FORMAT_HINT,
-} from './node-runtime.mjs';
+import { pathToFileURL } from 'node:url';
+import { getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase } from '../lib/app/usecases.ts';
+import { getNodeBridge, getNodeRuntimeDeps, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = REPO_ROOT;
+const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
 
 const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离线，不调用外部大模型）
 
@@ -19,13 +18,16 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   --stdin                                                               从标准输入读取论据包 JSON
   list [关键词] [--all] [--compact]                                     列出可算上游模型（--all 含暂不可算目录项）
   spec <modelId> [--compact]                                            查看模型参数签名、引文核验标记与口径说明
-  run <modelId> <argsJson数组> [--engine wasm|native|precompute]         用原版 Lean 模型真算一次
+  run <modelId> <argsJson数组> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
+  --offline                                                             仅使用本地缓存（配合 CachedHttpSource 缓存目录，不访问网络）
+  --base-url <url>                                                      从指定公网/静态资源基地址按需拉取 WASM/参数分包并缓存（默认 https://king-ty.github.io/sizhi/）
+  --cache-dir <dir>                                                     指定 HTTP 资源缓存目录
 
 自证硬指标（任一不过整体 rejected / 打回重写，退出码 1，附中文 reason 与 help）：
   ① 每条论据原版模型实算输出与声称一致（logic 代入也只使用实算值）；
-  ② Lean 连接公式代入各论据实算值求值结果 == conclusion C，且不得为 undetermined；
+  ② Lean 连接公式代入各论据实算值求值 == conclusion C，且不得为 undetermined；
   ③ quotes 法条引文逐字命中锁定语料（支持中文 citation 或 lawTitle + article，核对条号与版次）；
-  ④ 非 undetermined/null 参数必须附卷宗逐字证据摘录（去空白 ≥6 字，数值须出现在摘录数字中）。
+  ④ 非 undetermined/null 参数必须附卷宗逐字证据摘录（去空白 ≥6 字，数值须出现在摘录数字中；原话核对仅确认文字在卷宗出现，不等于该事实已在法律上被证明为真）。
 全部通过后自动消元：把参数改为未知重跑模型与公式，区分「无需核对」与「关键前提」（附原话）。
 
 退出码：0 = pass（验证通过）；1 = rejected（打回重写，读 checks[].help 或加 --text 看编译器风报告）；2 = 请求格式错误或运行异常。
@@ -35,11 +37,14 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
 `;
 
 function parseArgs(argv) {
-  const flags = { engine: 'wasm', compact: false, stdin: false, help: false, text: false, all: false };
+  const flags = { engine: 'wasm', compact: false, stdin: false, help: false, text: false, all: false, offline: false, baseUrl: undefined, cacheDir: undefined };
   const pos = [];
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--engine') { flags.engine = argv[++i] || 'wasm'; }
+    else if (a === '--base-url') { flags.baseUrl = argv[++i]; }
+    else if (a === '--cache-dir') { flags.cacheDir = argv[++i]; }
+    else if (a === '--offline') flags.offline = true;
     else if (a === '--compact') flags.compact = true;
     else if (a === '--stdin') flags.stdin = true;
     else if (a === '--text') flags.text = true;
@@ -50,21 +55,22 @@ function parseArgs(argv) {
   return { flags, pos };
 }
 
-function readStdin() {
+function readStdin(stream = process.stdin) {
   return new Promise((resolve, reject) => {
     let data = '';
-    process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (d) => { data += d; });
-    process.stdin.on('end', () => resolve(data));
-    process.stdin.on('error', reject);
+    stream.setEncoding('utf8');
+    stream.on('data', (d) => { data += d; });
+    stream.on('end', () => resolve(data));
+    stream.on('error', reject);
   });
 }
 
-async function main() {
-  const { flags, pos } = parseArgs(process.argv.slice(2));
+export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
+  const { flags, pos } = parseArgs(argv);
+  const outStream = opts.stdout || process.stdout;
   if (flags.help) {
-    process.stdout.write(HELP);
-    return;
+    outStream.write(HELP);
+    return 0;
   }
 
   let cmd = 'selfcheck';
@@ -77,33 +83,41 @@ async function main() {
   }
 
   const compactJson = (v) => JSON.stringify(v, null, flags.compact ? 0 : 2);
+  const bridgeOpts = {
+    ...(flags.offline ? { offline: true } : {}),
+    ...(flags.baseUrl ? { baseUrl: flags.baseUrl } : {}),
+    ...(flags.cacheDir ? { cacheDir: flags.cacheDir } : {}),
+    ...opts.bridgeOpts,
+  };
 
   if (cmd === 'list') {
-    const list = await listCatalogModels({ text: rest.join(' ') || undefined, includeUnsupported: flags.all }, ROOT);
-    process.stdout.write(compactJson(list) + '\n');
-    return;
+    const deps = await getNodeRuntimeDeps('wasm', ROOT, bridgeOpts);
+    const list = await listModelsUseCase(deps, { text: rest.join(' ') || undefined, includeUnsupported: flags.all });
+    outStream.write(compactJson(list) + '\n');
+    return 0;
   }
 
   if (cmd === 'spec') {
     if (!rest[0]) throw new Error('spec 命令需要 <modelId>');
-    const bridge = await getNodeBridge('precompute', ROOT);
-    const spec = await bridge.getModelSpec(rest[0]);
-    process.stdout.write(compactJson({ ...spec, paramFormatHint: PARAM_FORMAT_HINT }) + '\n');
-    return;
+    const deps = await getNodeRuntimeDeps('wasm', ROOT, bridgeOpts);
+    const spec = await getModelSpecUseCase(deps, rest[0]);
+    outStream.write(compactJson({ ...spec, paramFormatHint: PARAM_FORMAT_HINT }) + '\n');
+    return 0;
   }
 
   if (cmd === 'run') {
     if (!rest[0] || rest[1] === undefined) throw new Error('run 命令需要 <modelId> <argsJson数组>');
     const args = JSON.parse(rest[1]);
     if (!Array.isArray(args)) throw new Error('run 的第二个参数必须是 JSON 数组');
-    const bridge = await getNodeBridge(flags.engine, ROOT);
-    const r = await bridge.run(rest[0], args);
-    process.stdout.write(compactJson(r) + '\n');
-    process.exit(r.status === 'ok' ? 0 : 1);
+    const bridge = await getNodeBridge(flags.engine, ROOT, flags.engine === 'wasm' ? bridgeOpts : {});
+    const r = await runModelUseCase({ bridge }, rest[0], args);
+    outStream.write(compactJson(r) + '\n');
+    return r.status === 'ok' ? 0 : 1;
   }
 
   let rawText = '';
-  if (flags.stdin || rest.length === 0) rawText = await readStdin();
+  if (opts.stdinText !== undefined) rawText = opts.stdinText;
+  else if (flags.stdin || rest.length === 0) rawText = await readStdin(opts.stdinStream || process.stdin);
   else rawText = fs.readFileSync(path.resolve(rest[0]), 'utf8');
   if (!rawText.trim()) throw new Error('自证输入为空（请提供 JSON 文件路径或通过 --stdin 输入）');
   let parsed;
@@ -114,18 +128,19 @@ async function main() {
   }
 
   const modelEngine = flags.engine === 'native' ? 'native' : 'wasm';
-  const bridge = await getNodeBridge(modelEngine, ROOT);
-  const logicEval = await getNodeLogicEval(modelEngine, ROOT);
-  const corpus = loadCorpusBundle(ROOT);
-  const corpusResolver = loadNodeCorpusResolver(ROOT);
-  const report = await runSelfCheck(parsed, { bridge, logicEval, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit });
-  if (flags.text) process.stdout.write(report.textDiagnostic + '\n');
-  else process.stdout.write(compactJson(report) + '\n');
-  process.exit(report.overall === 'rejected' ? 1 : 0);
+  const deps = await getNodeRuntimeDeps(modelEngine, ROOT, modelEngine === 'wasm' ? bridgeOpts : {});
+  const report = await selfCheckUseCase(deps, parsed);
+  if (flags.text) outStream.write(report.textDiagnostic + '\n');
+  else outStream.write(compactJson(report) + '\n');
+  return report.overall === 'rejected' ? 1 : 0;
 }
 
-main().catch((e) => {
-  const msg = e instanceof Error ? e.message : String(e);
-  process.stderr.write(JSON.stringify({ ok: false, error: msg }) + '\n');
-  process.exit(2);
-});
+if (!IS_BUNDLED && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  runVerifyCli().then((code) => {
+    process.exitCode = code;
+  }).catch((e) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    process.stderr.write(JSON.stringify({ ok: false, error: msg }) + '\n');
+    process.exitCode = 2;
+  });
+}

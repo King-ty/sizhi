@@ -32,6 +32,13 @@ function loadJson(name) {
 function assertConsistency(report) {
   assert.ok(report.overall === 'pass' || report.overall === 'rejected', 'overall 只允许 pass/rejected');
   assert.equal(report.overall === 'pass', report.stats.failed === 0, 'pass 当且仅当失败项为 0');
+  assert.match(report.reportHash, /^[0-9a-f]{64}$/, 'reportHash 必须为 64 位小写十六进制');
+  assert.equal(report.reproducibility.upstreamCommit, report.upstreamCommit, 'reproducibility.upstreamCommit 与报告一致');
+  assert.equal(typeof report.reproducibility.corpusContentHash, 'string');
+  assert.ok(report.reproducibility.corpusContentHash.length === 64, 'corpusContentHash 为 SHA-256 hex');
+  assert.ok(report.reproducibility.modelOutputs && typeof report.reproducibility.modelOutputs === 'object', 'reproducibility.modelOutputs 存在');
+  assert.equal('evidenceType' in report.checks[0] || 'executionStatus' in report, false, '不加 B1/B2 字段');
+  assert.ok(report.textDiagnostic.includes(report.reportHash), 'textDiagnostic 包含 reportHash 指纹');
   assert.equal(report.textDiagnostic, formatDiagnosticText(report), 'textDiagnostic 必须由同一报告纯函数生成');
   assert.ok(report.textDiagnostic.includes('↳'), 'textDiagnostic 必须含 ↳ 定位');
   assert.ok(report.textDiagnostic.includes('note:'), 'textDiagnostic 必须含 note 区');
@@ -78,13 +85,13 @@ test('Lean 编译代码 evalLogic 三值真值表、implies/cmp/extract 在 WASM
 });
 
 test('判据 B 静态口径：supported ≥200、法律 ≥8、每模型 ≥5 条 schema 合法样本', () => {
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const supported = manifest.models.filter((m) => m.supported === true);
   const laws = new Set(supported.map((m) => m.lawId).filter(Boolean));
   assert.ok(supported.length >= 200, `supported=${supported.length} 应 ≥200`);
   assert.ok(laws.size >= 8, `覆盖法律 ${laws.size} 应 ≥8`);
 
-  const vectors = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/verification-vectors.json'), 'utf8'));
+  const vectors = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/verification-vectors.json'), 'utf8'));
   const vByModel = new Map();
   for (const v of vectors) {
     if (!vByModel.has(v.modelId)) vByModel.set(v.modelId, []);
@@ -298,7 +305,7 @@ test('代码中不再存在关键词计数核验或旧关键词工具逻辑', ()
 
 test('新类型接入：含 enum 参数的可算模型自证可 pass，篡改声称后被打回 rejected', async () => {
   const deps = await getDeps();
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const candidates = (manifest.models || []).filter((m) =>
     m.supported === true && m.result && m.result.kind === 'tri' && Array.isArray(m.params)
     && m.params.length >= 1 && m.params.length <= 4 && m.params.some((p) => p.kind === 'enum'),
@@ -426,8 +433,8 @@ async function assertNcPassAndReject(req, label) {
 }
 
 test('全库目录 100% 可算：catalog 无 supported:false 且 manifest 数与全库一致', () => {
-  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/catalog.json'), 'utf8'));
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/catalog.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   assert.ok(catalog.totalModels >= 24503, `catalog 总数 ${catalog.totalModels}`);
   assert.equal(catalog.supportedCount, catalog.totalModels, 'supportedCount 应等于 totalModels');
   assert.equal(catalog.models.filter((m) => m.supported === false).length, 0, 'catalog 中 supported:false 必须为 0');
@@ -436,7 +443,7 @@ test('全库目录 100% 可算：catalog 无 supported:false 且 manifest 数与
 
 test('新类型接入①：Subtype 白名单参数模型自证可 pass，篡改声称后 rejected', async () => {
   const deps = await getDeps();
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const candidates = (manifest.models || []).filter((m) =>
     m.supported === true && Array.isArray(m.params) && m.params.length >= 1 && m.params.length <= 6
     && m.params.some((p) => (p.kind === 'enum' && p.typeLabel === 'SubtypeEnum') || (Array.isArray(p.allowedNumbers) && p.allowedNumbers.length > 0)),
@@ -464,7 +471,7 @@ test('新类型接入①：Subtype 白名单参数模型自证可 pass，篡改�
 
 test('新类型接入②：Prop 输出判定三值模型（art50Model 罚款区间）按输入区分真假且自证闭环', async () => {
   const deps = await getDeps();
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const art50 = (manifest.models || []).find((m) => m.id === 'CnLaw.Semantics.FilmIndustry.art50Model' && m.supported === true);
   assert.ok(art50, 'art50Model 应为可算模型');
   assert.equal(art50.result.kind, 'tri');
@@ -493,7 +500,7 @@ test('新类型接入②：Prop 输出判定三值模型（art50Model 罚款区�
 
 test('新类型接入③：返回 Candidate 点求值模型自证可 pass，篡改结论与结果后 rejected', async () => {
   const deps = await getDeps();
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const candidates = (manifest.models || []).filter((m) =>
     m.supported === true && m.result && m.result.kind === 'struct'
     && Array.isArray(m.result.fields) && m.result.fields.some((f) => f === 'holds' || f === 'applies' || f === 'violated'),
@@ -530,7 +537,7 @@ test('新类型接入③：返回 Candidate 点求值模型自证可 pass，篡�
 
 test('新类型接入④：fn-expr 函数参数模型传合法 JSON 公式通过、篡改公式使结论不符或篡改声称被打回', async () => {
   const deps = await getDeps();
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const candidates = (manifest.models || []).filter((m) =>
     m.supported === true && Array.isArray(m.params) && m.params.some((p) => p.kind === 'fn-expr'),
   );
@@ -599,7 +606,7 @@ test('docs/bridge-mapping.md 内 JSON 示例块均通过真实 schema 校验与 
   const section = doc.slice(mStart, mEnd);
   const blocks = [...section.matchAll(/```json\s*\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
   assert.ok(blocks.length >= 4, `示例块数量应 ≥4（实得 ${blocks.length}）`);
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const byId = new Map(manifest.models.map((m) => [m.id, m]));
   const deps = await getDeps();
   for (const ex of blocks) {

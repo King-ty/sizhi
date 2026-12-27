@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('司直新三画面：Agent 自证演示与法条模型库', () => {
-  test('首页默认 Agent 自证演示，只有 3 个中文导航，故事一 5 步完整闭环（答错打回→按 help 改→通过→最终回答）', async ({ page }) => {
+  test('首页默认 Agent 自证演示，4 个中文导航，故事一 5 步完整闭环（答错打回→按 help 改→通过→最终回答）', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('selfcheck-demo-page')).toBeVisible();
-    await expect(page.locator('.nav-tabs button')).toHaveCount(3);
+    await expect(page.locator('.nav-tabs button')).toHaveCount(4);
     await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
     await expect(page.getByTestId('story-btn-story-reject-fix')).toHaveAttribute('aria-selected', 'true');
 
@@ -105,7 +105,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
 
     // Manual WASM parameter run.
     await page.getByTestId('param-input-0').fill('35');
-    await page.getByTestId('param-input-1').fill('negated');
+    await page.getByTestId('param-input-1').selectOption('negated');
     await page.getByTestId('run-model-trial-btn').click();
     await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 45_000 });
     await expect(page.getByTestId('trial-result')).toContainText('established');
@@ -127,7 +127,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     // Unsupported catalog toggle behavior (honest labels when present; empty false-set when 100% supported).
     const fs = await import('node:fs');
     const path = await import('node:path');
-    const catalog = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'public/model-data/catalog.json'), 'utf8'));
+    const catalog = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'qa-data/catalog.json'), 'utf8'));
     const hasUnsupported = (catalog.models || []).some((m: { supported?: boolean }) => m.supported === false);
     if (hasUnsupported) {
       await page.getByTestId('lib-include-unsupported').check();
@@ -147,7 +147,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
 test('模型库：含 enum 枚举参数的可算模型可填枚举字符串并用原版 WASM 真算成功', async ({ page }) => {
   const fs = await import('node:fs');
   const path = await import('node:path');
-  const manifestPath = path.join(process.cwd(), 'public/model-data/manifest.json');
+  const manifestPath = path.join(process.cwd(), 'qa-data/manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const candidates = (manifest.models || []).filter((m: { supported?: boolean; params?: Array<{ kind?: string; values?: string[] }> }) =>
     m.supported === true && Array.isArray(m.params) && m.params.length === 1 && m.params[0].kind === 'enum' && Array.isArray(m.params[0].values) && m.params[0].values.length > 0,
@@ -166,7 +166,7 @@ test('模型库：含 enum 枚举参数的可算模型可填枚举字符串并�
   await expect(page.getByTestId('lib-supported-tag')).toHaveText('可现场真算');
   await expect(page.getByTestId('param-enum-hint-0')).toBeVisible();
 
-  await page.getByTestId('param-input-0').fill(enumValue);
+  await page.getByTestId('param-input-0').selectOption(enumValue);
   await page.getByTestId('run-model-trial-btn').click();
   await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 90_000 });
 });
@@ -174,7 +174,7 @@ test('模型库：含 enum 枚举参数的可算模型可填枚举字符串并�
 test('模型库：含 fn-expr JSON 公式参数的可算模型可在页面填入公式并用原版 WASM 真算成功', async ({ page }) => {
   const fs = await import('node:fs');
   const path = await import('node:path');
-  const manifestPath = path.join(process.cwd(), 'public/model-data/manifest.json');
+  const manifestPath = path.join(process.cwd(), 'qa-data/manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const candidates = (manifest.models || []).filter((m: { supported?: boolean; params?: Array<{ kind?: string; ret?: { kind?: string } }>; result?: { kind?: string } }) =>
     m.supported === true && Array.isArray(m.params) && m.params.some((p) => p.kind === 'fn-expr' && p.ret && (p.ret.kind === 'tri' || p.ret.kind === 'int' || p.ret.kind === 'bool')),
@@ -201,7 +201,8 @@ test('模型库：含 fn-expr JSON 公式参数的可算模型可在页面填入
       await expect(page.getByTestId(`param-funexpr-hint-${i}`)).toBeVisible();
       const rk = p.ret && p.ret.kind;
       const litVal = rk === 'tri' ? 'established' : rk === 'bool' ? true : 1;
-      await page.getByTestId(`param-input-${i}`).fill(JSON.stringify({ op: 'lit', value: litVal }));
+      await page.getByTestId(`param-input-${i}-preset`).selectOption('custom');
+      await page.getByTestId(`param-input-${i}-json`).fill(JSON.stringify({ op: 'lit', value: litVal }));
     }
   }
   await page.getByTestId('run-model-trial-btn').click();

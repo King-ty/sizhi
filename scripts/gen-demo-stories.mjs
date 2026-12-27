@@ -103,7 +103,7 @@ async function main() {
   const corpusResolver = loadNodeCorpusResolver(ROOT);
   const deps = { bridge, logicEval, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit };
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const supported = manifest.models.filter((m) => m.supported === true);
   console.log(`[gen-stories] 当前 WASM 可算模型 ${supported.length} 个`);
 

@@ -1,0 +1,106 @@
+// Pure build-time exporter for runtime model index (models-index.json) + lazy spec-packs.
+// Runtime spec-packs hold full params/result plus verbatim model reading fields (never test vectors).
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const SPEC_PACK_SIZE = 200;
+export const MAX_MODELS_INDEX_BYTES = 8 * 1024 * 1024;
+
+export function modelToSpecExtra(m) {
+  const efArr = Array.isArray(m.externalFactsArr)
+    ? m.externalFactsArr.filter((s) => typeof s === 'string')
+    : (m.externalFacts ? String(m.externalFacts).split('；').filter(Boolean) : []);
+  const assumpArr = Array.isArray(m.assumptions) ? m.assumptions.filter((s) => typeof s === 'string') : [];
+  const out = {
+    params: Array.isArray(m.params) ? m.params : [],
+    result: m.result || { kind: 'other', typeLabel: 'unknown' },
+    quote: typeof m.quote === 'string' ? m.quote : '',
+    quoteVerbatim: Boolean(m.quoteVerbatim),
+    conclusion: typeof m.conclusion === 'string' ? m.conclusion : '',
+    scopeNote: typeof m.scopeNote === 'string' ? m.scopeNote : '',
+    externalFacts: typeof m.externalFacts === 'string' ? m.externalFacts : '',
+    externalFactsArr: efArr,
+    assumptions: assumpArr,
+    precomputeMode: m.precomputeMode || (m.supported === false ? 'unsupported' : 'sample'),
+    quoteVerified: Boolean(m.quoteVerified),
+  };
+  if (m.skipReason) out.skipReason = m.skipReason;
+  if (m.quoteSourceFile) {
+    out.quoteSourceFile = m.quoteSourceFile;
+    if (m.quoteFileSha256) out.quoteFileSha256 = m.quoteFileSha256;
+  }
+  if (m.dataFile) out.dataFile = m.dataFile;
+  return out;
+}
+
+export function modelToIndexEntry(m, specPackIndex) {
+  const entry = {
+    id: m.id,
+    lawId: m.lawId || '',
+    lawTitle: m.lawTitle || '',
+    article: m.article || '',
+    paragraph: m.paragraph ?? '',
+    edition: m.edition || '',
+    supported: m.supported !== false,
+    paramCount: typeof m.paramCount === 'number' ? m.paramCount : (Array.isArray(m.params) ? m.params.length : 0),
+    specPackIndex,
+    quoteVerbatim: Boolean(m.quoteVerbatim),
+  };
+  if (m.skipReason) entry.skipReason = m.skipReason;
+  return entry;
+}
+
+export function exportRuntimeModelData(runtimeDataDir, upstreamCommit, catalogModels) {
+  if (!Array.isArray(catalogModels)) throw new Error('catalogModels 必须为数组');
+  const specDir = path.join(runtimeDataDir, 'spec-packs');
+  fs.rmSync(specDir, { recursive: true, force: true });
+  fs.mkdirSync(specDir, { recursive: true });
+
+  const specPacks = [];
+  const packCount = Math.ceil(catalogModels.length / SPEC_PACK_SIZE);
+  const indexModels = [];
+  for (let p = 0; p < packCount; p += 1) {
+    const slice = catalogModels.slice(p * SPEC_PACK_SIZE, (p + 1) * SPEC_PACK_SIZE);
+    const models = {};
+    for (const m of slice) models[m.id] = modelToSpecExtra(m);
+    const fname = `spec-packs/spec-pack-${p}.json`;
+    fs.writeFileSync(path.join(runtimeDataDir, fname), JSON.stringify({ format: 'sizhi-spec-pack', version: 1, models }), 'utf8');
+    specPacks.push(fname);
+    for (const m of slice) indexModels.push(modelToIndexEntry(m, p));
+  }
+
+  const indexObj = {
+    format: 'sizhi-models-index',
+    version: 1,
+    upstreamCommit,
+    specPacks,
+    models: indexModels,
+  };
+  const text = JSON.stringify(indexObj);
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > MAX_MODELS_INDEX_BYTES) {
+    throw new Error(`models-index.json 体积超限（${(bytes / 1024 / 1024).toFixed(2)}MB > 8MB），拒绝写出超标索引`);
+  }
+  fs.rmSync(path.join(runtimeDataDir, 'summary.json'), { force: true });
+  fs.writeFileSync(path.join(runtimeDataDir, 'models-index.json'), text, 'utf8');
+  return {
+    specPackCount: specPacks.length,
+    indexModelCount: indexModels.length,
+    indexBytes: bytes,
+    indexPath: path.join(runtimeDataDir, 'models-index.json'),
+  };
+}
+
+export function stripFactHintDeep(value) {
+  if (Array.isArray(value)) return value.map(stripFactHintDeep);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (k === 'factHint') continue;
+      out[k] = stripFactHintDeep(v);
+    }
+    return out;
+  }
+  return value;
+}

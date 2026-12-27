@@ -7,6 +7,7 @@ bridge-out/
 public/model-data/
 public/wasm/
 public/wasm-z3/
+qa-data/
 .env
 .env.*
 !.env.example
@@ -20,3 +21,5 @@ test-results-*/
 *.local
 .vscode/
 .idea/
+release-dist/
+dist-exe/

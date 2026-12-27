@@ -14,6 +14,10 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildCorpusRegistry } from './build-corpus-packs.mjs';
+import { exportRuntimeModelData, stripFactHintDeep, SPEC_PACK_SIZE } from './runtime-model-export.mjs';
+import { writeResourceHashes } from './runtime-hashes.mjs';
+
+export { SPEC_PACK_SIZE, exportRuntimeModelData };
 import { generateInputCombinations, generateSchemaSamples, cartesian, domainForParam } from './schema-samples.mjs';
 import {
   leanEnv, leanPrefix, mapPool, computeModuleClosure, leanCompileFile, leancToObj,
@@ -29,33 +33,11 @@ const EXTRACT_VERSION = 'sizhi-bridge-extract-v4';
 const PRECOMPUTE_SAMPLE_LIMIT = 32;
 const PRECOMPUTE_EXHAUSTIVE_LIMIT = 512;
 
-export const SPEC_PACK_SIZE = 200;
-
 export function exportSpecSummaryFiles(outDir, manifestObj, fullModels) {
-  fs.mkdirSync(path.join(outDir, 'spec-packs'), { recursive: true });
-  const specPacks = [];
-  const modelToSpecPack = {};
-  const summaryModels = [];
-  const packCount = Math.ceil(fullModels.length / SPEC_PACK_SIZE);
-  for (let p = 0; p < packCount; p += 1) {
-    const slice = fullModels.slice(p * SPEC_PACK_SIZE, (p + 1) * SPEC_PACK_SIZE);
-    const models = {};
-    for (const m of slice) models[m.id] = { params: m.params || [], result: m.result || { kind: 'other', typeLabel: 'unknown' } };
-    const fname = `spec-packs/spec-pack-${p}.json`;
-    fs.writeFileSync(path.join(outDir, fname), JSON.stringify({ format: 'sizhi-spec-pack', models }), 'utf8');
-    specPacks.push(fname);
-    for (const m of slice) modelToSpecPack[m.id] = p;
-  }
-  for (const m of fullModels) {
-    const copy = { ...m };
-    delete copy.params;
-    delete copy.result;
-    summaryModels.push(copy);
-  }
-  const summary = { ...manifestObj, models: summaryModels, specPacks, modelToSpecPack };
-  fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify(summary), 'utf8');
-  return { specPackCount: specPacks.length, summaryModelCount: summaryModels.length };
+  return exportRuntimeModelData(outDir, manifestObj?.upstreamCommit || '', fullModels);
 }
+
+export { stripFactHintDeep };
 
 export function normWs(s) {
   return String(s).replace(/[\s\u3000\u00a0\u200b]+/g, '');
@@ -665,8 +647,11 @@ export async function buildModelData(opts = {}) {
   const supportedLawSet = new Set(supportedModels.map((m) => m.lawId || 'unknown'));
 
   const outDir = path.join(ROOT, 'public/model-data');
+  const qaDir = path.join(ROOT, 'qa-data');
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
+  fs.rmSync(qaDir, { recursive: true, force: true });
+  fs.mkdirSync(qaDir, { recursive: true });
 
   const lawFiles = [];
   const byLaw = new Map();
@@ -688,7 +673,7 @@ export async function buildModelData(opts = {}) {
       };
       m.dataFile = fname;
     }
-    fs.writeFileSync(path.join(outDir, fname), JSON.stringify({ format: 'rule-sandbox-precompute', models: modelsPayload }), 'utf8');
+    fs.writeFileSync(path.join(qaDir, fname), JSON.stringify({ format: 'rule-sandbox-precompute', models: modelsPayload }), 'utf8');
     lawFiles.push({ lawId, file: fname, count: ms.length });
   }
 
@@ -699,7 +684,7 @@ export async function buildModelData(opts = {}) {
       resolvedVectors.push({ modelId: m.id, sampleIndex: sv.sampleIndex, args: sv.args, result: resultsByKey.get(`sample::${m.id}::${j}`).result });
     });
   }
-  fs.writeFileSync(path.join(outDir, 'verification-vectors.json'), JSON.stringify(resolvedVectors), 'utf8');
+  fs.writeFileSync(path.join(qaDir, 'verification-vectors.json'), JSON.stringify(resolvedVectors), 'utf8');
 
   const supportedMap = new Map(supportedModels.map((s) => [s.id, s]));
   const catalogModels = enriched.map((m) => {
@@ -749,16 +734,19 @@ export async function buildModelData(opts = {}) {
     supportedLawCount: supportedLawSet.size,
     models: catalogModels.filter((m) => m.supported === true),
   };
-  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifestPayload), 'utf8');
-  exportSpecSummaryFiles(outDir, manifestPayload, manifestPayload.models);
+  const cleanCatalogModels = stripFactHintDeep(catalogModels);
+  const cleanManifestPayload = { ...manifestPayload, models: stripFactHintDeep(manifestPayload.models) };
+  fs.writeFileSync(path.join(qaDir, 'manifest.json'), JSON.stringify(cleanManifestPayload), 'utf8');
+  const runtimeIdxInfo = exportRuntimeModelData(outDir, cfg.commit, cleanCatalogModels);
+  console.log(`[bridge] 运行时精简索引 models-index.json：${(runtimeIdxInfo.indexBytes / 1024 / 1024).toFixed(2)} MB（${runtimeIdxInfo.indexModelCount} 条），参数分包 ${runtimeIdxInfo.specPackCount} 个`);
 
-  fs.writeFileSync(path.join(outDir, 'catalog.json'), JSON.stringify({
+  fs.writeFileSync(path.join(qaDir, 'catalog.json'), JSON.stringify({
     format: 'sizhi-model-catalog',
     upstreamCommit: cfg.commit,
     totalModels: catalogModels.length,
     supportedCount: supportedModels.length,
     lawCount: supportedLawSet.size,
-    models: catalogModels,
+    models: cleanCatalogModels,
   }), 'utf8');
 
   const cfgSourceAnchors = cfg.sourceAnchors || [];
@@ -796,6 +784,7 @@ export async function buildModelData(opts = {}) {
   }), 'utf8');
 
   buildCorpusRegistry(subRoot, cfg, outDir);
+  writeResourceHashes(path.join(ROOT, 'public'));
 
   fs.writeFileSync(path.join(cacheDir, 'supported-models.json'), JSON.stringify(supportedModels, null, 2), 'utf8');
   const report = {

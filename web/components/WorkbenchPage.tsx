@@ -512,7 +512,7 @@ function describeMappingLine(b: MappingBinding, vars: VarDecl[]): string {
 async function getUpstreamCommit(): Promise<string> {
   // Read from manifest fetch through StaticRunner source or fallback marker fetched from static manifest.
   try {
-    const resp = await fetch(`${import.meta.env.BASE_URL || './'}model-data/summary.json`.replace(/([^:]\/)\/+/g, '$1'));
+    const resp = await fetch(`${import.meta.env.BASE_URL || './'}model-data/models-index.json`.replace(/([^:]\/)\/+/g, '$1'));
     const j = await resp.json();
     return String(j.upstreamCommit || 'unknown');
   } catch {

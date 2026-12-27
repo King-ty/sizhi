@@ -1,0 +1,45 @@
+name: Build local executables (manual only)
+
+# Manual only: never creates a GitHub Release or deploys Pages automatically.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: macos-arm64
+            bin: sizhi
+          - os: ubuntu-latest
+            target: linux-x64
+            bin: sizhi
+          - os: windows-latest
+            target: windows-x64
+            bin: sizhi.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Install postject without changing lockfile
+        run: npm install --no-save --package-lock=false postject
+      - name: Fetch pinned runtime WASM and model data
+        run: node scripts/fetch-artifacts.mjs --include-qa
+      - name: Build Node SEA executable and packages
+        run: node scripts/package-local.mjs --platform-target "${{ matrix.target }}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: sizhi-${{ matrix.target }}
+          path: release-dist/packages/*
+          if-no-files-found: error

@@ -9,7 +9,7 @@ import { runCollisionBatch } from '../lib/collide/engine.ts';
 import { generateCandidateBindings } from '../lib/collide/candidates.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dataDir = path.join(ROOT, 'public/model-data');
+const dataDir = path.join(ROOT, 'qa-data');
 
 function makeBridge() {
   return new StaticRunner({
