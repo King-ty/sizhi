@@ -116,3 +116,23 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('sizhi serve：未提供网页静态产物时仍正常启动，API/MCP 鉴权有效并返回中文提示页', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-serve-nodist-'));
+  const missingDist = path.join(tmp, 'does-not-exist');
+  const handle = await startSizhiServe({ port: 0, host: '127.0.0.1', token: 'nodist-token', root: ROOT, distDir: missingDist, sessionFile: path.join(tmp, 'session.json') });
+  try {
+    const rRoot = await fetch(handle.url + '/');
+    assert.equal(rRoot.status, 200);
+    assert.ok((await rRoot.text()).includes('本地服务运行中'));
+
+    const r401 = await fetch(handle.url + '/api/models');
+    assert.equal(r401.status, 401);
+
+    const r200 = await fetch(handle.url + '/api/models?query=art42GeneralTimeLimit', { headers: { Authorization: 'Bearer nodist-token' } });
+    assert.equal(r200.status, 200);
+  } finally {
+    await handle.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

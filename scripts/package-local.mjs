@@ -6,8 +6,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { build as viteBuild } from 'vite';
 import { buildJsBundle, buildWithNodeSea } from './build-exe.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,6 +65,34 @@ function copyCommonFiles(stageDir, binPath, binName) {
   }
 }
 
+async function buildLightweightWebUiToStage(stageDir) {
+  const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-webui-vite-'));
+  try {
+    await viteBuild({
+      configFile: path.join(ROOT, 'vite.config.ts'),
+      root: path.join(ROOT, 'web'),
+      base: './',
+      publicDir: false,
+      logLevel: 'warn',
+      build: {
+        outDir: tmpOut,
+        emptyOutDir: true,
+        target: 'es2022',
+      },
+    });
+    const dest = path.join(stageDir, 'web-ui');
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(dest, { recursive: true });
+    fs.cpSync(path.join(tmpOut, 'index.html'), path.join(dest, 'index.html'));
+    if (fs.existsSync(path.join(tmpOut, 'assets'))) {
+      fs.cpSync(path.join(tmpOut, 'assets'), path.join(dest, 'assets'), { recursive: true });
+    }
+    if (!fs.existsSync(path.join(dest, 'index.html'))) throw new Error('web-ui 构建缺少 index.html');
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+  }
+}
+
 export async function buildLocalPackages(opts = {}) {
   const platformTarget = opts.platformTarget || `${process.platform}-${process.arch}`;
   const binName = platformTarget.startsWith('windows') || process.platform === 'win32' ? 'sizhi.exe' : 'sizhi';
@@ -85,6 +115,9 @@ export async function buildLocalPackages(opts = {}) {
   fs.rmSync(offlineStage, { recursive: true, force: true });
 
   copyCommonFiles(smallStage, sea.file, binName);
+  copyCommonFiles(offlineStage, sea.file, binName);
+  await buildLightweightWebUiToStage(smallStage);
+  fs.cpSync(path.join(smallStage, 'web-ui'), path.join(offlineStage, 'web-ui'), { recursive: true });
   fs.writeFileSync(path.join(smallStage, 'README-PACKAGE.txt'), [
     '司直 sizhi 小首包（不含模型 WASM 分包；首次调用自动从静态资源站拉取并缓存）',
     `安装：bash install.sh [--prefix ~/.local] [--setup-agent]  或直接运行 ./${binName}`,
@@ -92,22 +125,22 @@ export async function buildLocalPackages(opts = {}) {
     '断网复跑：./' + binName + ' selfcheck <bundle.json> --offline --cache-dir <缓存目录>',
     '默认公网资源地址：https://king-ty.github.io/sizhi/ （也可用环境变量 SIZHI_BASE_URL / SIZHI_OFFLINE=1 / SIZHI_CACHE_DIR）',
     '接入 Agent MCP 与 Skill：./' + binName + ' install（支持 --agent 与 --config 指定目标配置）',
-    '本地网页 + API + Streamable HTTP MCP 一体化服务：./' + binName + ' serve（仅监听本机回环，需带 token）',
+    '本地网页 + API + Streamable HTTP MCP 一体化服务：./' + binName + ' serve（内置 web-ui 页面，仅监听本机回环，API/MCP 需 token）',
   ].join('\n') + '\n', 'utf8');
-  writeSha256Sums(smallStage, [binName, 'install.sh', 'install.ps1']);
+  writeSha256Sums(smallStage, [binName, 'install.sh', 'install.ps1', 'web-ui/index.html']);
 
-  copyCommonFiles(offlineStage, sea.file, binName);
   copyRuntimeResourcesToResourcesDir(path.join(offlineStage, 'resources'));
   fs.writeFileSync(path.join(offlineStage, 'README-PACKAGE.txt'), [
     '司直 sizhi 全量离线包（内置全部运行资源，适合律所/司法内网隔离环境，零联网）',
     `安装：bash install.sh [--prefix ~/.local] [--setup-agent]  或直接运行 ./${binName}（自动查找同级 resources/）`,
-    '强制离线自证：./' + binName + ' selfcheck <bundle.json> --offline',
+    '强制离线自证：./' + binName + ' selfcheck <bundle.json> --offline；离线网页+API+MCP：./' + binName + ' serve --offline',
     '注意：包内 resources/ 只含运行时资源（索引、参数分包、锁定语料与 WASM），不含任何测试向量或预计算表（qa-data）。',
   ].join('\n') + '\n', 'utf8');
   writeSha256Sums(offlineStage, [
     binName,
     'install.sh',
     'install.ps1',
+    'web-ui/index.html',
     'resources/model-data/models-index.json',
     'resources/wasm/wasm-packs.json',
   ]);

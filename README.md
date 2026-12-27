@@ -70,7 +70,7 @@ bash install.sh --prefix ~/.local --setup-agent
 - 直接运行二进制：`./sizhi --version`、`./sizhi selfcheck <bundle.json>`（退出码 `0`/`1`/`2`）。
 - 一键配置 Agent：`./sizhi install [--agent claude-code|cursor|claude-desktop|vscode|auto] [--config <配置文件路径>]` 自动写入 MCP（`command` 为该可执行文件解析后的绝对路径、`args: ["mcp"]`）并复制 `SKILL.md`；写前生成 `.sizhi-bak` 备份、深度合并只动 `sizhi` 键、保留其他 MCP 条目、重复执行幂等；`./sizhi uninstall` 精准移除并在无其他改动时逐字还原原配置，卸载时只清理我方 Skill 文件。开发测试从不写真实用户主目录配置。
 - 桌面安装器配置：`packaging/windows/inno-setup.iss` 与 `scripts/build-macos-pkg.sh` 作为发行打包配置提供（桌面图形安装器不作为本地硬验收）。三平台二进制构建工作流 `.github/workflows/build-exe.yml` 仅支持 `workflow_dispatch` 手动触发，不会自动创建 Release 或部署 Pages。
-- **npm 辅助渠道（如实说明）**：本仓库 `package.json` 当前保持 `"private": true`（防止误发 npm registry）且版本号为 `0.3.0`，npm registry 上目前没有可直接 `npm install -g sizhi` 的官方包；有 Node 环境的源码使用者在本地仓库执行 `npm link`（`package.json` 已配置 `"bin": { "sizhi": "cli/sizhi.mjs" }`）可链接出本地 `sizhi` 命令（Node 22 下可用 `NODE_OPTIONS=--experimental-strip-types`，或直接运行 `npm run sizhi -- ...`，Node 24 原生支持类型剥离）。若未来正式发布 npm 包，需所有者去掉 `private` 并另行授权发布。
+- **npm 辅助渠道（如实说明）**：本仓库 `package.json` 当前保持 `"private": true`（防止误发 npm registry）且版本号为 `0.4.1`，npm registry 上目前没有可直接 `npm install -g sizhi` 的官方包；有 Node 环境的源码使用者在本地仓库执行 `npm link`（`package.json` 已配置 `"bin": { "sizhi": "cli/sizhi.mjs" }`）可链接出本地 `sizhi` 命令（Node 22 下可用 `NODE_OPTIONS=--experimental-strip-types`，或直接运行 `npm run sizhi -- ...`，Node 24 原生支持类型剥离）。若未来正式发布 npm 包，需所有者去掉 `private` 并另行授权发布。
 
 ### 两种资源获取模式（运行时资源与 `qa-data` 分离）
 
@@ -87,7 +87,7 @@ bash install.sh --prefix ~/.local --setup-agent
 `./sizhi serve [--port 4321] [--dist-dir dist-web]` 默认只监听回环地址 `127.0.0.1`（拒绝非回环绑定如 `0.0.0.0`）：
 
 - 启动时生成随机本地 token（写入权限 `600` 的会话文件并打印到终端）；所有 `/api/*` 与 `/mcp` 请求无 token 一律返回 `401`。
-- 同时提供：① 同一份 Web UI 静态页面（浏览器访问 `http://127.0.0.1:<端口>/?token=<token>`，浏览器内 WASM 直接算模型）；② 本地 HTTP JSON API（`/api/models`、`/api/spec`、`/api/run`、`/api/selfcheck`、`/api/quotes/verify`，与本地 CLI 共用同一套 `WasmModelBridge` 与用例层）；③ 用官方 MCP SDK `StreamableHTTPServerTransport` 实现的 `/mcp` MCP Streamable HTTP 端点（无会话无状态模式，请求头 `Authorization: Bearer <token>`）。
+- 同时提供：① 同一份 Web UI 静态页面（浏览器访问 `http://127.0.0.1:<端口>/?token=<token>`，浏览器内 WASM 直接算模型；发行包内置纯前端 `web-ui/` 产物，二进制自动从同目录 `web-ui/` 加载，`--offline` 离线包直接读同级 `resources/`，小首包走本地缓存或 `--base-url` 指定资源源；若未带网页静态文件也不影响 API 与 MCP 启动）；② 本地 HTTP JSON API（`/api/models`、`/api/spec`、`/api/run`、`/api/selfcheck`、`/api/quotes/verify`，与本地 CLI 共用同一套 `WasmModelBridge` 与用例层）；③ 用官方 MCP SDK `StreamableHTTPServerTransport` 实现的 `/mcp` MCP Streamable HTTP 端点（无会话无状态模式，请求头 `Authorization: Bearer <token>`）。
 
 ### Agent 免装 exe：CDN 模式直接用静态站 WASM
 

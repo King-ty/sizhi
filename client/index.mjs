@@ -96,7 +96,7 @@ export async function runRemoteCli(argv = process.argv.slice(2), opts = {}) {
   throw new Error(`未知远程客户端命令：${cmd}`);
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (!globalThis.__SIZHI_BUNDLED__ && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   runRemoteCli().then((code) => { process.exitCode = code; }).catch((e) => {
     process.stderr.write(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }) + '\n');
     process.exitCode = 2;
