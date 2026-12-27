@@ -23,3 +23,5 @@ test-results-*/
 .idea/
 release-dist/
 dist-exe/
+# Goal temporary planning drafts (local only, never commit)
+docs/plan-*.md

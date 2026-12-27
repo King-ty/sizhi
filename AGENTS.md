@@ -14,6 +14,7 @@
    - 严禁 `git add -A` 或 `git add .`，一律 `git add -- <显式路径>`；
    - 生成的预计算 JSON、`catalog.json`、`manifest.json`、语料分包、`wasm-packs.json` 与 `.wasm` 都放在 gitignore 忽略的输出目录（`public/model-data/`、`public/wasm/` 等）或经 Release 产物包分发，**不提交进 git 历史**；大体积产物不打进 git；
    - 测试、演示故事与示例中的草案与案情数据全部虚构。
+   - **Goal/临时规划文档不入库**：开 Goal 前的临时实施计划、拍板草稿、一次性分析笔记一律放 `.cache/`（已 gitignore）或仓库外临时目录，不 commit 进 `docs/`（`.gitignore` 已忽略 `docs/plan-*.md`）；只有长期正式设计与说明文档才入库。
 5. **架构分层**：
    - `lib/ir`、`lib/collide`、`lib/verify`（引文核对等纯函数工具）、`lib/selfcheck` 是纯函数核心层，严禁 import `web/`、Node 内置模块（如 `node:fs`）、浏览器全局 API 或上游文件路径；语料文本包与 `corpusResolver` 通过参数注入，模型执行通过 `ModelBridge` 接口注入，公式求值通过 `LogicEvalFn` 注入；
    - 五层依赖方向：L4 宿主（`web/` React、`cli/` CLI/MCP/serve）→ L3 用例编排（`lib/app/`）与 `lib/selfcheck/` 等流程 → L2 纯函数端口与模型桥接口（`lib/bridge/`）→ L1 适配器（`adapters/`，其中共享文件 `adapters/*.ts` 非 `node-` 前缀者也不得 import `node:*`，Node 专属源与磁盘缓存放 `adapters/node-*.ts`）→ L0 Lean/WASM 计算产物；禁止反向依赖（单测 `tests/unit/architecture.test.mjs` 自动把关）；
