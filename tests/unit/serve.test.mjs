@@ -25,7 +25,10 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
   await assert.rejects(() => startSizhiServe({ host: '0.0.0.0', port: 0, root: ROOT }), /回环/);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-serve-test-'));
-  const handle = await startSizhiServe({ port: 0, host: '127.0.0.1', token: 'serve-test-token', root: ROOT, sessionFile: path.join(tmp, 'session.json') });
+  const tmpDist = path.join(tmp, 'dist');
+  fs.mkdirSync(tmpDist, { recursive: true });
+  fs.writeFileSync(path.join(tmpDist, 'index.html'), '<!doctype html><html><body>serve unit test</body></html>\n', 'utf8');
+  const handle = await startSizhiServe({ port: 0, host: '127.0.0.1', token: 'serve-test-token', root: ROOT, distDir: tmpDist, sessionFile: path.join(tmp, 'session.json') });
   const base = handle.url;
   const authHeaders = { Authorization: 'Bearer serve-test-token' };
 
@@ -43,6 +46,10 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
       body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', params: {}, id: 1 }),
     });
     assert.ok(mcpNoAuth.status === 401 || mcpNoAuth.status === 403, `/mcp 无 token 应拒绝，实得 ${mcpNoAuth.status}`);
+
+    const htmlRes = await fetch(base + '/');
+    assert.equal(htmlRes.status, 200);
+    assert.ok((await htmlRes.text()).includes('serve unit test'), 'serve 静态页面从指定 distDir 正常返回');
 
     // 带 token HTTP API 可用
     const modelsRes = await fetch(base + '/api/models?query=art42GeneralTimeLimit', { headers: authHeaders });
