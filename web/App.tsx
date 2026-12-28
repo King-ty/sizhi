@@ -1,14 +1,14 @@
 import { useRunGuard } from './useRunGuard.ts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { JsonValue, ModelBridge } from '../lib/bridge/types.ts';
-import type { DraftRule } from '../lib/ir/types.ts';
 
-import type { ModelInputMapping } from '../lib/collide/mapping.ts';
 import type { CollisionReport } from '../lib/collide/report.ts';
 import { renderMarkdownReport } from '../lib/collide/report.ts';
 import type { Z3WorkerClient } from '../lib/z3/client.ts';
 import type { WorkspaceSnapshot } from './state.ts';
-import { loadLocalSnapshot, makeBackup, saveLocalSnapshot } from './state.ts';
+import { makeBackup } from './state.ts';
+import { DraftWorkspace } from './draft-workspace.ts';
+import { DraftBar } from './components/DraftBar.tsx';
 import { buildStarterForModel } from './starter.ts';
 import { getWebWasmBridge } from './wasm-loader.ts';
 import { ThemeSwitcher } from './components/ThemeSwitcher.tsx';
@@ -44,13 +44,19 @@ export function App() {
     return () => { cancelled = true; };
   }, [wasmBridge]);
 
-  const savedRef = useRef<WorkspaceSnapshot | null>(loadLocalSnapshot());
   const [tab, setTab] = useState<TabKey>(initialTab);
-  const [selectedModelId, setSelectedModelId] = useState<string>(() => savedRef.current?.selectedModelId || '');
-  const [draft, setDraft] = useState<DraftRule>(() => savedRef.current?.rule || {
-    format: 'rule-sandbox-rule', id: 'init', title: '新草案', vars: [], when: [], unless: [], then: 'established', effectKind: 'permission',
-  });
-  const [mapping, setMapping] = useState<ModelInputMapping | null>(() => savedRef.current?.mapping ?? null);
+  const [workspace] = useState(() => new DraftWorkspace());
+  const workspaceView = useSyncExternalStore(workspace.subscribe, workspace.snapshot);
+  const active = workspaceView.entries.find(x => x.id === workspaceView.activeId);
+  const selectedModelId = active?.snapshot.selectedModelId ?? '';
+  useEffect(() => {
+    if (tab === 'workbench') void workspace.start();
+  }, [tab, workspace]);
+  useEffect(() => {
+    const refresh = () => { void workspace.checkRemote(); };
+    window.addEventListener('focus', refresh);
+    return () => { window.removeEventListener('focus', refresh); workspace.close(); };
+  }, [workspace]);
   const [modelOptions, setModelOptions] = useState<{ id: string; title: string }[]>([]);
   const [lastReport, setLastReport] = useState<CollisionReport | null>(null);
   const [lastMarkdown, setLastMarkdown] = useState('');
@@ -75,38 +81,33 @@ export function App() {
       .catch(() => {});
   }, [wasmBridge]);
 
-  const initStarterFor = useCallback(async (id: string) => {
+  const initStarterFor = useCallback(async (id: string, origin: 'new' | 'example' = 'example') => {
     const current = beginSelection();
     setSwitchError('');
     setSwitchingTo(id);
     onReport(null, '');
     try {
+      await workspace.start();
+      if (!current()) return;
       const spec = await wasmBridge.getModelSpec(id);
       if (!current()) return;
       const st = buildStarterForModel(spec);
-      setSelectedModelId(id);
-      setDraft(st.rule);
-      setMapping(st.mapping);
+      const rule = origin === 'new' ? { ...st.rule, title: '新草案', when: [], unless: [], sourceNote: undefined } : st.rule;
+      workspace.create(makeBackup({ selectedModelId: id, engine: 'wasm', rule, mapping: st.mapping }), origin);
     } catch (error) {
       if (current()) setSwitchError(String(error));
     } finally {
       if (current()) setSwitchingTo('');
     }
-  }, [wasmBridge, onReport, beginSelection]);
+  }, [wasmBridge, onReport, beginSelection, workspace]);
 
   useEffect(() => {
-    if (modelOptions.length === 0) return;
-    if (!selectedModelId || !modelOptions.some((m) => m.id === selectedModelId)) {
-      const preferred = modelOptions.find((m) => m.id.endsWith('art41NationalEffect')) || modelOptions[0];
-      if (!savedRef.current) void initStarterFor(preferred.id);
-      else setSwitchError('原草案的目标模型已不在当前目录，请先核对模型和映射。');
+    if (tab !== 'workbench' || !workspaceView.ready || !modelOptions.length || switchingTo || switchError) return;
+    if (!selectedModelId) {
+      const preferred = modelOptions.find(m => m.id.endsWith('art41NationalEffect')) ?? modelOptions[0];
+      void initStarterFor(preferred.id);
     }
-  }, [modelOptions, selectedModelId, initStarterFor]);
-
-  useEffect(() => {
-    if (!selectedModelId) return;
-    saveLocalSnapshot(makeBackup({ selectedModelId, engine: 'wasm', rule: draft, mapping }));
-  }, [selectedModelId, draft, mapping]);
+  }, [modelOptions, selectedModelId, initStarterFor, tab, switchingTo, switchError, workspaceView.ready]);
 
   useEffect(() => {
     window.location.hash = tab === 'selfcheck' ? '' : `#${tab}`;
@@ -117,14 +118,15 @@ export function App() {
     void initStarterFor(id);
   };
 
-  const handleImportSnapshot = (snap: WorkspaceSnapshot) => {
+  const resetSelection = () => {
     beginSelection();
     setSwitchError('');
     setSwitchingTo('');
     onReport(null, '');
-    setSelectedModelId(snap.selectedModelId);
-    setDraft(snap.rule);
-    setMapping(snap.mapping);
+  };
+  const handleImportSnapshot = (snap: WorkspaceSnapshot) => {
+    resetSelection();
+    workspace.create(snap, 'import');
   };
 
   useEffect(() => {
@@ -198,19 +200,24 @@ export function App() {
         {tab === 'selfcheck' && <SelfCheckDemoPage wasmBridge={wasmBridge} wasmReady={wasmStatus === 'ready'} />}
         {tab === 'workbench' && switchError && <p role="alert" className="error-text">{switchError}</p>}
         {tab === 'workbench' && switchingTo && <p role="status" className="muted">正在载入模型及映射…</p>}
-        {tab === 'workbench' && selectedModelId && (
+        {tab === 'workbench' && workspaceView.warning && <p role="alert" className="warn-text" data-testid="workspace-warning">{workspaceView.warning}</p>}
+        {tab === 'workbench' && !workspaceView.ready && <p role="status">正在读取本机草案…</p>}
+        {tab === 'workbench' && active && (
           <>
+            <DraftBar active={active} workspace={workspace} entries={workspaceView.entries} reset={resetSelection}
+              onNew={() => void initStarterFor(selectedModelId, 'new')} />
             <WorkbenchPage
+              draftId={active.id}
               bridge={activeBridge}
               engine="wasm"
               selectedModelId={selectedModelId}
               onSelectModel={initStarterFor}
               switchingTo={switchingTo}
               onImportSnapshot={handleImportSnapshot}
-              draft={draft}
-              setDraft={setDraft}
-              mapping={mapping}
-              setMapping={setMapping}
+              draft={active.snapshot.rule}
+              setDraft={rule => workspace.change(active.id, { rule })}
+              mapping={active.snapshot.mapping}
+              setMapping={mapping => workspace.change(active.id, { mapping })}
               onReport={onReport}
               z3ClientRef={z3ClientRef}
               z3InitRef={z3InitRef}

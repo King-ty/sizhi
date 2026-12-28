@@ -16,7 +16,6 @@ import { buildReport, comparisonLine, countLine, renderMarkdownReport, type Coll
 import { z3Targets, type Z3Target } from '../../lib/z3/smt-term.ts';
 import { generateZ3Bindings } from '../../lib/z3/generate.ts';
 import type { Z3WorkerClient } from '../../lib/z3/client.ts';
-import { buildStarterForModel } from '../starter.ts';
 import { makeBackup, parseBackupJson } from '../state.ts';
 import type { WorkspaceSnapshot } from '../state.ts';
 import { ParamMappingRow } from './ParamMappingRow.tsx';
@@ -25,6 +24,7 @@ import { ConditionRow } from './ConditionRow.tsx';
 import { downloadTextFile } from './ReportPage.tsx';
 
 interface Props {
+  draftId: string;
   bridge: ModelBridge;
   engine: 'precompute' | 'wasm';
   selectedModelId: string;
@@ -80,7 +80,7 @@ export function WorkbenchPage(props: Props) {
     setProgress('尚未运行');
     setZ3UsedLast(false);
     return () => cancelRef.current?.abort();
-  }, [beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
+  }, [props.draftId, beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,12 +90,6 @@ export function WorkbenchPage(props: Props) {
       .catch(() => { if (!cancelled) setSpec(null); });
     return () => { cancelled = true; };
   }, [bridge, selectedModelId]);
-
-  const applyStarter = (s: ModelSpec) => {
-    const st = buildStarterForModel(s);
-    setDraft(st.rule);
-    setMapping(st.mapping);
-  };
 
   const updateMappingBinding = (argIndex: number, next: MappingBinding) => {
     if (!mapping) return;
@@ -276,11 +270,12 @@ export function WorkbenchPage(props: Props) {
           <h2>1. 上游模型与法源原文</h2>
           <div className="toolbar">
             <select data-testid="workbench-model-select" value={switchingTo || selectedModelId} onChange={(e) => props.onSelectModel(e.target.value)}>
+              {!props.modelOptions.some(m => m.id === selectedModelId) && <option value={selectedModelId}>{selectedModelId}（当前目录不可用）</option>}
               {props.modelOptions.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
             </select>
             {spec && (
-              <button type="button" className="btn" data-testid="regen-starter-btn" onClick={() => applyStarter(spec)}>
-                重新生成适配此模型的草案与映射
+              <button type="button" className="btn" data-testid="regen-starter-btn" onClick={() => props.onSelectModel(spec.id)}>
+                另建此模型的示例草案
               </button>
             )}
           </div>
@@ -410,7 +405,7 @@ export function WorkbenchPage(props: Props) {
           {progressRatio && <progress data-testid="run-progress-bar" value={progressRatio.done} max={progressRatio.total} style={{ width: '100%' }} />}
           {runError && <div className="error-text" data-testid="run-error">{runError}</div>}
 
-          {spec && <ManualDirectPanel key={spec.id} spec={spec} bridge={bridge} engine={engine} />}
+          {spec && <ManualDirectPanel key={props.draftId + spec.id} spec={spec} bridge={bridge} engine={engine} />}
         </section>
       </div>
 
@@ -483,7 +478,7 @@ export function WorkbenchPage(props: Props) {
 
       <section className="panel" data-testid="backup-panel">
         <h2>草稿备份与恢复</h2>
-        <p className="muted small">草稿已自动保存在本浏览器 localStorage（不上传）。也可导出 JSON 备份或粘贴备份内容恢复。</p>
+        <p className="muted small">本机自动保存状态见工作区。备份仅包含当前草案，JSON 未加密，导入时另建一份。</p>
         <div className="toolbar">
           <button type="button" className="btn" data-testid="export-backup-btn" onClick={() => downloadTextFile('rule-sandbox-backup.json', backupJsonText, 'application/json')}>下载备份 JSON</button>
         </div>
@@ -499,7 +494,7 @@ export function WorkbenchPage(props: Props) {
           }} />
         </div>
         {importError && <div className="error-text" data-testid="import-error">{importError}</div>}
-        {importOk && <div className="ok-text" data-testid="import-success">导入成功，草案与映射已更新并保存到本机浏览器。</div>}
+        {importOk && <div className="ok-text" data-testid="import-success">已作为独立草案读入。保存状态请看工作区，目标和映射请在运行前核对。</div>}
       </section>
     </div>
   );
