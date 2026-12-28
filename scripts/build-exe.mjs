@@ -68,6 +68,11 @@ export async function buildJsBundle(opts = {}) {
   const { entryPath } = generateBundleInputs(workDir);
   const outFile = opts.outFile || path.join(workDir, 'bundle.cjs');
   const skillMd = fs.readFileSync(path.join(ROOT, 'skills/legal-verifier/SKILL.md'), 'utf8');
+  const examplesDir = path.join(ROOT, 'skills/legal-verifier/examples');
+  const skillExamples = {};
+  for (const name of ['selfcheck.example.json', 'selfcheck.reject.example.json', 'selfcheck.elimination.example.json']) {
+    skillExamples[name] = fs.readFileSync(path.join(examplesDir, name), 'utf8');
+  }
 
   await esbuild.build({
     entryPoints: [entryPath],
@@ -84,6 +89,7 @@ export async function buildJsBundle(opts = {}) {
       'globalThis.__SIZHI_BUNDLED__': 'true',
       'globalThis.__SIZHI_VERSION__': JSON.stringify(PKG.version),
       'globalThis.__SIZHI_EMBEDDED_SKILL_MD__': JSON.stringify(skillMd),
+      'globalThis.__SIZHI_EMBEDDED_SKILL_EXAMPLES__': JSON.stringify(skillExamples),
     },
     logLevel: 'warning',
   });

@@ -71,7 +71,7 @@
 8. **在线/离线缓存口径**：
    - `small`：在线自证 pass 与离线（`--offline --base-url http://127.0.0.1:1`）缓存复跑 `reportHash` 完全一致；
    - `offline`：全程加 `--offline` 并配不可达 `--base-url http://127.0.0.1:1` 跑自证与 `serve`（证明零联网可用），两次自证 `reportHash` 一致。
-9. **`install` / `uninstall` 隔离闭环**：预置含 `mcpServers.other` 的临时配置 → `install` 生成 `.sizhi-bak`、只合并 `sizhi` 键、写 `SKILL.md`；二次 `install` 幂等且不覆盖首次 `.sizhi-bak`；用写出的 `command`/`args` 拉起 MCP Client 成功 `callTool legal_run_model`；`uninstall` 移除 `sizhi` 与 `SKILL.md`、保留 `other` 并恢复原配置字节。
+9. **`install` / `uninstall` 隔离闭环**：预置含 `mcpServers.other` 的临时配置 → 非交互环境传 `--yes`（未传 `--yes` 必须先拒绝写入）执行 `install --config <临时配置> --skill-dir <临时目录> --yes` → 生成带时间戳的 `.sizhi-bak-<时间戳>` 与安装记录 `<配置>.sizhi-install.json`、只合并 `sizhi` 键、写 `SKILL.md` 与全部 3 个示例（含 `selfcheck.elimination.example.json`）；二次 `install` 幂等不覆盖首次配置；用写出的 `command`/`args` 拉起 MCP Client 成功 `callTool legal_run_model`；`uninstall --config ... --skill-dir ... --yes` 移除未改动的 `sizhi` 与 `SKILL.md`、保留 `other`；若用户改过 `sizhi` 或 `SKILL.md`，默认保留并在输出中列出（`--force` 才清除），原有配置文件不删除，仅本次新建且清空的文件移除。
 10. **SHA-256 篡改拒绝**：本地临时 HTTP 源返回被篡改的 `.wasm` 字节，二进制 `run`/`selfcheck` 必须非零退出且输出含 `SHA-256`（fail-closed）。
 11. **发行包 `serve` 的 Playwright 浏览器测试**：直接用 Playwright 打开打包二进制 `serve` 地址（带 token），断言故事模式打回（`data-testid="story-report-root"` 的 `data-overall="rejected"`）、修正后通过、中文表单改参数结论翻转、上游模型说明原文展示、逻辑搭建页根结论计算，收集并断言 0 页面报错。
 

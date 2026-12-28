@@ -3,7 +3,13 @@
 param(
   [string]$Prefix = "$env:LOCALAPPDATA\sizhi",
   [string]$FromDir = $PSScriptRoot,
-  [switch]$SetupAgent
+  [switch]$SetupAgent,
+  [string]$Scope = "",
+  [string]$ProjectDir = "",
+  [string]$Agent = "auto",
+  [string]$ConfigPath = "",
+  [string]$SkillDir = "",
+  [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,7 +53,25 @@ if ($userPath -notlike "*$binDir*") {
 }
 Write-Host "已安装二进制：$destExe"
 if ($SetupAgent) {
-  & $destExe install --executable $destExe
+  $installArgs = @("install", "--executable", $destExe)
+  if ($Scope -ne "") { $installArgs += @("--scope", $Scope) }
+  if ($ProjectDir -ne "") { $installArgs += @("--project-dir", $ProjectDir) }
+  if ($Agent -ne "auto") { $installArgs += @("--agent", $Agent) }
+  if ($ConfigPath -ne "") { $installArgs += @("--config", $ConfigPath) }
+  if ($SkillDir -ne "") { $installArgs += @("--skill-dir", $SkillDir) }
+  if ($Force) { $installArgs += "--force" }
+  if ($Scope -eq "" -and $ConfigPath -eq "") {
+    $installArgs += @("--scope", "user")
+    Write-Host "说明：-SetupAgent 未指定范围，本次明确使用全局用户级（--scope user）接入；如需项目级请传 -Scope project -ProjectDir <目录>。"
+  }
+  $installArgs += "--yes"
+  Write-Host "开始为 Agent 写入 MCP 与 Skill 配置（带 --yes 非交互确认）..."
+  & $destExe @installArgs
+  if ($LASTEXITCODE -ne 0) { throw "sizhi install 失败，退出码 $LASTEXITCODE（请先加 --dry-run 手动查看预览计划）" }
+  Write-Host "完成后请重启对应 Agent（或重开会话）使 MCP 配置生效。"
 } else {
-  Write-Host "接入本机 Agent 一键配置：$destExe install"
+  Write-Host "接入本机 Agent（推荐先预览再执行）："
+  Write-Host "  & '$destExe' install --scope user --dry-run       # 预览全局用户级计划（不写盘）"
+  Write-Host "  & '$destExe' install --scope project --dry-run     # 预览安装到当前项目目录的计划"
+  Write-Host "  确认无误后加 --yes 执行（交互式终端不带 --yes 会询问确认）。"
 }
