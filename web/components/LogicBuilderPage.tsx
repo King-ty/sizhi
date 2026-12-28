@@ -378,12 +378,12 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                 <g key={e.id} data-testid={`builder-edge-${e.id}`}>
                   <path
                     d={`M ${a.x1} ${a.y1} C ${mx} ${a.y1}, ${mx} ${a.y2}, ${a.x2} ${a.y2}`}
-                    stroke="#2563eb"
+                    stroke="var(--accent)"
                     strokeWidth={2}
                     fill="none"
                   />
                   {e.toSlot !== 'args' && (
-                    <text x={mx} y={(a.y1 + a.y2) / 2 - 4} fontSize="12" fill="#1e3a8a">{e.toSlot === 'a' ? 'A' : e.toSlot === 'b' ? 'B' : 'arg'}</text>
+                    <text x={mx} y={(a.y1 + a.y2) / 2 - 4} fontSize="12" fill="var(--info)">{e.toSlot === 'a' ? 'A' : e.toSlot === 'b' ? 'B' : 'arg'}</text>
                   )}
                 </g>
               );
@@ -590,7 +590,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
               >导入画布 JSON</button>
             </div>
             {importError && <div className="error-text" data-testid="builder-import-error">{importError}</div>}
-            {importOkMsg && <div className="small" data-testid="builder-import-ok" style={{ color: '#15803d' }}>{importOkMsg}</div>}
+            {importOkMsg && <div className="small" data-testid="builder-import-ok" style={{ color: 'var(--success)' }}>{importOkMsg}</div>}
           </div>
         </div>
       </div>

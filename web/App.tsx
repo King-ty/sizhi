@@ -10,6 +10,7 @@ import type { WorkspaceSnapshot } from './state.ts';
 import { loadLocalSnapshot, makeBackup, saveLocalSnapshot } from './state.ts';
 import { buildStarterForModel } from './starter.ts';
 import { getWebWasmBridge } from './wasm-loader.ts';
+import { ThemeSwitcher } from './components/ThemeSwitcher.tsx';
 import { WorkbenchPage } from './components/WorkbenchPage.tsx';
 import { ReportPage } from './components/ReportPage.tsx';
 import { SelfCheckDemoPage } from './components/SelfCheckDemoPage.tsx';
@@ -136,6 +137,7 @@ export function App() {
           <span className="tag" data-testid="wasm-status" data-status={wasmStatus}>
             {wasmStatus === 'ready' ? '本地 Lean 模型引擎已就绪' : wasmStatus === 'loading' ? '本地 Lean 模型引擎加载中' : '模型引擎加载失败'}
           </span>
+          <ThemeSwitcher />
         </div>
       </header>
 

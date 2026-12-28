@@ -2,6 +2,18 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // 在下载应用脚本前应用偏好，避免刷新时闪过反色背景。
+      (() => {
+        let choice;
+        try { choice = localStorage.getItem('sizhi-theme'); } catch {}
+        const root = document.documentElement;
+        const pinned = choice === 'light' || choice === 'dark';
+        root.dataset.preference = pinned ? choice : 'system';
+        root.dataset.theme = pinned ? choice : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      })();
+    </script>
     <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>司直 Sizhi · AI 法律回答规则核验器</title>

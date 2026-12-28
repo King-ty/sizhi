@@ -206,7 +206,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
               {sqliteProgress && <span className="small muted">{sqliteProgress}</span>}
             </div>
             {sqliteReady && (
-              <div className="small" style={{ color: '#15803d', marginTop: 6, fontWeight: 600 }} data-testid="sqlite-engine-status">
+              <div className="small" style={{ color: 'var(--success)', marginTop: 6, fontWeight: 600 }} data-testid="sqlite-engine-status">
                 SQLite FTS5 引擎已就绪（已缓存）
               </div>
             )}
@@ -396,7 +396,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
                           data-testid="gap-candidate"
                           data-model-id={c.modelId}
                           onClick={() => onLoadModel(c.modelId)}
-                          style={{ cursor: 'pointer', padding: '4px 0', borderBottom: '1px dashed #eef2f7' }}
+                          style={{ cursor: 'pointer', padding: '4px 0', borderBottom: '1px dashed var(--line)' }}
                         >
                           <span className="mono">{c.modelId}</span>
                           {c.lawTitle ? ` · 《${c.lawTitle}》${formatArticleDisplay(c.article)}` : ''}
