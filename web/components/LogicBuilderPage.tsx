@@ -348,7 +348,8 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
         <button type="button" className="btn-small" data-testid="builder-auto-layout" onClick={() => setGraph({ ...graph })}>刷新视图</button>
       </div>
 
-      <div className="builder-canvas-scroll" data-testid="builder-canvas">
+      <p className="canvas-note">画布可在框内横向和纵向滚动。也可用上方的起点、终点和端口控件连线。</p>
+      <div className="builder-canvas-scroll" data-testid="builder-canvas" role="region" aria-label="可滚动逻辑画布" tabIndex={0}>
         <div className="builder-canvas-inner" style={{ position: 'relative', width: maxX, height: maxY }}>
           <svg width={maxX} height={maxY} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }} aria-hidden="true">
             {graph.edges.map((e) => {

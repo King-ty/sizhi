@@ -17,7 +17,7 @@ interface Props {
   initialQuery?: string;
   bridge: ModelBridge;
   currentModelId: string;
-  onLoadModel: (modelId: string) => void;
+  onLoadModel: (modelId: string, origin: HTMLButtonElement) => void;
 }
 
 const GAP_KIND_LABEL: Record<GapKind, string> = {
@@ -367,7 +367,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
                       <strong>{m.lawTitle} · {formatArticleDisplay(m.article)}{m.paragraph ? ` 第${m.paragraph}款` : ''}</strong>
                       {m.edition && <span className="muted small">版次 {editionLabel(m)}</span>}
                       {m.supported === false ? <span className="tag">暂不可算</span> :
-                        <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={() => onLoadModel(m.modelId)}>载入下方表单试算</button>}
+                        <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={e => onLoadModel(m.modelId, e.currentTarget)}>载入下方表单试算</button>}
                     </div>
                     <div className="mono small">{m.modelId}</div>
                     <div className="small" style={{ marginTop: 4 }}>{m.snippet}</div>
@@ -383,7 +383,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
                 <div key={m.modelId} className="model-item" data-testid="ft-model-item" data-model-id={m.modelId}>
                   <div className="row-between">
                     <strong>{m.lawTitle}{m.article ? ` · 第 ${m.article} 条` : ''}</strong>
-                    <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={() => onLoadModel(m.modelId)}>载入下方表单试算</button>
+                    <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={e => onLoadModel(m.modelId, e.currentTarget)}>载入下方表单试算</button>
                   </div>
                   <div className="mono small">{m.modelId}</div>
                 </div>
@@ -426,12 +426,13 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
           基于上游作者显式 <code>supporting</code> 法源、条文引用与模型说明提及关系，检查所选论据模型是否漏掉了关联条文，并给出可补充模型候选。注意：图只覆盖已知关系，不构成法律要件无遗漏证明。
         </p>
         <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <input
-            type="text"
+          <textarea
+            rows={2}
+            spellCheck={false}
             data-testid="gaps-model-input"
             value={gapsInput}
             aria-label="查漏模型 ID"
-            placeholder="输入模型 ID，多个用逗号或空格分隔"
+            placeholder="输入模型 ID，多个用换行、逗号或空格分隔"
             onChange={(e) => setManualIds(e.target.value)}
             style={{ flex: '1 1 320px', minWidth: 'min(100%, 240px)' }}
           />
@@ -481,18 +482,17 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
                     <div style={{ marginTop: 6 }}>
                       <div className="small muted">可补充候选模型（候选总数 {g.totalCandidateModels}，点选可载入下方查看）：</div>
                       {g.candidateModels.map((c) => (
-                        <div
+                        <button type="button"
                           key={c.modelId}
-                          className="small"
+                          className="small gap-candidate"
                           data-testid="gap-candidate"
                           data-model-id={c.modelId}
-                          onClick={() => onLoadModel(c.modelId)}
-                          style={{ cursor: 'pointer', padding: '4px 0', borderBottom: '1px dashed var(--line)' }}
+                          onClick={e => onLoadModel(c.modelId, e.currentTarget)}
                         >
                           <span className="mono">{c.modelId}</span>
                           {c.lawTitle ? ` · 《${c.lawTitle}》${formatArticleDisplay(c.article)}` : ''}
                           {c.summary ? ` — ${c.summary}` : ''}
-                        </div>
+                        </button>
                       ))}
                     </div>
                   ) : (
