@@ -215,6 +215,12 @@ async function verifySmall({ tmp, summary, binName, report }) {
       report.checks.smallOnlineReject = { code: rRun.code, overall: rejJ.overall };
       assertTrue(rRun.code === 1 && rejJ.overall === 'rejected', `在线 reject 退出码/结论异常：code=${rRun.code}`);
 
+      const multi = await runBin(smallBin, ['selfcheck', PASS_EX, REJ_EX, '--compact', ...commonArgs], { env: baseEnv, cwd: cleanCwd });
+      const batch = parseJsonOut(multi, '小首包批量自证');
+      assertTrue(multi.code === 1 && batch.exitCode === 1 && batch.results?.length === 2 &&
+        JSON.stringify(batch.results.map(x => x.report)) === JSON.stringify([passJ, rejJ]), '批量报告与单份输出不一致');
+      report.checks.batch = batch.totals;
+
       const listJ = parseJsonOut(await runBin(smallBin, ['list', 'art42GeneralTimeLimit', ...commonArgs], { env: baseEnv, cwd: cleanCwd }), 'list');
       assertTrue(Array.isArray(listJ) && listJ.some((m) => m.id === ART42), '小首包 list 查询未找到 art42 模型');
 

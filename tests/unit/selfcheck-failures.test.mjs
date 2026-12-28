@@ -191,3 +191,28 @@ test('并发共享进行中的读取，失败后只重读失败资源，目录�
   assert.equal(count.get('model-data/corpus-bundle.json'), 1);
   assert.equal(count.get('model-data/models-index.json'), 2);
 });
+
+test('批次内 JSON、缺包、不可读文件和材料重复不污染后续自证，错误优先级高于打回', t => {
+  const { dir } = isolatedResources(t);
+  const pass = 'skills/legal-verifier/examples/selfcheck.example.json';
+  const missing = 'skills/legal-verifier/examples/selfcheck.elimination.example.json';
+  const broken = path.join(dir, 'broken.json');
+  const duplicate = path.join(dir, 'duplicate.json');
+  fs.writeFileSync(broken, '{"private-value":');
+  fs.writeFileSync(duplicate, JSON.stringify({ ...request, caseMaterials: [...request.caseMaterials, ...request.caseMaterials] }));
+  const out = spawnSync(process.execPath, ['cli/sizhi.mjs', 'selfcheck', pass, broken, missing, duplicate,
+    path.join(dir, 'nonexistent.json'), pass, '--compact', '--offline'], {
+    cwd: root, encoding: 'utf8',
+    env: { ...process.env, SIZHI_RESOURCES_DIR: dir, SIZHI_CACHE_DIR: path.join(dir, 'cache'), SIZHI_CONFIG_DIR: path.join(dir, 'config') },
+  });
+  assert.equal(out.status, 2, out.stderr);
+  assert.equal(out.stderr, '');
+  assert.ok(!out.stdout.includes(dir) && !out.stdout.includes('private-value'));
+  const { results, totals, exitCode } = JSON.parse(out.stdout);
+  assert.deepEqual(totals, { pass: 2, rejected: 1, error: 3 });
+  assert.equal(exitCode, 2);
+  assert.deepEqual(results.map(r => r.exitCode), [0, 2, 2, 1, 2, 0]);
+  assert.deepEqual(results.map(r => r.error?.stage), [undefined, 'input', 'spec', undefined, 'input', undefined]);
+  assert.match(results[3].report.textDiagnostic, /重复/);
+  assert.deepEqual(results[0].report, results.at(-1).report);
+});

@@ -59,6 +59,16 @@ export function withAccess<T>(options: Pick<Access, 'grant' | 'prompt' | 'extens
   return context.run({ ...options, decisions: new Map() }, action);
 }
 
+/** A download denial belongs to one input. A task-level grant belongs to the invocation. */
+export async function withBatchItem<T>(action: () => Promise<T>): Promise<T> {
+  const parent = context.getStore();
+  if (!parent) return action();
+  const child: Access = { grant: parent.grant, prompt: parent.prompt, extensions: parent.extensions,
+    taskGrant: parent.taskGrant, decisions: new Map() };
+  try { return await context.run(child, action); }
+  finally { if (child.taskGrant) parent.taskGrant = child.taskGrant; }
+}
+
 export function accessFailure() { return context.getStore()?.pending; }
 
 export async function authorizeResource(req: DownloadRequest, offline: boolean, prompt?: DownloadPrompt) {
