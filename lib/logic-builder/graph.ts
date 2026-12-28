@@ -113,6 +113,7 @@ export function connectEdge(
   graph: LogicBuilderGraph,
   edge: LogicBuilderEdge,
 ): { ok: true; graph: LogicBuilderGraph } | { ok: false; reason: string } {
+  if (graph.edges.length >= 2048) return { ok: false, reason: '画布至多允许 2048 条边。' };
   if (!edge.id || findEdgeId(graph, edge.id)) return { ok: false, reason: '连线 id 为空或重复' };
   const check = canConnectEdge(graph, edge);
   if (!check.ok) return { ok: false, reason: check.reason };
@@ -140,7 +141,9 @@ export function graphToLogicAst(graph: LogicBuilderGraph, rootNodeId = graph.roo
   const targetRoot = findNode(graph, rootNodeId);
   if (!targetRoot) return { ok: false, error: '尚未指定有效的根结论节点（或根节点已被删除）' };
 
+  let budget = 4096;
   const build = (nodeId: string, visiting: Set<string>, depth: number): AstResult => {
+    if (--budget < 0) return { ok: false, error: '共享公式展开超过 4096 项，请拆分后再试。' };
     if (depth > 64) return { ok: false, error: '公式嵌套过深（超过 64 层）' };
     if (visiting.has(nodeId)) return { ok: false, error: '检测到逻辑回路（环），无法生成公式' };
     const node = findNode(graph, nodeId);
@@ -259,6 +262,7 @@ export function validateBuilderGraphDoc(raw: unknown): ValidateGraphResult {
   if (!Array.isArray(o.edges)) return { ok: false, error: '画布 JSON 缺少 edges 数组' };
   if (typeof o.rootNodeId !== 'string') return { ok: false, error: '画布 JSON 缺少 rootNodeId 字符串' };
 
+  if (o.nodes.length > 512 || o.edges.length > 2048) return { ok: false, error: '画布过大，请拆分为至多 512 个节点、2048 条边的图。' };
   const nodes: LogicBuilderNode[] = [];
   const seenIds = new Set<string>();
   for (let i = 0; i < o.nodes.length; i += 1) {
@@ -266,6 +270,7 @@ export function validateBuilderGraphDoc(raw: unknown): ValidateGraphResult {
     if (!n || typeof n !== 'object' || Array.isArray(n)) return { ok: false, error: `nodes[${i}] 不是对象` };
     const no = n as Record<string, unknown>;
     if (typeof no.id !== 'string' || !no.id.trim()) return { ok: false, error: `nodes[${i}].id 必须为非空字符串` };
+    if (Object.hasOwn(Object.prototype, no.id)) return { ok: false, error: '节点 id 与保留字段冲突。' };
     if (seenIds.has(no.id)) return { ok: false, error: `节点 id 重复：${no.id}` };
     seenIds.add(no.id);
     if (no.kind === 'model') {

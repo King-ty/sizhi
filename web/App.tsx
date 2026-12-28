@@ -1,4 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { LogicBuilderGraph } from '../lib/logic-builder/graph.ts';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { JsonValue } from '../lib/bridge/types.ts';
 import type { ReviewDraft } from './components/ManualSelfCheck.tsx';
 import { ThemeSwitcher } from './components/ThemeSwitcher.tsx';
@@ -22,6 +23,7 @@ export function App() {
   }));
   const [opened, setOpened] = useState(tab === 'workbench');
   const [requested, setRequested] = useState<{ id: string } | null>(null);
+  const builder = useRef<LogicBuilderGraph | null>(null);
   const [review, setReview] = useState<ReviewDraft>({ text: '' });
 
   const setTab = (next: PageName, text?: string) => {
@@ -107,7 +109,7 @@ export function App() {
           <TaskView name="review" active requested={null} onUseModel={handleUseModel} review={{ draft: review, change: setReview }} />
         </TaskHome>}
         {tab !== 'home' && tab !== 'start' && tab !== 'workbench' && (
-          <TaskView key={tab} name={tab} active requested={null} onUseModel={handleUseModel} query={query} />
+          <TaskView key={tab} name={tab} active requested={null} onUseModel={handleUseModel} query={query} builder={builder} />
         )}
         {opened && <TaskView name="workbench" active={tab === 'workbench'} requested={requested} onUseModel={handleUseModel} />}
       </main>

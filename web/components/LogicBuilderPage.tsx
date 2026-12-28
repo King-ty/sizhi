@@ -1,3 +1,6 @@
+import { useBuilderGraph, type BuilderSession } from '../useBuilderGraph.ts';
+import { GraphStorage } from './GraphStorage.tsx';
+import { ReferenceDialog } from './ReferenceDialog.tsx';
 import { ModelSelect, useModelPicker } from './ModelPicker.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
@@ -15,6 +18,7 @@ import { ParamValueInput } from './ParamValueInput.tsx';
 import { downloadTextFile } from './ReportPage.tsx';
 
 interface Props {
+  session?: BuilderSession;
   bridge: ModelBridge;
   logicEval: LogicEvalFn;
 }
@@ -43,9 +47,10 @@ function defaultSlotForTarget(node: LogicBuilderNode | undefined, graph: LogicBu
   return 'args';
 }
 
-export function LogicBuilderPage({ bridge, logicEval }: Props) {
+export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
   const picker = useModelPicker(bridge);
-  const [graph, setGraph] = useState<LogicBuilderGraph>(() => deepClone(LOGIC_PRESETS[0].graph));
+  const { graph, setGraph, edit, update, prompt, counts, isCurrent, connectError, setConnectError } = useBuilderGraph(session);
+  const [form, setForm] = useState(false);
   const [specsById, setSpecsById] = useState<Record<string, ModelSpec | undefined>>({});
   const [runByNodeId, setRunByNodeId] = useState<Record<string, ModelRunState>>({});
   const [leanValueByNodeId, setLeanValueByNodeId] = useState<Record<string, JsonValue>>({});
@@ -58,7 +63,6 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
   const [connectFrom, setConnectFrom] = useState('');
   const [connectTo, setConnectTo] = useState('');
   const [connectSlot, setConnectSlot] = useState('');
-  const [connectError, setConnectError] = useState('');
   const [pendingFromId, setPendingFromId] = useState('');
 
   const [selectedPickerId, setSelectedPickerId] = useState('');
@@ -218,11 +222,16 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
       return false;
     }
     setConnectError('');
-    setGraph(res.graph);
+    edit(toId, (base, target) => {
+      const next = connectEdge(base, { id, fromNodeId: fromId, toNodeId: target, toSlot: slot });
+      if (!next.ok) throw new Error(next.reason);
+      return next.graph;
+    });
     return true;
   };
 
   const addModelNode = async () => {
+    if (graph.nodes.length >= 512) return setConnectError('图过大，请拆分后添加。');
     const modelId = selectedPickerId;
     if (!modelId) return;
     let spec = specCacheRef.current.get(modelId);
@@ -230,21 +239,27 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
       try {
         spec = await bridge.getModelSpec(modelId);
         specCacheRef.current.set(modelId, spec);
-      } catch { spec = undefined; }
+      } catch {
+        if (isCurrent()) setConnectError('暂时无法载入参数，请重新添加模型。');
+        return;
+      }
     }
-    const args = spec ? spec.params.map((p) => defaultArgForParam(p)) : [];
+    if (!isCurrent()) return;
+    const args = spec.params.map(p => defaultArgForParam(p));
     const id = nextId('m');
     const nextNodes: LogicBuilderNode[] = [...graph.nodes, { id, kind: 'model', modelId, args }];
     setGraph({ ...graph, nodes: nextNodes, rootNodeId: graph.rootNodeId || id });
   };
 
   const addConstNode = () => {
+    if (graph.nodes.length >= 512) return setConnectError('图过大，请拆分后添加。');
     const id = nextId('c');
     const nextNodes: LogicBuilderNode[] = [...graph.nodes, { id, kind: 'const', value: 'established' }];
     setGraph({ ...graph, nodes: nextNodes, rootNodeId: graph.rootNodeId || id });
   };
 
   const addLogicNode = (op: LogicOpKind) => {
+    if (graph.nodes.length >= 512) return setConnectError('图过大，请拆分后添加。');
     const id = nextId(`op-${op}`);
     const nextNodes: LogicBuilderNode[] = [...graph.nodes, { id, kind: 'logic', op }];
     setGraph({ ...graph, nodes: nextNodes, rootNodeId: graph.rootNodeId || id });
@@ -279,6 +294,8 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
         把上游原版模型组合成三值逻辑图：模型值由浏览器内 WASM 原版 Lean 模型真算，逻辑公式与每个节点的三值角标全部交给纯 Lean <code>evalLogic</code> 计算（页面脚本不自行算与/或/非/蕴含真值）。支持且、或、非、蕴含「如果 A 则 B」；自动拦截回路。本页是组合试算，不替代论据包四关自证。
       </p>
 
+      <GraphStorage graph={graph} restore={applyGraph} />
+      {prompt && <ReferenceDialog {...prompt} />}
       <div className="toolbar no-print" data-testid="builder-presets-bar">
         {LOGIC_PRESETS.map((p, i) => (
           <button
@@ -348,10 +365,14 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
         <button type="button" className="btn-small" data-testid="builder-auto-layout" onClick={() => setGraph({ ...graph })}>刷新视图</button>
       </div>
 
-      <p className="canvas-note">画布可在框内横向和纵向滚动。也可用上方的起点、终点和端口控件连线。</p>
-      <div className="builder-canvas-scroll" data-testid="builder-canvas" role="region" aria-label="可滚动逻辑画布" tabIndex={0}>
-        <div className="builder-canvas-inner" style={{ position: 'relative', width: maxX, height: maxY }}>
-          <svg width={maxX} height={maxY} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }} aria-hidden="true">
+      <div className="toolbar" role="group" aria-label="编辑视图">
+        <button type="button" className="btn-small" data-testid="builder-show-canvas" onClick={() => setForm(false)} aria-pressed={!form}>逻辑画布</button>
+        <button type="button" className="btn-small" data-testid="builder-show-form" onClick={() => setForm(true)} aria-pressed={form}>节点表单</button>
+      </div>
+      {!form && <p className="canvas-note">画布可在框内横向和纵向滚动。也可用上方的起点、终点和端口控件连线。</p>}
+      <div className={form ? 'builder-form' : 'builder-canvas-scroll'} data-testid={form ? 'builder-form' : 'builder-canvas'} role="region" aria-label={form ? '节点表单' : '可滚动逻辑画布'} tabIndex={0}>
+        <div className="builder-canvas-inner" style={form ? undefined : { position: 'relative', width: maxX, height: maxY }}>
+          {!form && <svg width={maxX} height={maxY} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }} aria-hidden="true">
             {graph.edges.map((e) => {
               const a = edgeAnchor(e.fromNodeId, e.toNodeId);
               const mx = (a.x1 + a.x2) / 2;
@@ -369,7 +390,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                 </g>
               );
             })}
-          </svg>
+          </svg>}
 
           {graph.nodes.map((n) => {
             const p = posOf(n.id);
@@ -382,7 +403,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                 className={`builder-node-card ${graph.rootNodeId === n.id ? 'is-root' : ''}`}
                 data-testid={`builder-node-${n.id}`}
                 data-node-kind={n.kind}
-                style={{ position: 'absolute', left: p.x, top: p.y, width: 320 }}
+                style={form ? undefined : { position: 'absolute', left: p.x, top: p.y, width: 320 }}
               >
                 <div className="row-between">
                   <strong className="small">{nodeTitle(n)}</strong>
@@ -391,11 +412,14 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                   </span>
                 </div>
                 <div className="mono tiny muted" style={{ fontSize: 11, margin: '4px 0' }}>{n.id}</div>
+                {(counts.get(n.id) ?? 0) > 1 && <span className="tag shared-use" data-testid={`builder-uses-${n.id}`}>
+                  {counts.get(n.id)! > 4096 ? '超过 4096' : counts.get(n.id)} 处引用 · 修改时可选范围
+                </span>}
 
                 {n.kind === 'const' && (
                   <select data-testid={`builder-const-${n.id}`} value={n.value} onChange={(e) => {
                     const val = e.target.value as TriConstValue;
-                    setGraph({ ...graph, nodes: graph.nodes.map((x) => (x.id === n.id && x.kind === 'const' ? { ...x, value: val } : x)) });
+                    update({ ...n, value: val });
                   }}>
                     <option value="established">成立（established）</option>
                     <option value="negated">不成立（negated）</option>
@@ -423,19 +447,14 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                             <ParamValueInput
                               spec={ps}
                               value={n.args[idx] !== undefined ? n.args[idx] : defaultArgForParam(ps)}
-                              onChange={(next) => setGraph({
-                                ...graph,
-                                nodes: graph.nodes.map((x) => (x.id === n.id && x.kind === 'model' ? { ...x, args: x.args.map((v, j) => (j === idx ? next : v)) } : x)),
-                              })}
+                              onChange={next => update({ ...n, args: spec.params.map((p, j) =>
+                                j === idx ? next : n.args[j] !== undefined ? n.args[j] : defaultArgForParam(p)) })}
                               baseTestId={`builder-param-${n.id}-${idx}`}
                             />
                           </div>
                         ))
                       ) : <div className="small muted">正在加载参数 schema…</div>}
-                      <ArgsJsonTextarea nodeId={n.id} args={n.args} onApply={(next) => setGraph({
-                        ...graph,
-                        nodes: graph.nodes.map((x) => (x.id === n.id && x.kind === 'model' ? { ...x, args: next } : x)),
-                      })} />
+                      <ArgsJsonTextarea key={String(prompt?.uses[0].nodeId === n.id)} nodeId={n.id} args={n.args} onApply={args => update({ ...n, args })} />
                     </details>
                     {(spec && spec.result.kind !== 'tri' || n.extract) && (
                       <label className="small muted" style={{ display: 'block', marginTop: 4 }}>
@@ -443,6 +462,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                         <input
                           type="text"
                           data-testid={`builder-extract-${n.id}`}
+                          key={JSON.stringify(n.extract)}
                           defaultValue={n.extract ? (n.extract.field ?? String(n.extract.index ?? '')) : ''}
                           onBlur={(e) => {
                             const t = e.target.value.trim();
@@ -450,7 +470,9 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                             if (!t) extract = undefined;
                             else if (/^\d+$/.test(t)) extract = { index: Number(t) };
                             else extract = { field: t };
-                            setGraph({ ...graph, nodes: graph.nodes.map((x) => (x.id === n.id && x.kind === 'model' ? { ...x, extract } : x)) });
+                            const original = n.extract?.field ?? String(n.extract?.index ?? '');
+                            e.target.value = original;
+                            if (original !== t) update({ ...n, extract });
                           }}
                         />
                       </label>
@@ -475,7 +497,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
                     }}
                   >连到此处</button>
                   <button type="button" className="btn-small" data-testid={`builder-set-root-${n.id}`} onClick={() => setGraph({ ...graph, rootNodeId: n.id })}>设为根结论</button>
-                  <button type="button" className="btn-small" data-testid={`builder-remove-node-${n.id}`} onClick={() => applyGraph(removeNode(graph, n.id))}>删除</button>
+                  <button type="button" className="btn-small" data-testid={`builder-remove-node-${n.id}`} onClick={() => edit(n.id, (g, id) => removeNode(g, id))}>删除</button>
                 </div>
               </div>
             );
@@ -488,7 +510,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
         {graph.edges.map((e) => (
           <span key={e.id} className="tag" style={{ margin: 2 }} data-testid={`builder-edge-item-${e.id}`}>
             {e.fromNodeId} → {e.toNodeId}{e.toSlot !== 'args' ? `(${e.toSlot})` : ''}
-            <button type="button" className="btn-link small" data-testid={`builder-remove-edge-${e.id}`} onClick={() => applyGraph(removeEdge(graph, e.id))}>×</button>
+            <button type="button" className="btn-link small" data-testid={`builder-remove-edge-${e.id}`} aria-label={`移除 ${e.fromNodeId} 到 ${e.toNodeId} 的连线`} onClick={() => edit(e.toNodeId, (g, _id, inputId) => removeEdge(g, inputId(e.id)))}>×</button>
           </span>
         ))}
       </div>
