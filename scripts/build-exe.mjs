@@ -11,6 +11,8 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+import { buildInfo } from '../cli/build-info.mjs';
+import { assertPortableBytes } from './release-privacy.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -87,6 +89,7 @@ export async function buildJsBundle(opts = {}) {
     define: {
       'import.meta.url': '__SIZHI_BUNDLE_META_URL__',
       'globalThis.__SIZHI_BUNDLED__': 'true',
+      'globalThis.__SIZHI_BUILD_INFO__': JSON.stringify(buildInfo()),
       'globalThis.__SIZHI_VERSION__': JSON.stringify(PKG.version),
       'globalThis.__SIZHI_EMBEDDED_SKILL_MD__': JSON.stringify(skillMd),
       'globalThis.__SIZHI_EMBEDDED_SKILL_EXAMPLES__': JSON.stringify(skillExamples),
@@ -135,14 +138,15 @@ export function buildWithNodeSea(bundleFile, outFile) {
   const blobPath = path.join(workDir, 'sea-prep.blob');
   const cfgPath = path.join(workDir, 'sea-config.json');
   fs.writeFileSync(cfgPath, JSON.stringify({
-    main: bundleFile,
-    output: blobPath,
+    main: path.basename(bundleFile),
+    output: path.basename(blobPath),
     disableExperimentalSEAWarning: true,
     useSnapshot: false,
     useCodeCache: false,
   }, null, 2));
 
-  execFileSync(process.execPath, ['--experimental-sea-config', cfgPath], { stdio: 'pipe', timeout: 120_000 });
+  execFileSync(process.execPath, ['--experimental-sea-config', path.basename(cfgPath)], { cwd: workDir, stdio: 'pipe', timeout: 120_000 });
+  assertPortableBytes(fs.readFileSync(blobPath), 'SEA');
   fs.copyFileSync(process.execPath, outFile);
   fs.chmodSync(outFile, 0o755);
 
@@ -158,6 +162,7 @@ export function buildWithNodeSea(bundleFile, outFile) {
   if (process.platform === 'darwin') {
     execFileSync('codesign', ['--sign', '-', '--force', outFile], { stdio: 'pipe', timeout: 60_000 });
   }
+  assertPortableBytes(fs.readFileSync(outFile), 'sizhi', true);
   return { file: outFile, sizeBytes: fs.statSync(outFile).size };
 }
 
@@ -194,6 +199,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         console.error(`[build:exe] Node SEA 失败：${summary.seaError.slice(0, 500)}`);
       }
     }
+    if (summary.seaError || (target === 'bun' && summary.bunError)) process.exitCode = 1;
+    if (summary.sea) summary.sea.file = path.basename(summary.sea.file);
+    if (summary.bun) summary.bun.file = path.basename(summary.bun.file);
     fs.writeFileSync(path.join(outDir, 'build-summary.json'), JSON.stringify(summary, null, 2));
   };
   run().catch((e) => {

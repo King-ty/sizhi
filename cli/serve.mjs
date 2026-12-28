@@ -10,6 +10,7 @@ import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import { ModelInputError } from '../lib/bridge/schema-validate.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
+import { componentOf, inventoryPath } from '../lib/resources/manifest.ts';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -235,17 +236,22 @@ export async function startSizhiServe(opts = {}) {
         res.end('bad path');
         return;
       }
-      if (rel.startsWith('model-data/') && isForbiddenDataFile(rel)) {
+      const resourceRoute = /^(model-data|wasm|wasm-z3|proof)\//.test(rel);
+      let permitted = rel === inventoryPath;
+      if (resourceRoute && !permitted) {
+        try { permitted = Boolean(componentOf(rel)); } catch { /* unrecognized resource */ }
+      }
+      if (rel.startsWith('qa-data/') || (resourceRoute && (!permitted || isForbiddenDataFile(rel)))) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('not found');
         return;
       }
       const tryCandidates = [];
       const distFull = path.resolve(distDir, rel);
-      if (distFull === distDir || distFull.startsWith(distDir + path.sep)) tryCandidates.push(distFull);
-      if (resourcesDir && (rel.startsWith('wasm/') || rel.startsWith('model-data/') || rel.startsWith('wasm-z3/'))) {
+      if (!(resourceRoute && resourcesDir) && (distFull === distDir || distFull.startsWith(distDir + path.sep))) tryCandidates.push(distFull);
+      if (resourcesDir && resourceRoute) {
         const resFull = path.resolve(resourcesDir, rel);
-        if (resFull.startsWith(resourcesDir + path.sep)) tryCandidates.push(resFull);
+        if (resFull.startsWith(resourcesDir + path.sep)) tryCandidates.unshift(resFull);
       }
       let filePath = tryCandidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
       if (!filePath && !path.extname(rel) && hasWebIndex) {
@@ -257,7 +263,7 @@ export async function startSizhiServe(opts = {}) {
         fs.createReadStream(filePath).pipe(res);
         return;
       }
-      if (rel.startsWith('model-data/') || rel.startsWith('wasm/')) {
+      if (resourceRoute) {
         try {
           const src = await getResourceSource();
           const bytes = await src.readBytes(rel);

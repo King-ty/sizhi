@@ -49,13 +49,17 @@
 
 另一标签页已保存或删除同一份草案时，先另存本页副本或明确加载另一版本。若浏览器禁止存储、空间不足或正在提示“未保存”，离开页面前可导出当前单份 JSON 备份。备份未加密，请自行妥善保管。
 
-## 快速开始（无需 Lean 或 Emscripten）
+## 从源码启动
+
+构建模型运行时需安装与锁定上游兼容的 Lean 和 Emscripten。已有当前可信资源包时可按[交付物校验](docs/resources.md)导入，跳过本地编译。仓库锁定的 v0.4.0 归档缺少标准版的检索、图及上位法依据，不能直接用于本次标准版。
 
 ```sh
-git clone https://github.com/King-ty/sizhi.git
+git clone --recurse-submodules https://github.com/King-ty/sizhi.git
 cd sizhi
 npm ci
-npm run fetch:artifacts   # 免登录从锁定公开 Release 下载预编译 WASM 分包、模型与全语料分包（SHA-256 校验）
+npm run build:models
+npm run build:wasm
+npm run prepare:vendor -- --profile standard
 npm run build && npm run preview:static
 # 或 npm run dev 本地开发预览
 ```
@@ -67,8 +71,8 @@ npm run build && npm run preview:static
 ### 下载或本地构建与安装
 
 ```sh
-# 从源码本地打包（需先 build:models / build:wasm，或 fetch:artifacts 拉到 WASM 后打包）：
-node scripts/package-local.mjs     # 产出 Node SEA 二进制 + 小首包 tar.gz + 全量离线包 tar.gz（位于 release-dist/，均 gitignore）
+# 已准备标准资源后本地打包
+npm run package:local     # 小首包和标准离线包保存在 release-dist/
 
 # 在解压后的发行包目录内安装（自动校验包内 SHA256SUMS）：
 bash install.sh --prefix ~/.local --setup-agent

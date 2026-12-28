@@ -10,6 +10,10 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { build as viteBuild } from 'vite';
+import { checkResources, copyResources } from '../adapters/node-resource-inventory.ts';
+import { selectInventory, profileName } from '../lib/resources/manifest.ts';
+import { currentRelease } from './runtime-hashes.mjs';
+import { inspectDelivery } from './release-privacy.mjs';
 import { buildJsBundle, buildWithNodeSea } from './build-exe.mjs';
 import { buildSqliteOfflineImportPack } from './package-search-sqlite.mjs';
 
@@ -19,39 +23,23 @@ function sha256File(p) {
   return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
-function writeSha256Sums(dir, relFiles) {
-  const lines = [];
-  for (const rel of relFiles) {
-    const full = path.join(dir, rel);
-    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-      lines.push(`${sha256File(full)}  ${rel.split(path.sep).join('/')}`);
+function sealPackage(dir, profile, inventory) {
+  const metadata = {
+    format: 'sizhi-package', version: 1, ...currentRelease, profile,
+    resourceIdentity: inventory?.identity, components: inventory?.components ?? {},
+    stats: inventory?.stats,
+  };
+  fs.writeFileSync(path.join(dir, 'package-info.json'), JSON.stringify(metadata, null, 2) + '\n');
+  inspectDelivery(dir);
+  const files = fs.readdirSync(dir, { recursive: true }).sort();
+  const lines = files.filter(rel => fs.statSync(path.join(dir, rel)).isFile()).map(rel => {
+    const name = rel.split(path.sep).join('/');
+    if (name.startsWith('web-ui/') && (name.endsWith('.wasm') || /sqlite3-(worker|opfs)/.test(name))) {
+      throw new Error(`网页内嵌未选择的扩展资源 ${name}`);
     }
-  }
-  fs.writeFileSync(path.join(dir, 'SHA256SUMS'), lines.join('\n') + '\n', 'utf8');
-}
-
-function copyRuntimeResourcesToResourcesDir(destResourcesDir) {
-  const srcModel = path.join(ROOT, 'public/model-data');
-  const srcWasm = path.join(ROOT, 'public/wasm');
-  const dstModel = path.join(destResourcesDir, 'model-data');
-  const dstWasm = path.join(destResourcesDir, 'wasm');
-  fs.mkdirSync(dstModel, { recursive: true });
-  fs.mkdirSync(dstWasm, { recursive: true });
-
-  const runtimeModelNames = fs.readdirSync(srcModel).filter((n) => {
-    if (n === 'manifest.json' || n === 'catalog.json' || n === 'summary.json' || n === 'verification-vectors.json') return false;
-    if (n.startsWith('precompute-')) return false;
-    return true;
+    return `${sha256File(path.join(dir, rel))}  ${name}`;
   });
-  for (const n of runtimeModelNames) {
-    fs.cpSync(path.join(srcModel, n), path.join(dstModel, n), { recursive: true });
-  }
-
-  for (const n of fs.readdirSync(srcWasm)) {
-    if (/\.(wasm|mjs)$/.test(n) || n === 'wasm-packs.json') {
-      fs.cpSync(path.join(srcWasm, n), path.join(dstWasm, n));
-    }
-  }
+  fs.writeFileSync(path.join(dir, 'SHA256SUMS'), lines.join('\n') + '\n');
 }
 
 function copyCommonFiles(stageDir, binPath, binName) {
@@ -95,7 +83,12 @@ async function buildLightweightWebUiToStage(stageDir) {
 }
 
 export async function buildLocalPackages(opts = {}) {
+  const source = path.join(ROOT, 'public');
+  const profile = profileName(opts.profile || 'standard');
+  if (!['standard', 'full'].includes(profile)) throw new Error('离线包请选择 standard 或 full。');
+  const inventory = selectInventory(checkResources(source, profile, currentRelease), profile);
   const platformTarget = opts.platformTarget || `${process.platform}-${process.arch}`;
+  if (!/^[\w.-]+$/.test(platformTarget)) throw new Error('非法平台标识。');
   const binName = platformTarget.startsWith('windows') || process.platform === 'win32' ? 'sizhi.exe' : 'sizhi';
   const stageRoot = path.resolve(opts.stageRoot || path.join(ROOT, '.cache/sizhi-packages'));
   const outDir = path.resolve(opts.outDir || path.join(ROOT, 'release-dist/packages'));
@@ -109,7 +102,7 @@ export async function buildLocalPackages(opts = {}) {
   console.log(`[package:local] Node SEA 二进制就绪：${seaOut}（${(sea.sizeBytes / 1048576).toFixed(2)} MB，JS bundle ${(bundleBytes / 1048576).toFixed(2)} MB）`);
 
   const smallName = `sizhi-${platformTarget}-small`;
-  const offlineName = `sizhi-${platformTarget}-offline`;
+  const offlineName = `sizhi-${platformTarget}-${profile === 'standard' ? 'offline' : 'full'}`;
   const smallStage = path.join(stageRoot, smallName);
   const offlineStage = path.join(stageRoot, offlineName);
   fs.rmSync(smallStage, { recursive: true, force: true });
@@ -128,23 +121,18 @@ export async function buildLocalPackages(opts = {}) {
     '接入 Agent MCP 与 Skill：./' + binName + ' install（支持 --agent 与 --config 指定目标配置）',
     '本地网页 + API + Streamable HTTP MCP 一体化服务：./' + binName + ' serve（内置 web-ui 页面，仅监听本机回环，API/MCP 需 token）',
   ].join('\n') + '\n', 'utf8');
-  writeSha256Sums(smallStage, [binName, 'install.sh', 'install.ps1', 'web-ui/index.html']);
+  sealPackage(smallStage, 'small');
 
-  copyRuntimeResourcesToResourcesDir(path.join(offlineStage, 'resources'));
+  const resources = path.join(offlineStage, 'resources');
+  copyResources(source, resources, inventory);
+  checkResources(resources, profile, { ...currentRelease, identity: inventory.identity });
   fs.writeFileSync(path.join(offlineStage, 'README-PACKAGE.txt'), [
-    '司直 sizhi 全量离线包（内置全部运行资源，适合律所/司法内网隔离环境，零联网）',
+    profile === 'full' ? '司直 sizhi 完整离线包（包括所有扩展）' : '司直 sizhi 标准离线包（Scan、模型、语料与图，SQLite、Z3、证明引擎另装）',
     `安装：bash install.sh [--prefix ~/.local] [--setup-agent]  或直接运行 ./${binName}（自动查找同级 resources/）`,
     '强制离线自证：./' + binName + ' selfcheck <bundle.json> --offline；离线网页+API+MCP：./' + binName + ' serve --offline',
     '注意：包内 resources/ 只含运行时资源（索引、参数分包、锁定语料与 WASM），不含任何测试向量或预计算表（qa-data）。',
   ].join('\n') + '\n', 'utf8');
-  writeSha256Sums(offlineStage, [
-    binName,
-    'install.sh',
-    'install.ps1',
-    'web-ui/index.html',
-    'resources/model-data/models-index.json',
-    'resources/wasm/wasm-packs.json',
-  ]);
+  sealPackage(offlineStage, profile, inventory);
 
   // 目录布局防呆：两个运行包内都不允许出现 qa-data / manifest.json / catalog.json / precompute-* / verification-vectors.json
   for (const base of [smallStage, offlineStage]) {
@@ -162,28 +150,34 @@ export async function buildLocalPackages(opts = {}) {
 
   const smallTar = path.join(outDir, `${smallName}.tar.gz`);
   const offlineTar = path.join(outDir, `${offlineName}.tar.gz`);
-  execFileSync('tar', ['-czf', path.basename(smallTar), '-C', stageRoot, smallName], { cwd: outDir, stdio: 'pipe', timeout: 180_000 });
-  execFileSync('tar', ['-czf', path.basename(offlineTar), '-C', stageRoot, offlineName], { cwd: outDir, stdio: 'pipe', timeout: 300_000 });
+  execFileSync('tar', ['-czf', path.basename(smallTar), '-C', stageRoot, smallName], { cwd: outDir, env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: 'pipe', timeout: 180_000 });
+  execFileSync('tar', ['-czf', path.basename(offlineTar), '-C', stageRoot, offlineName], { cwd: outDir, env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: 'pipe', timeout: 300_000 });
 
-  const sqliteImportPack = buildSqliteOfflineImportPack({ publicDir: path.join(ROOT, 'public'), outDir: path.join(ROOT, 'release-dist') });
-  console.log(`[package:local] SQLite 离线一键导入包：${sqliteImportPack.path}（${(sqliteImportPack.bytes / 1048576).toFixed(2)} MB）`);
-
+  for (const file of [smallTar, offlineTar]) {
+    fs.writeFileSync(`${file}.sha256`, `${sha256File(file)}  ${path.basename(file)}\n`);
+  }
+  const relative = (f) => path.relative(ROOT, f).split(path.sep).join('/');
   const summary = {
-    sqliteSearchPackTar: sqliteImportPack.path,
-    sqliteSearchPackSha256: sqliteImportPack.sha256File,
-    sqliteSearchPackBytes: sqliteImportPack.bytes,
+    ...currentRelease, profile, resourceIdentity: inventory.identity, stats: inventory.stats,
     platformTarget,
     binName,
     bundleBytes,
-    seaBinary: sea.file,
+    seaBinary: relative(sea.file),
     seaBytes: sea.sizeBytes,
-    smallStageDir: smallStage,
-    offlineStageDir: offlineStage,
-    smallTar,
+    smallStageDir: relative(smallStage),
+    offlineStageDir: relative(offlineStage),
+    smallTar: relative(smallTar),
     smallTarBytes: fs.statSync(smallTar).size,
-    offlineTar,
+    offlineTar: relative(offlineTar),
     offlineTarBytes: fs.statSync(offlineTar).size,
   };
+  // Optional import packs are independently requested and validated.
+  if (opts.sqlite) {
+    const sqlite = buildSqliteOfflineImportPack({ publicDir: source, outDir: path.join(ROOT, 'release-dist') });
+    summary.sqliteSearchPackTar = relative(sqlite.path);
+    summary.sqliteSearchPackSha256 = relative(sqlite.sha256File);
+    summary.sqliteSearchPackBytes = sqlite.bytes;
+  }
   fs.writeFileSync(path.join(outDir, 'packages-summary.json'), JSON.stringify(summary, null, 2), 'utf8');
   return summary;
 }
@@ -191,9 +185,10 @@ export async function buildLocalPackages(opts = {}) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const tIdx = args.indexOf('--platform-target');
-  buildLocalPackages({ platformTarget: tIdx >= 0 ? args[tIdx + 1] : undefined })
+  const profile = args.indexOf('--profile');
+  buildLocalPackages({ profile: profile >= 0 ? profileName(args[profile + 1]) : 'standard', sqlite: args.includes('--with-sqlite-pack'), platformTarget: tIdx >= 0 ? args[tIdx + 1] : undefined })
     .then((s) => {
-      console.log(`[package:local] 完成：小首包 ${(s.smallTarBytes / 1048576).toFixed(2)} MB，全量离线包 ${(s.offlineTarBytes / 1048576).toFixed(2)} MB`);
+      console.log(`[package:local] 完成：小首包 ${(s.smallTarBytes / 1048576).toFixed(2)} MB，${s.profile} 离线包 ${(s.offlineTarBytes / 1048576).toFixed(2)} MB`);
     })
     .catch((e) => {
       console.error(`[package:local] 失败：${e?.stack || e?.message || e}`);

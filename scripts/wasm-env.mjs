@@ -6,6 +6,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+// Keep __FILE__ and compiler debug locations independent of the builder's username and checkout.
+export function portableSourceFlags(...locations) {
+  const dirs = new Set();
+  for (const location of locations.filter(Boolean)) {
+    dirs.add(path.resolve(location));
+    if (fs.existsSync(location)) dirs.add(fs.realpathSync(location));
+  }
+  return [...dirs].map(dir => `-ffile-prefix-map=${dir}=.`);
+}
+
 export function resolveEmscriptenEnv(baseEnv = process.env) {
   const env = { ...baseEnv };
   const emRoot = env.EMSDK_ROOT || '';

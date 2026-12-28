@@ -3,6 +3,7 @@
 // Supports stdio (sizhi mcp / direct run) and Streamable HTTP (sizhi serve) via shared server factory.
 
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
+import { buildInfo, currentRelease } from './build-info.mjs';
 import path from 'node:path';
 import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { pathToFileURL } from 'node:url';
@@ -49,8 +50,12 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
 
   const server = new McpServer({
     name: opts.name || 'sizhi-legal-verifier',
-    version: globalThis.__SIZHI_VERSION__ || opts.version || '0.3.0',
+    version: globalThis.__SIZHI_VERSION__ || opts.version || currentRelease.applicationVersion,
   });
+
+  server.registerResource('build-info', 'sizhi://build/info', {
+    title: '程序版本与构建统计', mimeType: 'application/json',
+  }, (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(buildInfo()) }] }));
 
   server.registerTool('legal_list_models', {
     title: '列出可算的上游法律模型',

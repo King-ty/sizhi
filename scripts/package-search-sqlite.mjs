@@ -4,6 +4,9 @@
 // Contents: sqlite3.wasm, articles-fts.sqlite.gz, models-fts.sqlite.gz, pack-index.json, SHA256SUMS (top-level).
 
 import fs from 'node:fs';
+import { checkResources } from '../adapters/node-resource-inventory.ts';
+import { currentRelease } from './runtime-hashes.mjs';
+import { inspectDelivery } from './release-privacy.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -19,6 +22,7 @@ function sha256File(p) {
 export function buildSqliteOfflineImportPack(opts = {}) {
   const publicDir = path.resolve(opts.publicDir || path.join(ROOT, 'public'));
   const outDir = path.resolve(opts.outDir || path.join(ROOT, 'release-dist'));
+  checkResources(publicDir, 'sqlite', currentRelease);
   const srcDir = path.join(publicDir, 'model-data', 'search-sqlite');
   const required = ['sqlite3.wasm', 'articles-fts.sqlite.gz', 'models-fts.sqlite.gz', 'pack-index.json'];
   for (const f of required) {
@@ -37,7 +41,8 @@ export function buildSqliteOfflineImportPack(opts = {}) {
       sums.push(`${sha256File(dest)}  ${f}`);
     }
     fs.writeFileSync(path.join(tmp, 'SHA256SUMS'), sums.join('\n') + '\n', 'utf8');
-    execFileSync('tar', ['-czf', outTarPath, '-C', tmp, ...fs.readdirSync(tmp).sort()], { stdio: 'pipe', timeout: 120_000 });
+    inspectDelivery(tmp);
+    execFileSync('tar', ['-czf', outTarPath, '-C', tmp, ...fs.readdirSync(tmp).sort()], { stdio: 'pipe', env: { ...process.env, COPYFILE_DISABLE: '1' }, timeout: 120_000 });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

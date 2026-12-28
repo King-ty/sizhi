@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultConcurrency, fetchRepoFiles, mapPool, resolveEmscriptenEnv, run } from './wasm-env.mjs';
+import { defaultConcurrency, portableSourceFlags, fetchRepoFiles, mapPool, resolveEmscriptenEnv, run } from './wasm-env.mjs';
 import { writeResourceHashes } from './runtime-hashes.mjs';
 import { generateRootWrapperSource } from './build-model-data.mjs';
 import { indexCText, collectClosureFromIndex, emitCombinedSpecsC, isPureFunctionBody } from './c-func-extract.mjs';
@@ -18,6 +18,7 @@ import { leanEnv, leanPrefix, leanCompileFile, parseLeanRuntimeImports, computeM
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = resolveEmscriptenEnv(process.env);
+const portable = portableSourceFlags(ROOT, env.EMSDK_ROOT, process.env.LEAN_SRC_ROOT);
 const elanBin = path.join(os.homedir(), '.elan', 'bin');
 env.PATH = `${env.PATH}${path.delimiter}${elanBin}`;
 
@@ -52,7 +53,9 @@ async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
   const initLib = path.join(LIB_DIR, 'libinit_wasm_leanems.a');
   const initStamp = path.join(LIB_DIR, 'libinit_wasm_leanems.stamp');
 
-  if (fs.existsSync(rtLib) && fs.existsSync(initLib) && fs.existsSync(initStamp)) {
+  const stamp = 'LEAN_EMSCRIPTEN C ABI v1 portable file paths v1';
+  const portableCache = fs.existsSync(initStamp) && fs.readFileSync(initStamp, 'utf8').trim() === stamp;
+  if (fs.existsSync(rtLib) && fs.existsSync(initLib) && portableCache) {
     console.log('[build:wasm] 复用 .cache 中现成的 libleanrt_wasm.a 与 libinit_wasm_leanems.a（Init/runtime 不重编）。');
     return { rtLib, initLib };
   }
@@ -60,7 +63,7 @@ async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
   const srcManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/wasm-runtime-sources.json'), 'utf8'));
   const conc = defaultConcurrency();
 
-  if (!fs.existsSync(rtLib)) {
+  if (!fs.existsSync(rtLib) || !portableCache) {
     let rtRoot = process.env.LEAN_RT_SRC_DIR || '';
     if (!rtRoot) {
       const rtRepoCache = path.join(CACHE, 'lean-rt-repo');
@@ -82,13 +85,13 @@ async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
     const rtObjs = pureRtNames.map((n) => path.join(OBJ_RT, `${n}.o`));
     await mapPool(pureRtNames, conc, (name) =>
       run(env.EMXX, [
-        '-O2', '-std=c++20', '-DNDEBUG', '-DLEAN_EMSCRIPTEN', '-ffunction-sections', '-fdata-sections',
+        ...portable, ...portableSourceFlags(rtRoot, uvIncDir), '-O2', '-std=c++20', '-DNDEBUG', '-DLEAN_EMSCRIPTEN', '-ffunction-sections', '-fdata-sections',
         '-Wno-deprecated-declarations', '-Wno-unused-parameter',
         `-I${INC_ROOT}`, `-I${rtRoot}`, `-I${path.join(rtRoot, 'runtime')}`, `-I${uvIncDir}`,
         '-c', path.join(rtRoot, 'runtime', `${name}.cpp`), '-o', path.join(OBJ_RT, `${name}.o`),
       ], { env }));
     const uvObj = path.join(OBJ_RT, 'uv_stubs.o');
-    await run(env.EMCC, ['-O2', '-DLEAN_EMSCRIPTEN', `-I${uvIncDir}`, '-c', path.join(ROOT, 'bridge/wasm/uv_stubs.c'), '-o', uvObj], { env });
+    await run(env.EMCC, [...portable, ...portableSourceFlags(uvIncDir), '-O2', '-DLEAN_EMSCRIPTEN', `-I${uvIncDir}`, '-c', path.join(ROOT, 'bridge/wasm/uv_stubs.c'), '-o', uvObj], { env });
     fs.rmSync(rtLib, { force: true });
     await run(env.EMAR, ['rcs', rtLib, ...rtObjs, uvObj], { env });
   }
@@ -125,26 +128,26 @@ async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
     const h = crypto.createHash('md5').update(mod).digest('hex').slice(0, 8);
     const oFile = path.join(initObjDir, `${h}_${flat}.o`);
     return run(env.EMCC, [
-      '-O1', '-DNDEBUG', '-DLEAN_EMSCRIPTEN', '-ffunction-sections', '-fdata-sections', '-Wno-attributes', '-Wno-unused-label',
+      ...portable, '-O1', '-DNDEBUG', '-DLEAN_EMSCRIPTEN', '-ffunction-sections', '-fdata-sections', '-Wno-attributes', '-Wno-unused-label',
       `-I${INC_ROOT}`, '-c', cFile, '-o', oFile,
     ], { env });
   });
   fs.rmSync(initLib, { force: true });
   const initObjs = modList.map((mod) => path.join(initObjDir, `${crypto.createHash('md5').update(mod).digest('hex').slice(0, 8)}_${mod.replace(/\./g, '_')}.o`));
   await run(env.EMAR, ['rcs', initLib, ...initObjs], { env });
-  fs.writeFileSync(initStamp, 'LEAN_EMSCRIPTEN C ABI v1\n', 'utf8');
+  fs.writeFileSync(initStamp, stamp + '\n', 'utf8');
   return { rtLib, initLib };
 }
 
 function compileCtoObjCached(cFile) {
-  const flagsKey = 'wasm-emcc-O2-leanems-ffunction-sections-v3';
+  const flagsKey = 'wasm-emcc-O2-leanems-ffunction-sections-v4-portable';
   const h = sha256Hex(`${cFile}\n${fs.readFileSync(cFile, 'utf8')}\n${flagsKey}`).slice(0, 24);
   const oFile = path.join(OBJ_CACHE, `${h}.o`);
   usedObjCachePaths.add(oFile);
   if (fs.existsSync(oFile) && fs.statSync(oFile).size > 0) return Promise.resolve(oFile);
   const tmpOut = `${oFile}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}.o`;
   return run(env.EMCC, [
-    '-O2', '-DNDEBUG', '-DLEAN_EMSCRIPTEN', '-ffunction-sections', '-fdata-sections', '-Wno-attributes', '-Wno-unused-label',
+    ...portable, '-O2', '-DNDEBUG', '-DLEAN_EMSCRIPTEN', '-ffunction-sections', '-fdata-sections', '-Wno-attributes', '-Wno-unused-label',
     `-I${INC_ROOT}`, '-c', cFile, '-o', tmpOut,
   ], { env }).then(() => {
     fs.renameSync(tmpOut, oFile);
@@ -217,7 +220,7 @@ function compileShimAndStubs(initSymName, extraStubs, tag) {
   const cppFile = path.join(PACK_SRC_DIR, `shim_stubs_${tag}.cpp`);
   const objFile = path.join(PACK_SRC_DIR, `shim_stubs_${tag}.o`);
   fs.writeFileSync(cppFile, src, 'utf8');
-  return run(env.EMXX, ['-O2', '-std=c++20', '-DLEAN_EMSCRIPTEN', `-I${INC_ROOT}`, '-c', cppFile, '-o', objFile], { env })
+  return run(env.EMXX, [...portable, '-O2', '-std=c++20', '-DLEAN_EMSCRIPTEN', `-I${INC_ROOT}`, '-c', cppFile, '-o', objFile], { env })
     .then(() => objFile);
 }
 
