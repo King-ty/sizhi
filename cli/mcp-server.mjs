@@ -148,6 +148,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     title: '法律全文检索（法条正文与模型说明，默认原文精确扫描）',
     description: [
       '在锁定全语料法条正文与上游模型说明中做全文检索，帮助从案情口语/法律概念找到相关法条原文和候选 modelId（再配 legal_get_model_spec 看参数、legal_selfcheck 自证）。',
+      '指定法条时先看 location、articleHits 和 modelHits。choose-law 要核对法名，related 和 crossArticleHints 仅为相关线索，不计入直接结果。',
       '默认 engine="scan"：对锁定原文做内存精确子串扫描，支持中文条号数字归一化（“第四十二条”等价“第42条”）、空格分词 AND、透明打分与命中原因，零安装开箱即用。',
       '可选 engine="sqlite-fts5"：使用官方 SQLite FTS5 bm25 索引（需先通过 sizhi search-engine install sqlite 一键安装，或网页一键安装按钮）；未安装或索引版本不匹配时返回明确中文错误（isError=true），请按提示安装或改用 scan，不要反复盲试。',
       '注意：本工具只做文本检索找线索，不判断结论对错，也不改变 legal_selfcheck 的四关与 pass/rejected。',

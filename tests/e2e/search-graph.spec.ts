@@ -199,3 +199,25 @@ test('精确限定劳动合同法后分列跨条出处，移除限定后全库�
   await direct.locator('summary').click();
   await expect(direct.locator('details')).toContainText(/SHA-256 [0-9a-f]{64}/);
 });
+
+for (const engine of ['scan', 'sqlite-fts5']) {
+  test(`${engine} 三种写法直接定位行政处罚法第 32 条与模型，33 条仅列相关`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/#library');
+    if (engine === 'sqlite-fts5') {
+      await page.getByTestId('ft-search-engine').selectOption(engine);
+      await page.getByTestId('install-sqlite-btn').click();
+      await expect(page.getByTestId('sqlite-engine-status')).toBeVisible({ timeout: 60_000 });
+    }
+    for (const query of ['《行政处罚法》第三十二条', '行政处罚法第32条', '行政处罚法 第32条']) {
+      await page.getByTestId('ft-search-input').fill(query);
+      await page.getByTestId('ft-search-btn').click();
+      await expect(page.getByTestId('ft-search-btn')).toBeEnabled();
+      await expect(page.getByTestId('ft-location')).toContainText('已定位原文 1 条');
+      await expect(page.getByTestId('ft-article-item')).toContainText('第32条');
+      await expect(page.getByTestId('ft-model-item')).toHaveCount(1);
+      await expect(page.getByTestId('ft-model-item')).toContainText('.mitigationRequired');
+      await expect(page.getByTestId('ft-related')).toContainText('.disposition');
+    }
+  });
+}

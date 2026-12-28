@@ -1,3 +1,4 @@
+import { inMemoryLocator, locateArticle, type LocatorSource } from './locator.ts';
 import { CrossArticleCollector } from './cross-article.ts';
 import type {
   ArticleHit,
@@ -69,6 +70,8 @@ function toScope(s?: SearchScope): SearchScope {
 
 export class ScanSearchEngine implements SearchEngine {
   readonly kind = 'scan' as const;
+  private articleIndex?: LocatorSource<ArticleTextRecord>;
+  private modelIndex?: LocatorSource<ModelTextRecord>;
   private readonly articles: PreparedItem<ArticleTextRecord>[];
   private readonly models: PreparedItem<ModelTextRecord>[];
 
@@ -86,6 +89,11 @@ export class ScanSearchEngine implements SearchEngine {
   async search(req: SearchRequest): Promise<SearchResponse> {
     const terms = splitQueryTerms(req.query);
     const scope = toScope(req.scope);
+    const direct = await locateArticle(req, scope, this.kind, {
+      articles: () => this.articleIndex ??= inMemoryLocator(this.articles.map(a => a.raw)),
+      models: () => this.modelIndex ??= inMemoryLocator(this.models.map(m => m.raw)),
+    });
+    if (direct) return direct;
     const limit = Math.min(Math.max(1, Math.floor(req.limit ?? 20)), 200);
     const offset = Math.max(0, Math.floor(req.offset ?? 0));
     const fullNormQuery = normalizeSearchText(terms.join(''));
@@ -135,7 +143,7 @@ export class ScanSearchEngine implements SearchEngine {
         const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
         matchedRecords += 1;
         modelHits.push({
-          modelId: item.ref,
+          modelId: item.ref, paragraph: item.raw.paragraph, supported: item.raw.supported,
           edition: item.raw.edition, canonicalEdition: item.raw.canonicalEdition,
           lawTitle: item.lawTitle,
           article: item.article,

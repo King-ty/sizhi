@@ -1,3 +1,4 @@
+import { locationSummary } from '../../lib/search/locator.ts';
 import { editionLabel } from '../../lib/verify/edition.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
@@ -252,6 +253,17 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             </div>
           )}
 
+          {ftResult?.location && <section data-testid="ft-location">
+            <p>{locationSummary(ftResult.location)}</p>
+            {ftResult.location.candidates?.map(title => <button type="button" key={title} className="btn-small"
+              onClick={() => {
+                const at = ftResult.location!;
+                const query = `《${title}》${formatArticleDisplay(at.article.replace('之', '_'))}${at.paragraph ? `第${at.paragraph}款` : ''}`;
+                setFtQuery(query);
+                setFtLawFilter('');
+                void executeSearch({ query, scope: ftScope, includeGuidance: ftGuidance, limit: 20 });
+              }}>{title}</button>)}
+          </section>}
           {ftResult && Array.isArray(ftResult.guidance) && ftResult.guidance.length > 0 && (
             <div className="preset-panel" data-testid="search-guidance-panel" style={{ marginBottom: 12 }}>
               <div className="row-between" style={{ marginBottom: 6 }}>
@@ -324,9 +336,10 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
                 {ftResult.modelHits.map((m) => (
                   <div key={m.modelId} className="model-item" data-testid="ft-model-item" data-model-id={m.modelId}>
                     <div className="row-between">
-                      <strong>{m.lawTitle}{m.article ? ` · 第 ${m.article} 条` : ''}</strong>
+                      <strong>{m.lawTitle} · {formatArticleDisplay(m.article)}{m.paragraph ? ` 第${m.paragraph}款` : ''}</strong>
                       {m.edition && <span className="muted small">版次 {editionLabel(m)}</span>}
-                      <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={() => onLoadModel(m.modelId)}>载入下方表单试算</button>
+                      {m.supported === false ? <span className="tag">暂不可算</span> :
+                        <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={() => onLoadModel(m.modelId)}>载入下方表单试算</button>}
                     </div>
                     <div className="mono small">{m.modelId}</div>
                     <div className="small" style={{ marginTop: 4 }}>{m.snippet}</div>
@@ -350,6 +363,16 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             </div>
           )}
 
+          {ftResult?.related && <section data-testid="ft-related">
+            <h3>相关条文与模型</h3>
+            <p className="muted small">以下记录归属其他条款或未标明款号，不计入直接命中。</p>
+            {[...ftResult.related.articleHits, ...ftResult.related.modelHits].map(h =>
+              <div className="model-item" key={'modelId' in h ? h.modelId : `${h.ref}:${h.source?.start}`}>
+                <strong>{h.lawTitle} · {formatArticleDisplay(h.article)}</strong>
+                <div className="small">{h.matchReason} · {h.snippet}</div>
+                <div className="mono small">{'modelId' in h ? h.modelId : h.ref}</div>
+              </div>)}
+          </section>}
           {!!ftResult?.crossArticleHints?.length && (
             <section data-testid="ft-cross-article">
               <h3>跨条线索</h3>
@@ -360,7 +383,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
               </div>)}
             </section>
           )}
-          {hasSearchOutput && ftResult && !ftResult.crossArticleHints?.length && ftResult.articleHits.length === 0 && ftResult.modelHits.length === 0 && (
+          {hasSearchOutput && ftResult && !ftResult.location && !ftResult.crossArticleHints?.length && ftResult.articleHits.length === 0 && ftResult.modelHits.length === 0 && (
             <div className="muted small">未检索到匹配内容（可换关键词或调整范围）。</div>
           )}
         </div>
