@@ -103,14 +103,25 @@ export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps)
   if (mainKeys.length > 0) {
     const mainNodes = await deps.engine.getArticleNodes(mainKeys);
     for (const id of inputIds) {
-      const mk = mainInfoByModel.get(id)?.key;
+      const mi = mainInfoByModel.get(id);
+      const mk = mi?.key;
       if (!mk) continue;
       const node = mainNodes.get(mk);
       if (!node) continue;
-      for (const citedKey of [...node.citesOut].sort().slice(0, 12)) {
-        if ([...pending.values()].some((p) => p.targetArticleKey === citedKey)) continue;
-        const fakeLink: ModelOutLink = { edgeKind: 'article-cites', targetArticleKey: citedKey, targetLawTitle: '', targetArticle: '', role: 'none', evidence: '主法条引用关联条文' };
-        ensurePending(citedKey, '', '', 'article-citation', 30, id, fakeLink);
+      const seenCiteTarget = new Set<string>();
+      const citeList = node.citesOut
+        .filter((c) => !c.srcArticle || !mi.article || c.srcArticle === mi.article)
+        .sort((a, b) => a.articleKey.localeCompare(b.articleKey, 'en') || a.article.localeCompare(b.article, 'en'));
+      let addedCites = 0;
+      for (const cite of citeList) {
+        if (addedCites >= 12) break;
+        const dupKey = `${cite.articleKey}::${cite.article}`;
+        if (seenCiteTarget.has(dupKey)) continue;
+        seenCiteTarget.add(dupKey);
+        if ([...pending.values()].some((p) => p.targetArticleKey === cite.articleKey && p.targetArticle === cite.article)) continue;
+        const fakeLink: ModelOutLink = { edgeKind: 'article-cites', targetArticleKey: cite.articleKey, targetLawTitle: '', targetArticle: cite.article, role: 'none', roles: ['none'], evidence: cite.article ? `主法条引用第${cite.article}条（仅提示）` : '主法条引用关联条文' };
+        ensurePending(cite.articleKey, '', cite.article, 'article-citation', 30, id, fakeLink);
+        addedCites += 1;
       }
     }
   }
@@ -125,7 +136,7 @@ export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps)
         if (added >= 10) break;
         if (p.fromArticleKey !== mk || p.pathKeys.length <= 2) continue;
         if (pending.get(`${p.toArticleKey}::`)) continue;
-        const fakeLink: ModelOutLink = { edgeKind: 'article-cites', targetArticleKey: p.toArticleKey, targetLawTitle: '', targetArticle: '', role: 'none', evidence: `跨 ${p.pathKeys.length - 1} 跳条文引用路径：${p.pathKeys.join(' → ')}` };
+        const fakeLink: ModelOutLink = { edgeKind: 'article-cites', targetArticleKey: p.toArticleKey, targetLawTitle: '', targetArticle: '', role: 'none', roles: ['none'], evidence: `跨 ${p.pathKeys.length - 1} 跳条文引用路径：${p.pathKeys.join(' → ')}` };
         ensurePending(p.toArticleKey, '', '', 'article-citation', 20, id, fakeLink);
         added += 1;
       }
@@ -139,7 +150,7 @@ export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps)
   const targetNodes: Map<string, ArticleNodeInfo> = nonExternalKeys.length > 0 ? await deps.engine.getArticleNodes([...new Set(nonExternalKeys)]) : new Map<string, ArticleNodeInfo>();
 
   for (const item of sortedPending) {
-    if (!item.targetArticle && !item.targetArticleKey.startsWith('external:')) {
+    if ((!item.targetArticle || !item.targetLawTitle) && !item.targetArticleKey.startsWith('external:')) {
       const n = targetNodes.get(item.targetArticleKey);
       if (n) {
         item.targetLawTitle = item.targetLawTitle || n.lawTitle;

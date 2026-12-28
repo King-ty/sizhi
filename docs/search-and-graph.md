@@ -81,13 +81,13 @@
   2. `model-supporting`（**强关系，唯一计入 strict 的边类型**）：来自上游 `Reading.supporting` 数组（`BridgeMeta.lean` 提取字段 `{ lawId, lawOfficialTitle, edition, article, paragraph, quote, role, scopeNote }`）。`role` 为上游四种取值：`relatedProvision`（关联条文）、`companionNorm`（配套规范）、`authoritativeInterpretation`（权威解释）、`historicalText`（历史文本），外加无角色时的 `'none'`。目标通过作用域 + 条号 + `quote` 逐字包含 + `edition` 消歧映射到锁定 `.md`；映射不到的（例如上游仅存 `.txt` 的宪法正文、未收录的 `pending:` 规范）诚实标 `targetArticleKey = 'external:<lawId>#<article>'` 并填中文 `targetLawTitle`（不伪造语料路径），`evidence` 取 `scopeNote` 或引文摘要。
   3. `scope-note-mention`（弱提示）：从模型 `scopeNote` 提取「第 X 条」中文/阿拉伯数字，在模型主法条所属法律作用域内定位条号 X 的目标文件，**排除自指**（目标等于主法条本身的不连），`evidence` 取 `scopeNote` 命中处前后片段。
   4. `article-cites`（法条 → 法条引用）：法条节点之间的 `citesOut` / `citedBy`（双向索引）。来源：① 上游 `reports/citation_index.json` `incoming` 中 `status === 'resolved'` 项——注意方向：外层键是「被引目标」、`item.source.file` 是「引用源」，连边方向为「引用源 → 被引目标」；② 确定性正文补充「本法第 X 条」（同语料包内唯一匹配）和「《完整书名》第 X 条」（书名在注册表唯一匹配法律实体才连，多义跳过），去重并排除自引用。
-- **同一模型出链去重**：同一模型对同一 `(targetArticleKey, targetArticle)` 只保留一条出链，`model-supporting` 优先于 `scope-note-mention`。
+- **同一模型出链去重**：同一模型对同一 `(targetArticleKey, targetArticle)` 只保留一条出链，`model-supporting` 优先于 `scope-note-mention`；若同一目标被上游标了多个不同 `role`，合并保留到该边的 `roles: SupportRoleName[]` 数组中（`role` 字段为首角色保持兼容），不漏标签。文件名与正文中「第 X 条之一/之二」统一解析为上游一致的 `<条号>_<序号>` 格式（如 `第037条之一.md` → `37_1`）。上游 `article = "0"` 表示非条文化正文（前言、决定等未编号段落），`targetArticle` 忠实保留 `"0"`，展示层统一通过 `formatArticleDisplay("0")` 渲染为「非条文化正文」，不显示成「第0条」。
 
 ### 4.2 紧凑二进制分桶与哈希校验
 
 - 用 `hashBucketKey(key, 64)`（FNV-1a 变种取字符高/低字节异或）把模型节点和法条节点分别分成 **64 个桶**。
-- 每桶编码为 `graph-packs/model-b00.bin`…`model-b63.bin` 与 `article-b00.bin`…`article-b63.bin`（总计约 7.47MB，每桶平均约百 KB，按需拉取不整库加载）。
-- 编码格式（`lib/graph/codec.ts`，纯 TS 无依赖）：魔数 `SZGB`（4B）+ 版本 `u8=1` + 桶类型 `u8`（1=模型，2=法条）+ 字符串池（varuint 计数 + 每个字符串 varuint 长度 + UTF-8 字节）+ 记录区（LEB128 varuint 下标与计数）。解码器严格拒绝坏 magic、不支持版本、越界截断、非法 varuint 与多余尾部字节。
+- 每桶编码为 `graph-packs/model-b00.bin`…`model-b63.bin` 与 `article-b00.bin`…`article-b63.bin`（总计约 7.46MB，每桶平均约百 KB，按需拉取不整库加载）。
+- 编码格式（`lib/graph/codec.ts`，纯 TS 无依赖，当前 `CODEC_VERSION = 3`，不兼容读取旧版分片、直接报版本错）：魔数 `SZGB`（4B）+ 版本 `u8=3` + 桶类型 `u8`（1=模型，2=法条）+ 字符串池（varuint 计数 + 每个字符串 varuint 长度 + UTF-8 字节）+ 记录区（LEB128 varuint 下标与计数；模型出链含 `roles` 变长角色码数组，`citesOut`/`citedBy` 每项含文件下标与条号下标两个索引）。解码器严格拒绝坏 magic、不支持版本、越界截断、非法 varuint 与多余尾部字节。
 - 清单 `model-data/graph-pack-index.json`（避开保留名 `manifest.json`）记录 `upstreamCommit`、`bucketCount: 64`、每桶 `{ file: 'graph-packs/...', sha256, bytes }` 和构建 `stats`；所有分片 SHA-256 对 `.bin` 原字节计算并纳入 `resource-hashes.json`。
 - 运行时 `lib/graph/law-graph.ts` 的 `ShardedLawGraphEngine` 实现 `LawGraphEngine`：`getModelLinks` / `getArticleNodes` 只读涉及桶（Promise 缓存，失败清缓存）且每次读取都校验 `sha256Hex`；`findArticlePaths(fromArticleKeys, maxDepth, limit)` 使用 **graphology** 的 `MultiDirectedGraph` 建当前深度内子图做无重复节点 BFS（天然抗环，深度上限钳制 ≤3，单跳跨路径查询有 `limit` 封顶）。
 

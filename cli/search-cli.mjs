@@ -16,6 +16,7 @@ import {
   SQLITE_ENGINE_FILES,
 } from './search-engine-install.mjs';
 import { resolveNodeResourceSource } from './node-runtime.mjs';
+import { formatArticleDisplay } from '../lib/graph/types.ts';
 
 function getStreams(io = {}) {
   const inStream = io.inStream || process.stdin;
@@ -143,7 +144,7 @@ function formatGapsHuman(res) {
   for (let i = 0; i < res.gaps.length; i += 1) {
     const g = res.gaps[i];
     lines.push('', `  缺口 ${i + 1} [${GAP_KIND_LABELS[g.kind] || g.kind}]${g.strictRelevant ? '（计入严格口径）' : '（仅提示）'}`);
-    lines.push(`     目标条文：《${g.targetLawTitle}》${g.targetArticle ? `第${g.targetArticle}条` : ''}`);
+    lines.push(`     目标条文：《${g.targetLawTitle}》${formatArticleDisplay(g.targetArticle)}`);
     lines.push(`     目标键：${g.targetArticleKey}`);
     lines.push(`     触发模型：${g.triggeredByModelIds.join('、')}`);
     const edgeEv = g.edges.find((e) => e.evidence)?.evidence;
@@ -151,7 +152,7 @@ function formatGapsHuman(res) {
     if (g.candidateModels.length > 0) {
       lines.push(`     候选补充模型（共 ${g.totalCandidateModels} 个未选候选模型，本次列出前 ${g.candidateModels.length} 个）：`);
       for (const c of g.candidateModels) {
-        lines.push(`       - ${c.modelId}${c.lawTitle ? `（《${c.lawTitle}》${c.article ? `第${c.article}条` : ''}）` : ''}${c.summary ? `：${c.summary}` : ''}`);
+        lines.push(`       - ${c.modelId}${c.lawTitle ? `（《${c.lawTitle}》${formatArticleDisplay(c.article)}）` : ''}${c.summary ? `：${c.summary}` : ''}`);
       }
     } else {
       lines.push(`     候选补充模型：无（候选模型总数 ${g.totalCandidateModels}，可能均已包含在输入中或该条文暂无对应模型）`);

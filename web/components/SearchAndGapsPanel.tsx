@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
 import type { SearchResponse } from '../../lib/search/types.ts';
-import type { CheckGapsResponse, GapKind } from '../../lib/graph/types.ts';
+import { formatArticleDisplay, type CheckGapsResponse, type GapKind } from '../../lib/graph/types.ts';
 import {
   getWebSqliteReadyFlag,
   installOrGetWebSqliteEngine,
@@ -301,7 +301,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
               {gapsResult.gaps.map((g) => (
                 <div key={g.gapId} className="model-item" data-testid="gap-item" style={{ cursor: 'default', marginBottom: 8 }}>
                   <div className="row-between">
-                    <strong>[{GAP_KIND_LABEL[g.kind]}] {g.targetLawTitle}{g.targetArticle ? ` · 第 ${g.targetArticle} 条` : ''}</strong>
+                    <strong>[{GAP_KIND_LABEL[g.kind]}] {g.targetLawTitle}{formatArticleDisplay(g.targetArticle) ? ` · ${formatArticleDisplay(g.targetArticle)}` : ''}</strong>
                     <span className={`tag ${g.strictRelevant ? 'tag-warn' : ''}`}>{g.strictRelevant ? '严格口径未覆盖' : '仅提示'}</span>
                   </div>
                   {g.edges[0]?.evidence && <div className="small muted" style={{ marginTop: 4 }}>说明/证据：{g.edges[0].evidence}</div>}
@@ -318,7 +318,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
                           style={{ cursor: 'pointer', padding: '4px 0', borderBottom: '1px dashed #eef2f7' }}
                         >
                           <span className="mono">{c.modelId}</span>
-                          {c.lawTitle ? ` · 《${c.lawTitle}》${c.article ? `第 ${c.article} 条` : ''}` : ''}
+                          {c.lawTitle ? ` · 《${c.lawTitle}》${formatArticleDisplay(c.article)}` : ''}
                           {c.summary ? ` — ${c.summary}` : ''}
                         </div>
                       ))}

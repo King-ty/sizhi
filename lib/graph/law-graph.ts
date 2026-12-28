@@ -109,7 +109,7 @@ export class ShardedLawGraphEngine implements LawGraphEngine {
       const bucket = hashBucketKey(k, this.bucketCount);
       const m = this.articleCache.get(bucket) ? await this.articleCache.get(bucket)! : undefined;
       const node = m?.get(k);
-      if (node) out.set(k, { ...node, mainModelIds: [...node.mainModelIds], citesOut: [...node.citesOut], citedBy: [...node.citedBy] });
+      if (node) out.set(k, { ...node, mainModelIds: [...node.mainModelIds], citesOut: node.citesOut.map((c) => ({ ...c })), citedBy: node.citedBy.map((c) => ({ ...c })) });
     }
     return out;
   }
@@ -126,7 +126,8 @@ export class ShardedLawGraphEngine implements LawGraphEngine {
       const nodesMap = await this.getArticleNodes(frontier);
       const next: string[] = [];
       for (const k of frontier) {
-        for (const nx of nodesMap.get(k)?.citesOut || []) {
+        for (const c of nodesMap.get(k)?.citesOut || []) {
+          const nx = c.articleKey;
           if (!toFetch.has(nx)) { toFetch.add(nx); next.push(nx); }
         }
       }
@@ -138,9 +139,13 @@ export class ShardedLawGraphEngine implements LawGraphEngine {
     for (const key of allNodes.keys()) {
       if (!g.hasNode(key)) g.addNode(key);
     }
+    const seenPair = new Set<string>();
     for (const [key, node] of allNodes) {
-      for (const nx of node.citesOut) {
-        if (allNodes.has(nx)) {
+      for (const c of node.citesOut) {
+        const nx = c.articleKey;
+        const pk = `${key}::${nx}`;
+        if (allNodes.has(nx) && !seenPair.has(pk)) {
+          seenPair.add(pk);
           g.addDirectedEdge(key, nx, { kind: 'cites' });
         }
       }

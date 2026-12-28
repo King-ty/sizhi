@@ -1,9 +1,9 @@
-import type { ArticleNodeInfo, EdgeKind, ModelOutLink, SupportRoleName } from './types.ts';
+import type { ArticleNodeInfo, CiteRef, EdgeKind, ModelOutLink, SupportRoleName } from './types.ts';
 
-// Compact deterministic binary bucket codec: string pool + LEB128 varints.
-// Header: magic 'SZGB' (4B), version u8 (1), bucketKind u8 (1=model, 2=article), stringCount varuint, strings...
+// Compact deterministic binary bucket codec (v2): string pool + LEB128 varints, multi-role lists and article-level cite refs.
+// Header: magic 'SZGB' (4B), version u8 (3), bucketKind u8 (1=model, 2=article), stringCount varuint, strings...
 const MAGIC = [0x53, 0x5a, 0x47, 0x42];
-const CODEC_VERSION = 1;
+const CODEC_VERSION = 3;
 
 const EDGE_KIND_TO_CODE: Record<EdgeKind, number> = { 'model-main': 0, 'model-supporting': 1, 'scope-note-mention': 2, 'article-cites': 3 };
 const CODE_TO_EDGE_KIND: Record<number, EdgeKind> = { 0: 'model-main', 1: 'model-supporting', 2: 'scope-note-mention', 3: 'article-cites' };
@@ -133,14 +133,17 @@ export function encodeModelBucket(items: ModelBucketEntry[]): Uint8Array {
   const pool = new PoolBuilder();
   const prepared = [...items].sort((a, b) => a.modelId.localeCompare(b.modelId, 'en')).map((item) => {
     const modelIdx = pool.idx(item.modelId);
-    const links = item.links.map((l) => ({
-      code: EDGE_KIND_TO_CODE[l.edgeKind] ?? 0,
-      targetIdx: pool.idx(l.targetArticleKey),
-      titleIdx: pool.idx(l.targetLawTitle),
-      artIdx: pool.idx(l.targetArticle),
-      roleCode: ROLE_TO_CODE[l.role] ?? 0,
-      evIdx: pool.idx(l.evidence || ''),
-    })).sort((a, b) => a.targetIdx - b.targetIdx || a.code - b.code);
+    const links = item.links.map((l) => {
+      const roles = Array.isArray(l.roles) && l.roles.length > 0 ? l.roles : [l.role || 'none'];
+      return {
+        code: EDGE_KIND_TO_CODE[l.edgeKind] ?? 0,
+        targetIdx: pool.idx(l.targetArticleKey),
+        titleIdx: pool.idx(l.targetLawTitle),
+        artIdx: pool.idx(l.targetArticle),
+        roleCodes: roles.map((r) => ROLE_TO_CODE[r] ?? 0),
+        evIdx: pool.idx(l.evidence || ''),
+      };
+    }).sort((a, b) => a.targetIdx - b.targetIdx || a.code - b.code);
     return { modelIdx, links };
   });
   const w = new BinWriter();
@@ -157,7 +160,8 @@ export function encodeModelBucket(items: ModelBucketEntry[]): Uint8Array {
       w.varuint(l.targetIdx);
       w.varuint(l.titleIdx);
       w.varuint(l.artIdx);
-      w.varuint(l.roleCode);
+      w.varuint(l.roleCodes.length);
+      for (const rc of l.roleCodes) w.varuint(rc);
       w.varuint(l.evIdx);
     }
   }
@@ -167,7 +171,7 @@ export function encodeModelBucket(items: ModelBucketEntry[]): Uint8Array {
 export function decodeModelBucket(bytes: Uint8Array): ModelBucketEntry[] {
   const r = new BinReader(bytes);
   for (const m of MAGIC) { if (r.u8() !== m) throw new Error('图模型分片 magic 不匹配'); }
-  if (r.u8() !== CODEC_VERSION) throw new Error('图分片编码版本不支持');
+  if (r.u8() !== CODEC_VERSION) throw new Error('图分片编码版本不支持（需 codec v2）');
   if (r.u8() !== 1) throw new Error('图分片类型应为模型分桶');
   const pool = readStringPool(r);
   const count = r.varuint();
@@ -181,14 +185,18 @@ export function decodeModelBucket(bytes: Uint8Array): ModelBucketEntry[] {
       const targetIdx = r.varuint();
       const titleIdx = r.varuint();
       const artIdx = r.varuint();
-      const roleCode = r.varuint();
+      const rcLen = r.varuint();
+      const roleCodes: number[] = [];
+      for (let k = 0; k < rcLen; k++) roleCodes.push(r.varuint());
       const evIdx = r.varuint();
+      const roles = (roleCodes.length > 0 ? roleCodes : [0]).map((rc) => CODE_TO_ROLE[rc] || 'none');
       links.push({
         edgeKind: CODE_TO_EDGE_KIND[code] || 'scope-note-mention',
         targetArticleKey: pool[targetIdx] ?? '',
         targetLawTitle: pool[titleIdx] ?? '',
         targetArticle: pool[artIdx] ?? '',
-        role: CODE_TO_ROLE[roleCode] || 'none',
+        role: roles.find((x) => x !== 'none') || roles[0] || 'none',
+        roles,
         evidence: pool[evIdx] ?? '',
       });
     }
@@ -200,6 +208,12 @@ export function decodeModelBucket(bytes: Uint8Array): ModelBucketEntry[] {
 
 export type ArticleBucketItem = ArticleNodeInfo;
 
+function encodeCiteRefs(list: CiteRef[], pool: PoolBuilder): Array<{ keyIdx: number; artIdx: number; srcArtIdx: number }> {
+  return [...list]
+    .sort((a, b) => a.articleKey.localeCompare(b.articleKey, 'en') || a.article.localeCompare(b.article, 'en') || (a.srcArticle || '').localeCompare(b.srcArticle || '', 'en'))
+    .map((c) => ({ keyIdx: pool.idx(c.articleKey), artIdx: pool.idx(c.article || ''), srcArtIdx: pool.idx(c.srcArticle || '') }));
+}
+
 export function encodeArticleBucket(items: ArticleBucketItem[]): Uint8Array {
   const pool = new PoolBuilder();
   const prepared = [...items].sort((a, b) => a.articleKey.localeCompare(b.articleKey, 'en')).map((it) => ({
@@ -207,8 +221,8 @@ export function encodeArticleBucket(items: ArticleBucketItem[]): Uint8Array {
     titleIdx: pool.idx(it.lawTitle),
     artIdx: pool.idx(it.article),
     models: [...it.mainModelIds].sort((a, b) => a.localeCompare(b, 'en')).map((m) => pool.idx(m)),
-    citesOut: [...it.citesOut].sort((a, b) => a.localeCompare(b, 'en')).map((a) => pool.idx(a)),
-    citedBy: [...it.citedBy].sort((a, b) => a.localeCompare(b, 'en')).map((a) => pool.idx(a)),
+    citesOut: encodeCiteRefs(it.citesOut, pool),
+    citedBy: encodeCiteRefs(it.citedBy, pool),
   }));
   const w = new BinWriter();
   for (const m of MAGIC) w.u8(m);
@@ -223,9 +237,9 @@ export function encodeArticleBucket(items: ArticleBucketItem[]): Uint8Array {
     w.varuint(p.models.length);
     for (const m of p.models) w.varuint(m);
     w.varuint(p.citesOut.length);
-    for (const c of p.citesOut) w.varuint(c);
+    for (const c of p.citesOut) { w.varuint(c.keyIdx); w.varuint(c.artIdx); w.varuint(c.srcArtIdx); }
     w.varuint(p.citedBy.length);
-    for (const c of p.citedBy) w.varuint(c);
+    for (const c of p.citedBy) { w.varuint(c.keyIdx); w.varuint(c.artIdx); w.varuint(c.srcArtIdx); }
   }
   return w.finish();
 }
@@ -233,7 +247,7 @@ export function encodeArticleBucket(items: ArticleBucketItem[]): Uint8Array {
 export function decodeArticleBucket(bytes: Uint8Array): ArticleBucketItem[] {
   const r = new BinReader(bytes);
   for (const m of MAGIC) { if (r.u8() !== m) throw new Error('图法条分片 magic 不匹配'); }
-  if (r.u8() !== CODEC_VERSION) throw new Error('图分片编码版本不支持');
+  if (r.u8() !== CODEC_VERSION) throw new Error('图分片编码版本不支持（需 codec v3）');
   if (r.u8() !== 2) throw new Error('图分片类型应为法条分桶');
   const pool = readStringPool(r);
   const count = r.varuint();
@@ -246,11 +260,17 @@ export function decodeArticleBucket(bytes: Uint8Array): ArticleBucketItem[] {
     const mainModelIds: string[] = [];
     for (let j = 0; j < mc; j++) mainModelIds.push(pool[r.varuint()] ?? '');
     const co = r.varuint();
-    const citesOut: string[] = [];
-    for (let j = 0; j < co; j++) citesOut.push(pool[r.varuint()] ?? '');
+    const citesOut: CiteRef[] = [];
+    for (let j = 0; j < co; j++) {
+      const ak = pool[r.varuint()] ?? '', a = pool[r.varuint()] ?? '', sa = pool[r.varuint()] ?? '';
+      citesOut.push(sa ? { articleKey: ak, article: a, srcArticle: sa } : { articleKey: ak, article: a });
+    }
     const cb = r.varuint();
-    const citedBy: string[] = [];
-    for (let j = 0; j < cb; j++) citedBy.push(pool[r.varuint()] ?? '');
+    const citedBy: CiteRef[] = [];
+    for (let j = 0; j < cb; j++) {
+      const ak = pool[r.varuint()] ?? '', a = pool[r.varuint()] ?? '', sa = pool[r.varuint()] ?? '';
+      citedBy.push(sa ? { articleKey: ak, article: a, srcArticle: sa } : { articleKey: ak, article: a });
+    }
     out.push({ articleKey: pool[keyIdx] ?? '', lawTitle: pool[titleIdx] ?? '', article: pool[artIdx] ?? '', mainModelIds, citesOut, citedBy });
   }
   if (!r.done()) throw new Error('图法条分片存在多余尾部字节');

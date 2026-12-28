@@ -17,7 +17,7 @@
   - 锁定全语料注册表 `corpus-registry.json` 与 **428 个语料分包**（覆盖上游 428 个法律/规范实体、21,082 个 `.md` 文件，构建期 SHA-256 锁定核对）；
   - `resource-hashes.json`：运行时资源哈希清单，供 HTTP/CDN 客户端下载后做 fail-closed 校验；
   - `search-packs/`：默认 `scan` 原文内存扫描包 `articles-text.json.gz`（约 2.79MB gzip，21,082 条）与 `models-text.json.gz`（约 3.04MB gzip，24,503 条）；
-  - `graph-pack-index.json` 与 `graph-packs/`：64+64 桶紧凑二进制关系图分包（合计约 7.47MB，主法条精确连接 22,179/24,503 模型（90.5%），supporting 映射语料边 6,520 条、外部提示边 1,109 条，按需拉取分片并做 SHA-256 校验）；
+  - `graph-pack-index.json` 与 `graph-packs/`：64+64 桶紧凑二进制关系图分包（codec v2，合计约 7.46MB，按需拉取分片并做 SHA-256 校验；主法条精确连接 22,179/24,503 模型（90.5%）；supporting 映射语料边 6,520 条、外部提示边 1,109 条、多角色合并保留 27 边；法条引用精确到条号共 1,894 边，其中跨法律引用 435 边（含官方简称裸法名引用补充）、同文件跨条引用 328 边）；
   - `search-sqlite/`：可选 `sqlite-fts5` 引擎资源（`sqlite3.wasm` 约 0.87MB 与两个 FTS5 `contentless` 索引库 `.sqlite.gz` 分别约 10.86MB / 11.05MB，默认不自动下载，经 CLI/网页一键安装）。
 - **独立验收目录 `qa-data/`**（gitignore）：只存放 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json`，仅供 CI/验收脚本与开发者显式 `precompute` 调试使用。`dist-web/`、小首包与全量离线包均反向断言**不包含任何 `qa-data` 或胖清单文件**。
 - **参数与模型说明展示口径**：参数 `name` 保持 `p0`/`p1` 位置名；上游说明作为模型级原文在参数表单上方、`ModelSpec` 与 `legal_get_model_spec` 完整返回，旧逐参数位置硬贴字段已从桥接、类型、网页、MCP 描述与文档中移除。

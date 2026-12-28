@@ -8,7 +8,16 @@ export interface ModelOutLink {
   targetLawTitle: string;
   targetArticle: string;
   role: SupportRoleName;
+  roles?: SupportRoleName[];
   evidence: string;
+}
+
+export interface CiteRef {
+  articleKey: string;
+  article: string;
+  // On citesOut (attached to source file node): source article number inside this file that made the citation.
+  // When omitted in caller mocks, treated as matching any article in the file.
+  srcArticle?: string;
 }
 
 export interface ArticleNodeInfo {
@@ -16,8 +25,22 @@ export interface ArticleNodeInfo {
   lawTitle: string;
   article: string;
   mainModelIds: string[];
-  citesOut: string[];
-  citedBy: string[];
+  citesOut: CiteRef[];
+  citedBy: CiteRef[];
+}
+
+export function formatArticleDisplay(article: string | undefined | null): string {
+  const a = String(article ?? '').trim();
+  if (!a) return '';
+  if (a === '0') return '非条文化正文';
+  const ins = /^(\d+)_(\d+)$/.exec(a);
+  if (ins) {
+    const cnDigits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+    const n = Number(ins[2]);
+    const cn = n <= 10 ? cnDigits[n] : String(n);
+    return `第${ins[1]}条之${cn}`;
+  }
+  return `第${a}条`;
 }
 
 export interface LawGraphEngine {

@@ -1,5 +1,5 @@
 // Build-time law graph pack generator: deterministic law-article nodes and 4 edge families packed into
-// 64-bucket compact binary shards (model out-links + article info) with SHA-256 manifest.
+// 64-bucket compact binary shards (model out-links + article info, codec v2) with SHA-256 manifest.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -14,16 +14,31 @@ function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-function normArtNum(v) {
-  const s = String(v ?? '').replace(/^第|条$/g, '').trim();
-  if (!s) return '';
-  if (/^\d+$/.test(s)) return String(Number(s));
-  const n = chineseNumeralToInt(s);
-  return n !== null ? String(n) : s;
+function parseArticleNumberToken(numPart, suffixPart) {
+  const v = chineseNumeralToInt(numPart);
+  if (v === null) return '';
+  const base = String(v);
+  if (!suffixPart) return base;
+  const sv = chineseNumeralToInt(suffixPart);
+  return sv !== null ? `${base}_${sv}` : base;
+}
+
+export function normArtNum(v) {
+  const raw = String(v ?? '').replace(/^第/, '').replace(/条$/, '').trim();
+  if (!raw) return '';
+  const ins = /^(\d+)_(\d+)$/.exec(raw);
+  if (ins) return `${Number(ins[1])}_${Number(ins[2])}`;
+  const m = /^([零一二三四五六七八九十百千万两0-9]+)(?:之([一二三四五六七八九十百]+))?$/.exec(raw);
+  if (m) return parseArticleNumberToken(m[1], m[2]);
+  return raw;
 }
 
 function pad2(n) {
   return n < 10 ? `0${n}` : String(n);
+}
+
+function compareCiteRef(a, b) {
+  return a.articleKey.localeCompare(b.articleKey, 'en') || a.article.localeCompare(b.article, 'en') || String(a.srcArticle || '').localeCompare(String(b.srcArticle || ''), 'en');
 }
 
 export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models, corpusRegistry, registries, overrideTitles = {} }) {
@@ -45,33 +60,45 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       const firstLine = (text.split('\n')[0] || '').replace(/^#\s*/, '').trim();
       const em = /版本日期：([0-9-]+)/.exec(text.slice(0, 600));
       const fileEdition = em ? em[1] : (law.edition || '');
-      const am = /第0*(\d+)条/.exec(path.basename(f.file));
-      const artNum = am ? String(Number(am[1])) : '';
+      const am = /第0*(\d+)条(?:之([一二三四五六七八九十百]+))?/.exec(path.basename(f.file));
+      const artNum = am ? parseArticleNumberToken(am[1], am[2]) : '';
       const numsSet = new Set();
-      if (artNum) numsSet.add(artNum);
-      else {
-        const re = /(?:^|\n)\s*第([零一二三四五六七八九十百千万两0-9]+)条/g;
+      const articlePositions = [];
+      if (artNum) {
+        numsSet.add(artNum);
+        articlePositions.push({ art: artNum, index: 0 });
+      } else {
+        const re = /(?:^|\n)\s*第([零一二三四五六七八九十百千万两0-9]+)条(?:之([一二三四五六七八九十百]+))?/g;
         let m;
         while ((m = re.exec(text)) !== null) {
-          const v = chineseNumeralToInt(m[1]);
-          if (v !== null) numsSet.add(String(v));
+          const key = parseArticleNumberToken(m[1], m[2]);
+          if (key) {
+            numsSet.add(key);
+            articlePositions.push({ art: key, index: m.index });
+          }
         }
+        articlePositions.sort((a, b) => a.index - b.index);
+      }
+      let nodeLawTitle = law.canonicalTitle;
+      if (nodeLawTitle === '其他规范文本' && /[\u3400-\u9fff]/.test(firstLine) && firstLine.length <= 40) {
+        nodeLawTitle = /_\d{4}\.md$/.test(f.file) ? `${firstLine}（历史版）` : firstLine;
       }
       const node = {
         file: f.file,
         packKey: law.key,
-        lawTitle: law.canonicalTitle,
+        lawTitle: nodeLawTitle,
         titles: law.titles || [],
         lawIds: law.lawIds || [],
         heading: firstLine,
         artNum,
         numsSet,
+        articlePositions,
         normText: normWs(text),
         rawText: text,
         edition: fileEdition,
         mainModelIds: new Set(),
-        citesOutSet: new Set(),
-        citedBySet: new Set(),
+        citesOutInternal: new Map(),
+        citedByInternal: new Map(),
       };
       nodeByFile.set(f.file, node);
       const nm = /^corpus\/national\/([^/]+)\//.exec(f.file);
@@ -82,13 +109,26 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       if (artNum) {
         if (!byArtNum.has(artNum)) byArtNum.set(artNum, []);
         byArtNum.get(artNum).push(node);
-        if (!byPackAndArt.has(law.key)) byPackAndArt.set(law.key, new Map());
-        const pm = byPackAndArt.get(law.key);
-        if (!pm.has(artNum)) pm.set(artNum, []);
-        pm.get(artNum).push(f.file);
+      }
+      if (!byPackAndArt.has(law.key)) byPackAndArt.set(law.key, new Map());
+      const pm = byPackAndArt.get(law.key);
+      for (const a of numsSet) {
+        if (!pm.has(a)) pm.set(a, new Set());
+        pm.get(a).add(f.file);
       }
     }
   }
+
+  const sourceArticleAt = (node, pos) => {
+    const list = node.articlePositions || [];
+    if (list.length === 0) return node.artNum || '';
+    let lo = 0, hi = list.length - 1, ans = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].index <= pos) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return list[ans]?.art || node.artNum || '';
+  };
 
   const filesForCorpusKeyCache = new Map();
   const filesForCorpusKey = (ck) => {
@@ -106,6 +146,60 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
   };
 
   const ci = JSON.parse(fs.readFileSync(path.join(subRoot, 'reports/citation_index.json'), 'utf8'));
+  const skeletonIndex = JSON.parse(fs.readFileSync(path.join(subRoot, 'reports/national_300_skeleton_index.json'), 'utf8'));
+
+  // Bare law short titles / aliases (without 《》) for deterministic inline citations like 「民法典第五百三十八条」
+  const bareNameCandidateFiles = new Map();
+  {
+    const nameSet = new Set();
+    for (const law of corpusRegistry.laws || []) {
+      for (const t of [law.canonicalTitle, ...(law.titles || [])]) {
+        if (!t) continue;
+        const clean = String(t).replace(/[《》]/g, '').trim();
+        nameSet.add(clean);
+        nameSet.add(clean.replace(/^中华人民共和国/, ''));
+      }
+    }
+    for (const s of skeletonIndex.statutes || []) {
+      if (s.short_title) nameSet.add(String(s.short_title).trim());
+      if (s.title_zh) nameSet.add(String(s.title_zh).trim());
+    }
+    for (const c of Object.values(ci.corpora || {})) {
+      if (c && c.title_zh) nameSet.add(String(c.title_zh).replace(/[《》]/g, '').trim());
+    }
+    for (const rawName of nameSet) {
+      const clean = rawName.trim();
+      if (clean.length < 2) continue;
+      const stripped = clean.replace(/^中华人民共和国/, '');
+      const files = new Set();
+      for (const n of nodeByFile.values()) {
+        const ht = n.heading.replace(/^中华人民共和国/, '');
+        const lt = n.lawTitle.replace(/^中华人民共和国/, '');
+        if (ht === clean || ht === stripped || ht.startsWith(stripped + '（') || lt === stripped || lt.startsWith(stripped + '（')) files.add(n.file);
+      }
+      if (files.size > 0) bareNameCandidateFiles.set(clean, files);
+    }
+  }
+  const bareSortedNames = [...bareNameCandidateFiles.keys()].sort((a, b) => b.length - a.length);
+  const bareEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const bareAlt = bareSortedNames.map(bareEsc).join('|');
+  const bareCiteRe = new RegExp(`(?:《(${bareAlt})》|(${bareAlt}))第([零一二三四五六七八九十百千万两0-9]+)条(?:之([一二三四五六七八九十百]+))?`, 'g');
+  const bareStrippedToKey = new Map();
+  for (const k of bareSortedNames) {
+    const sk = k.replace(/^中华人民共和国/, '');
+    if (!bareStrippedToKey.has(sk)) bareStrippedToKey.set(sk, k);
+  }
+  const findBareTargetPool = (rawName, tArt) => {
+    const key = bareNameCandidateFiles.has(rawName) ? rawName : bareStrippedToKey.get(rawName.replace(/^中华人民共和国/, ''));
+    if (!key) return [];
+    const files = bareNameCandidateFiles.get(key);
+    const out = [];
+    for (const f of files) {
+      const n = nodeByFile.get(f);
+      if (n && n.numsSet.has(tArt)) out.push(n.file);
+    }
+    return out;
+  };
 
   const scopeCache = new Map();
   const scopeForLawId = (lawId) => {
@@ -201,6 +295,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
   let mainLinkedModels = 0;
   let supportingTotalRaw = 0;
   let supportingMappedRaw = 0;
+  let supportingMultiRoleMergedLinks = 0;
 
   for (const m of models || []) {
     if (!m || !m.id) continue;
@@ -223,6 +318,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
         targetLawTitle: mainNode.lawTitle,
         targetArticle: mArt || mainNode.artNum || '',
         role: 'none',
+        roles: ['none'],
         evidence: '',
       });
     }
@@ -232,7 +328,19 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       const k = `${link.targetArticleKey}::${link.targetArticle || ''}`;
       const prev = seenTargetKey.get(k);
       if (prev !== undefined) {
-        if (link.edgeKind === 'model-supporting' && links[prev].edgeKind !== 'model-supporting') links[prev] = link;
+        if (link.edgeKind === 'model-supporting' && links[prev].edgeKind !== 'model-supporting') {
+          links[prev] = link;
+          return;
+        }
+        if (link.edgeKind === 'model-supporting' && links[prev].edgeKind === 'model-supporting') {
+          const prevL = links[prev];
+          const merged = [...new Set([...(prevL.roles || [prevL.role]), ...(link.roles || [link.role])].filter((r) => ROLES.has(r)))];
+          const finalRoles = merged.length > 0 ? merged : ['none'];
+          if (finalRoles.length > 1 && (prevL.roles || []).length < finalRoles.length) supportingMultiRoleMergedLinks += 1;
+          prevL.roles = finalRoles;
+          prevL.role = finalRoles[0];
+          if (!prevL.evidence && link.evidence) prevL.evidence = link.evidence;
+        }
         return;
       }
       seenTargetKey.set(k, links.length);
@@ -264,26 +372,26 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
         targetLawTitle,
         targetArticle,
         role,
+        roles: [role],
         evidence: ev,
       });
     }
 
     const scopeNote = String(m.scopeNote || '');
     if (scopeNote) {
-      const re = /第([零一二三四五六七八九十百千万两0-9]+)条/g;
+      const re = /第([零一二三四五六七八九十百千万两0-9]+)条(?:之([一二三四五六七八九十百]+))?/g;
       const seenArts = new Set();
       let match;
       while ((match = re.exec(scopeNote)) !== null) {
-        const v = chineseNumeralToInt(match[1]);
-        if (v === null) continue;
-        const tArt = String(v);
+        const tArt = parseArticleNumberToken(match[1], match[2]);
+        if (!tArt) continue;
         if (tArt === (mArt || '__self__')) continue;
         if (seenArts.has(tArt)) continue;
         seenArts.add(tArt);
         const mainPackKey = modelMainNodeByModel.get(m.id)?.packKey;
-        let candidates = mainPackKey ? (byPackAndArt.get(mainPackKey)?.get(tArt) || []) : [];
+        let candidates = mainPackKey ? [...(byPackAndArt.get(mainPackKey)?.get(tArt) || new Set())] : [];
         if (candidates.length === 0 && m.lawId) {
-          candidates = scopeForLawId(m.lawId).filter((n) => n.artNum === tArt).map((n) => n.file);
+          candidates = scopeForLawId(m.lawId).filter((n) => n.numsSet.has(tArt)).map((n) => n.file);
         }
         const uniqueTargets = [...new Set(candidates)].filter((f) => f && (!mainNode || f !== mainNode.file));
         for (const tf of uniqueTargets) {
@@ -297,6 +405,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
             targetLawTitle: tn.lawTitle,
             targetArticle: tArt,
             role: 'none',
+            roles: ['none'],
             evidence: snippet,
           });
         }
@@ -306,19 +415,34 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     modelOutLinks.set(m.id, links);
   }
 
-  // Article-to-article citation edges from citation_index.json incoming (resolved only)
+  const addCitation = (srcNode, targetFile, targetArt, srcArt) => {
+    if (!srcNode || !targetFile || !nodeByFile.has(targetFile)) return false;
+    const sa = srcArt || srcNode.artNum || '';
+    const ta = targetArt || '';
+    if (srcNode.file === targetFile && sa === ta) return false;
+    const key = `${sa}::${targetFile}::${ta}`;
+    if (srcNode.citesOutInternal.has(key)) return false;
+    srcNode.citesOutInternal.set(key, { articleKey: targetFile, article: ta, srcArticle: sa });
+    return true;
+  };
+
+  // Article-to-article citation edges from citation_index.json incoming (resolved only).
+  // Target key format is "<art>:<paragraph>" (e.g. "36:1" = 第36条第1款): split before numeric conversion.
   let ciCitesAdded = 0;
   const ciTargetCache = new Map();
   const resolveCiTarget = (corpusKey, artKey) => {
     const ck = `${corpusKey}#${artKey}`;
     if (ciTargetCache.has(ck)) return ciTargetCache.get(ck);
-    const poolMap = new Map();
-    for (const n of filesForCorpusKey(corpusKey)) poolMap.set(n.file, n);
-    const pool = [...poolMap.values()].filter((n) => n.numsSet.has(String(Number(artKey))));
-    const perArt = pool.filter((n) => n.artNum === String(Number(artKey)));
+    const parts = String(artKey).split(':');
+    const artNum = normArtNum(parts[0]);
+    const para = parts[1] || '';
     let res = null;
-    if (perArt.length === 1) res = perArt[0];
-    else if (perArt.length === 0 && pool.length === 1) res = pool[0];
+    if (artNum) {
+      const pool = filesForCorpusKey(corpusKey).filter((n) => n.numsSet.has(artNum));
+      const perArt = pool.filter((n) => n.artNum === artNum);
+      if (perArt.length === 1) res = { node: perArt[0], art: artNum, para };
+      else if (perArt.length === 0 && pool.length === 1) res = { node: pool[0], art: artNum, para };
+    }
     ciTargetCache.set(ck, res);
     return res;
   };
@@ -326,61 +450,87 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
   for (const [corpusKey, byArt] of Object.entries(ci.incoming || {})) {
     for (const [artKey, items] of Object.entries(byArt || {})) {
       if (!Array.isArray(items)) continue;
-      const targetNode = resolveCiTarget(corpusKey, artKey);
-      if (!targetNode) continue;
-      const sourceFiles = new Set();
+      const target = resolveCiTarget(corpusKey, artKey);
+      if (!target) continue;
+      const sourceCoords = new Map();
       for (const it of items) {
-        if (it && it.status === 'resolved' && it.source && typeof it.source.file === 'string') sourceFiles.add(it.source.file);
-      }
-      for (const sf of sourceFiles) {
-        const srcNode = nodeByFile.get(sf);
-        if (srcNode && srcNode.file !== targetNode.file && !srcNode.citesOutSet.has(targetNode.file)) {
-          srcNode.citesOutSet.add(targetNode.file);
-          ciCitesAdded += 1;
+        if (it && it.status === 'resolved' && it.source && typeof it.source.file === 'string') {
+          const sa = normArtNum(it.source.article ?? '');
+          const sf = it.source.file;
+          if (!sourceCoords.has(sf)) sourceCoords.set(sf, sa);
         }
+      }
+      for (const [sf, saRaw] of sourceCoords) {
+        const srcNode = nodeByFile.get(sf);
+        if (!srcNode) continue;
+        const sa = saRaw || srcNode.artNum || '';
+        if (addCitation(srcNode, target.node.file, target.art, sa)) ciCitesAdded += 1;
       }
     }
   }
 
-  // Deterministic text supplements: 本法第X条 and 《完整书名》第X条
+  // Deterministic text supplements: 本法第X条, 《书名》第X条, and official bare law aliases 第X条 (article-level source + unique file target)
   let textCitesAdded = 0;
+  let bareNameCitesAdded = 0;
   for (const node of nodeByFile.values()) {
     const rawText = node.rawText;
-    const localRe = /本法第([零一二三四五六七八九十百千万两0-9]+)条/g;
+    const localRe = /本法第([零一二三四五六七八九十百千万两0-9]+)条(?:之([一二三四五六七八九十百]+))?/g;
     let lm;
     while ((lm = localRe.exec(rawText)) !== null) {
-      const v = chineseNumeralToInt(lm[1]);
-      if (v === null) continue;
-      const files = byPackAndArt.get(node.packKey)?.get(String(v)) || [];
-      if (files.length === 1 && files[0] !== node.file && !node.citesOutSet.has(files[0])) {
-        node.citesOutSet.add(files[0]);
-        textCitesAdded += 1;
+      const tArt = parseArticleNumberToken(lm[1], lm[2]);
+      if (!tArt) continue;
+      const files = [...(byPackAndArt.get(node.packKey)?.get(tArt) || new Set())];
+      if (files.length === 1) {
+        const srcArt = sourceArticleAt(node, lm.index);
+        if (addCitation(node, files[0], tArt, srcArt)) textCitesAdded += 1;
       }
     }
-    const bookRe = /《([^《》]{2,60})》第([零一二三四五六七八九十百千万两0-9]+)条/g;
+    const bookRe = /《([^《》]{2,60})》第([零一二三四五六七八九十百千万两0-9]+)条(?:之([一二三四五六七八九十百]+))?/g;
     let bm;
     while ((bm = bookRe.exec(rawText)) !== null) {
       const pk = titleToUniquePackKeys.get(bm[1]);
-      const v = chineseNumeralToInt(bm[2]);
-      if (!pk || v === null) continue;
-      const files = byPackAndArt.get(pk)?.get(String(v)) || [];
-      if (files.length === 1 && files[0] !== node.file && !node.citesOutSet.has(files[0])) {
-        node.citesOutSet.add(files[0]);
+      const tArt = parseArticleNumberToken(bm[2], bm[3]);
+      if (!pk || !tArt) continue;
+      const files = [...(byPackAndArt.get(pk)?.get(tArt) || new Set())];
+      if (files.length === 1) {
+        const srcArt = sourceArticleAt(node, bm.index);
+        if (addCitation(node, files[0], tArt, srcArt)) textCitesAdded += 1;
+      }
+    }
+
+    bareCiteRe.lastIndex = 0;
+    let cm;
+    while ((cm = bareCiteRe.exec(rawText)) !== null) {
+      const rawName = cm[1] || cm[2];
+      if (!rawName) continue;
+      const tArt = parseArticleNumberToken(cm[3], cm[4]);
+      if (!tArt) continue;
+      const pool = findBareTargetPool(rawName, tArt);
+      if (pool.length !== 1) continue;
+      const srcArt = sourceArticleAt(node, cm.index);
+      if (addCitation(node, pool[0], tArt, srcArt)) {
         textCitesAdded += 1;
+        bareNameCitesAdded += 1;
       }
     }
   }
 
   const articleItems = [];
   let articleCitesEdgeCount = 0;
+  let articleCitesCrossLawEdgeCount = 0;
   for (const node of nodeByFile.values()) {
-    for (const dst of node.citesOutSet) {
-      const dn = nodeByFile.get(dst);
-      if (dn) dn.citedBySet.add(node.file);
+    const outs = [...node.citesOutInternal.values()].map((c) => ({ articleKey: c.articleKey, article: c.article, srcArticle: c.srcArticle || '' })).sort(compareCiteRef);
+    for (const c of node.citesOutInternal.values()) {
+      const dn = nodeByFile.get(c.articleKey);
+      if (!dn) continue;
+      dn.citedByInternal.set(`${node.file}::${c.srcArticle}`, { articleKey: node.file, article: c.srcArticle, srcArticle: c.article });
+      articleCitesEdgeCount += 1;
+      if (dn.lawTitle !== node.lawTitle) articleCitesCrossLawEdgeCount += 1;
     }
+    node.citesOutFinal = outs;
+    node.citedByFinal = [...node.citedByInternal.values()].sort(compareCiteRef);
     articleItems.push(node);
   }
-  for (const n of articleItems) articleCitesEdgeCount += n.citesOutSet.size;
 
   // Pack into 64 model buckets and 64 article buckets
   const graphDir = path.join(publicDir, 'model-data', 'graph-packs');
@@ -399,8 +549,8 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       lawTitle: n.lawTitle,
       article: n.artNum || '',
       mainModelIds: [...n.mainModelIds],
-      citesOut: [...n.citesOutSet],
-      citedBy: [...n.citedBySet],
+      citesOut: n.citesOutFinal,
+      citedBy: n.citedByFinal,
     });
   }
 
@@ -449,16 +599,20 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     supportingMappedRaw,
     supportingMappedLinks,
     supportingExternalLinks,
+    supportingMultiRoleMergedLinks,
     scopeNoteMentionLinks: scopeNoteLinks,
     articleCitesEdgeCount,
+    articleCitesCrossLawEdgeCount,
     ciCitesAdded,
     textCitesAdded,
+    bareNameCitesAdded,
     totalGraphBinBytes: totalBinBytes,
   };
 
   const index = {
     format: 'sizhi-law-graph-packs',
     version: 1,
+    codecVersion: 3,
     upstreamCommit,
     bucketCount: BUCKET_COUNT,
     modelBuckets,
@@ -466,6 +620,6 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     stats,
   };
   fs.writeFileSync(path.join(publicDir, 'model-data', 'graph-pack-index.json'), JSON.stringify(index) + '\n', 'utf8');
-  console.log(`[law-graph] 图分包完成（${Date.now() - t0}ms）：法条节点 ${stats.articleNodeCount}，主法条连接模型 ${mainLinkedModels}/${stats.modelCount}，supporting 映射 ${supportingMappedLinks} 边 / 外部 ${supportingExternalLinks} 边（supporting 非空模型 ${supportingNonEmptyModels}），说明提及 ${scopeNoteLinks}，条文引用边 ${articleCitesEdgeCount}，二进制分片合计 ${(totalBinBytes / 1024 / 1024).toFixed(2)} MB。`);
+  console.log(`[law-graph] 图分包完成（${Date.now() - t0}ms，codec v3）：法条节点 ${stats.articleNodeCount}，主法条连接模型 ${mainLinkedModels}/${stats.modelCount}，supporting 映射 ${supportingMappedLinks} 边 / 外部 ${supportingExternalLinks} 边（supporting 非空模型 ${supportingNonEmptyModels}，多角色合并边 ${supportingMultiRoleMergedLinks}），说明提及 ${scopeNoteLinks}，条文引用边 ${articleCitesEdgeCount}（其中跨法律 ${articleCitesCrossLawEdgeCount}，来自 ci ${ciCitesAdded} + 正文补充 ${textCitesAdded}），二进制分片合计 ${(totalBinBytes / 1024 / 1024).toFixed(2)} MB。`);
   return index;
 }

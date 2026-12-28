@@ -10,6 +10,7 @@ import sqlite3Init from '@sqlite.org/sqlite-wasm';
 import { bigramTokens } from '../lib/search/bigram.ts';
 import { FTS5_DDL_SQL, FTS5_DDL_VERSION } from '../lib/search/sqlite-fts5-engine.ts';
 import { SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
+import { chineseNumeralToInt } from '../lib/search/normalize.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -18,8 +19,15 @@ export function sha256HexOfBytes(buf) {
 }
 
 export function articleNumberFromRef(ref, fallback = '') {
-  const m = /第0*(\d+)条/.exec(path.basename(String(ref || '')));
-  if (m) return String(Number(m[1]));
+  const m = /第0*(\d+)条(?:之([一二三四五六七八九十百]+))?/.exec(path.basename(String(ref || '')));
+  if (m) {
+    const base = String(Number(m[1]));
+    if (m[2]) {
+      const sv = chineseNumeralToInt(m[2]);
+      if (sv !== null) return `${base}_${sv}`;
+    }
+    return base;
+  }
   return String(fallback || '').replace(/^第|条$/g, '');
 }
 

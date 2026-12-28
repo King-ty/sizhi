@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { encodeArticleBucket, encodeModelBucket, decodeArticleBucket, decodeModelBucket, hashBucketKey } from '../../lib/graph/codec.ts';
 import { ShardedLawGraphEngine, hashGraphPackForCheck } from '../../lib/graph/law-graph.ts';
+import { formatArticleDisplay } from '../../lib/graph/types.ts';
 import { checkGraphGaps } from '../../lib/graph/gaps.ts';
 
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 test('图二进制编解码往返一致（中文、长字符串、none role、空数组）与坏文件拒绝、分桶哈希确定性', () => {
   const mItems = [
-    { modelId: 'M.alpha', links: [{ edgeKind: 'model-main', targetArticleKey: 'corpus/甲/第001条.md', targetLawTitle: '甲法', targetArticle: '1', role: 'none', evidence: '' }] },
-    { modelId: 'M.beta', links: [{ edgeKind: 'model-supporting', targetArticleKey: 'corpus/乙/第042条.md', targetLawTitle: '乙法长标题测试用名称甲', targetArticle: '42', role: 'relatedProvision', evidence: '证据片段'.repeat(30) }, { edgeKind: 'scope-note-mention', targetArticleKey: 'external:cn_x#0', targetLawTitle: '外部规范', targetArticle: '0', role: 'none', evidence: '' }] },
+    { modelId: 'M.alpha', links: [{ edgeKind: 'model-main', targetArticleKey: 'corpus/甲/第001条.md', targetLawTitle: '甲法', targetArticle: '1', role: 'none', roles: ['none'], evidence: '' }] },
+    { modelId: 'M.beta', links: [{ edgeKind: 'model-supporting', targetArticleKey: 'corpus/乙/第042条.md', targetLawTitle: '乙法长标题测试用名称甲', targetArticle: '42', role: 'relatedProvision', roles: ['relatedProvision', 'companionNorm'], evidence: '证据片段'.repeat(30) }, { edgeKind: 'scope-note-mention', targetArticleKey: 'external:cn_x#0', targetLawTitle: '外部规范', targetArticle: '0', role: 'none', roles: ['none'], evidence: '' }] },
   ];
   const mEnc = encodeModelBucket(mItems);
   const mDec = decodeModelBucket(mEnc);
@@ -19,11 +20,13 @@ test('图二进制编解码往返一致（中文、长字符串、none role、�
   for (const it of mItems) {
     assert.deepEqual([...byId.get(it.modelId)].sort((a, b) => a.targetArticleKey.localeCompare(b.targetArticleKey, 'en')), [...it.links].sort((a, b) => a.targetArticleKey.localeCompare(b.targetArticleKey, 'en')));
   }
+  const betaSup = byId.get('M.beta').find((l) => l.edgeKind === 'model-supporting');
+  assert.deepEqual(betaSup.roles, ['relatedProvision', 'companionNorm'], '多角色 roles 数组须完整保留');
   assert.deepEqual(Buffer.from(encodeModelBucket(mDec)), Buffer.from(mEnc), '重编码须字节级确定性一致');
 
   const aItems = [
-    { articleKey: 'corpus/甲/第001条.md', lawTitle: '甲法', article: '1', mainModelIds: ['M.alpha'], citesOut: ['corpus/乙/第042条.md'], citedBy: [] },
-    { articleKey: 'corpus/乙/第042条.md', lawTitle: '乙法长标题测试用名称甲', article: '42', mainModelIds: [], citesOut: [], citedBy: ['corpus/甲/第001条.md'] },
+    { articleKey: 'corpus/甲/第001条.md', lawTitle: '甲法', article: '1', mainModelIds: ['M.alpha'], citesOut: [{ articleKey: 'corpus/乙/第042条.md', article: '42', srcArticle: '1' }], citedBy: [] },
+    { articleKey: 'corpus/乙/第042条.md', lawTitle: '乙法长标题测试用名称甲', article: '42', mainModelIds: [], citesOut: [], citedBy: [{ articleKey: 'corpus/甲/第001条.md', article: '1', srcArticle: '42' }] },
   ];
   const aDec = decodeArticleBucket(encodeArticleBucket(aItems));
   const aByKey = new Map(aDec.map((x) => [x.articleKey, x]));
@@ -49,8 +52,8 @@ test('ShardedLawGraphEngine 只按需拉取目标桶、缓存不重复拉取、S
     { modelId: 'model-y', links: [] },
   ];
   const articleEntries = [
-    { articleKey: 'A1', lawTitle: '甲', article: '1', mainModelIds: ['model-x'], citesOut: ['A2'], citedBy: [] },
-    { articleKey: 'A2', lawTitle: '甲', article: '2', mainModelIds: [], citesOut: ['A1'], citedBy: [] },
+    { articleKey: 'A1', lawTitle: '甲', article: '1', mainModelIds: ['model-x'], citesOut: [{ articleKey: 'A2', article: '2' }], citedBy: [] },
+    { articleKey: 'A2', lawTitle: '甲', article: '2', mainModelIds: [], citesOut: [{ articleKey: 'A1', article: '1' }], citedBy: [] },
   ];
   // Place all into bucket of model-x by using bucketCount 1 for deterministic single-bucket assertions, plus 4-bucket lazy check below
   const mBucketIdx = hashBucketKey('model-x', 2);
@@ -112,7 +115,7 @@ test('checkGraphGaps strict/advisory 口径、候选排除输入、弱关系不�
     ['B', [{ edgeKind: 'model-main', targetArticleKey: 'T', targetLawTitle: '支撑法', targetArticle: '9', role: 'none', evidence: '' }]],
   ]);
   const articles = new Map([
-    ['MainA', { articleKey: 'MainA', lawTitle: '主法甲', article: '1', mainModelIds: ['A'], citesOut: ['C1'], citedBy: [] }],
+    ['MainA', { articleKey: 'MainA', lawTitle: '主法甲', article: '1', mainModelIds: ['A'], citesOut: [{ articleKey: 'C1', article: '5' }, { articleKey: 'C1', article: '6' }], citedBy: [] }],
     ['T', { articleKey: 'T', lawTitle: '支撑法', article: '9', mainModelIds: ['B', 'B2'], citesOut: [], citedBy: [] }],
     ['W', { articleKey: 'W', lawTitle: '弱提示法', article: '2', mainModelIds: ['W1'], citesOut: [], citedBy: [] }],
     ['C1', { articleKey: 'C1', lawTitle: '引用法', article: '3', mainModelIds: ['C1M'], citesOut: [], citedBy: [] }],
@@ -168,4 +171,54 @@ test('checkGraphGaps strict/advisory 口径、候选排除输入、弱关系不�
   assert.ok(rMany.gaps.every((g) => g.candidateModels.length <= 1 && g.totalCandidateModels === 2));
 
   await assert.rejects(() => checkGraphGaps({ modelIds: [] }, { engine }), /至少需要一个模型/);
+});
+
+test('formatArticleDisplay 展示归一化（0 显示为非条文化正文、37_1 显示为第37条之一）', () => {
+  assert.equal(formatArticleDisplay('0'), '非条文化正文');
+  assert.equal(formatArticleDisplay('37_1'), '第37条之一');
+  assert.equal(formatArticleDisplay('42'), '第42条');
+  assert.equal(formatArticleDisplay(''), '');
+});
+
+test('checkGraphGaps：主法条 citesOut 同一文件内第5条与第6条是不同缺口不合并，且法名标签补齐', async () => {
+  const linksByModel = new Map([
+    ['A', [
+      { edgeKind: 'model-main', targetArticleKey: 'MainA', targetLawTitle: '主法甲', targetArticle: '1', role: 'none', roles: ['none'], evidence: '' },
+    ]],
+  ]);
+  const articles = new Map([
+    ['MainA', { articleKey: 'MainA', lawTitle: '主法甲', article: '1', mainModelIds: ['A'], citesOut: [{ articleKey: 'Doc1', article: '5' }, { articleKey: 'Doc1', article: '6' }], citedBy: [] }],
+    ['Doc1', { articleKey: 'Doc1', lawTitle: '整编目标法', article: '', mainModelIds: [], citesOut: [], citedBy: [] }],
+  ]);
+  const engine = {
+    async getModelLinks(ids) { const m = new Map(); for (const id of ids) m.set(id, linksByModel.get(id) || []); return m; },
+    async getArticleNodes(keys) { const m = new Map(); for (const k of keys) if (articles.has(k)) m.set(k, articles.get(k)); return m; },
+    async findArticlePaths() { return []; },
+  };
+  const r = await checkGraphGaps({ modelIds: ['A'], strict: false }, { engine });
+  const arts = r.gaps.map((g) => g.targetArticle).sort();
+  assert.deepEqual(arts, ['5', '6'], '同文件第5条和第6条引用提示必须各自独立成缺口');
+  assert.ok(r.gaps.every((g) => g.targetLawTitle === '整编目标法'));
+});
+
+test('checkGraphGaps：整编文件模型只继承自己条号(srcArticle)的引用，不继承同文件其它条的引用（防超级假枢纽）', async () => {
+  const engine = {
+    async getModelLinks() {
+      return new Map([['M_art1', [{ edgeKind: 'model-main', targetArticleKey: 'WholeDoc', targetLawTitle: '整编法', targetArticle: '1', role: 'none', roles: ['none'], evidence: '' }]]]);
+    },
+    async getArticleNodes(keys) {
+      const m = new Map();
+      const all = new Map([
+        ['WholeDoc', { articleKey: 'WholeDoc', lawTitle: '整编法', article: '', mainModelIds: ['M_art1'], citesOut: [{ articleKey: 'T5', article: '5', srcArticle: '1' }, { articleKey: 'T6', article: '6', srcArticle: '2' }], citedBy: [] }],
+        ['T5', { articleKey: 'T5', lawTitle: '目标法', article: '5', mainModelIds: [], citesOut: [], citedBy: [] }],
+        ['T6', { articleKey: 'T6', lawTitle: '目标法', article: '6', mainModelIds: [], citesOut: [], citedBy: [] }],
+      ]);
+      for (const k of keys) if (all.has(k)) m.set(k, all.get(k));
+      return m;
+    },
+    async findArticlePaths() { return []; },
+  };
+  const r = await checkGraphGaps({ modelIds: ['M_art1'] }, { engine });
+  assert.ok(r.gaps.some((g) => g.targetArticleKey === 'T5'), '第1条自己的引用必须出现');
+  assert.ok(!r.gaps.some((g) => g.targetArticleKey === 'T6'), '同文件第2条的引用不得算到第1条模型头上');
 });

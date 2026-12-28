@@ -43,12 +43,41 @@ test('构建产物：原文压缩检索包与图分片齐全、哈希登记一�
   assert.ok(graphIdx.stats.supportingNonEmptyModels > 6000, `supporting 非空模型数应 >6000，实得 ${graphIdx.stats.supportingNonEmptyModels}`);
   assert.ok(graphIdx.stats.modelMainLinks > 0);
   assert.ok(graphIdx.stats.supportingMappedLinks > 0);
+  assert.ok(graphIdx.stats.articleCitesEdgeCount > 1500, '修复条:款键与同文件跨条引用后引用边应显著恢复');
+  assert.ok(graphIdx.stats.articleCitesCrossLawEdgeCount > 300, '跨法律引用边应明显恢复');
+  assert.ok(graphIdx.stats.supportingMultiRoleMergedLinks >= 20, '多角色 supporting 应合并保留');
 
   const scan = new ScanSearchEngine(textPacks);
   for (const q of ['哺乳', '行政处罚', '不可抗力']) {
     const r = await scan.search({ query: q, limit: 10 });
     assert.ok(r.articleHits.length > 0, `scan 搜「${q}」法条命中应非空`);
   }
+  // Verify codec v2 multi-role and 第X条之一 (37_1) integrity on real packs
+  const { decodeModelBucket, decodeArticleBucket } = await import('../../lib/graph/codec.ts');
+  const { formatArticleDisplay } = await import('../../lib/graph/types.ts');
+  assert.equal(formatArticleDisplay('0'), '非条文化正文');
+  assert.equal(formatArticleDisplay('37_1'), '第37条之一');
+  let foundMultiRole = false;
+  let found37_1Node = false;
+  for (const [k, entry] of Object.entries(graphIdx.modelBuckets)) {
+    void k;
+    const buf = fs.readFileSync(path.join(PUBLIC_DIR, 'model-data', entry.file));
+    for (const it of decodeModelBucket(buf)) {
+      if (it.links.some((l) => (l.roles || []).length > 1)) foundMultiRole = true;
+    }
+  }
+  for (const entry of Object.values(graphIdx.articleBuckets)) {
+    const buf = fs.readFileSync(path.join(PUBLIC_DIR, 'model-data', entry.file));
+    for (const a of decodeArticleBucket(buf)) {
+      if (a.article === '37_1') found37_1Node = true;
+      for (const c of a.citesOut) {
+        assert.ok(typeof c.articleKey === 'string' && typeof c.article === 'string');
+      }
+    }
+  }
+  assert.ok(foundMultiRole, '真实分桶中须存在保留多角色 roles 的支持边');
+  assert.ok(found37_1Node, '真实分桶中须存在 37_1（第37条之一）法条节点');
+
   const rArt42 = await scan.search({ query: '第42条', lawTitle: '行政许可', scope: 'articles', limit: 5 });
   assert.ok(rArt42.articleHits.some((h) => h.lawTitle.includes('行政许可') && h.article === '42'), '第42条 + 行政许可过滤须命中行政许可法第42条（验证数字归一化）');
 
