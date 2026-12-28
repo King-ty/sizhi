@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { buildCorpusRegistry } from './build-corpus-packs.mjs';
+import { loadUpstreamLawRegistries, resolveLawTitlesOrThrow, quoteVerbatimCorpusCandidates } from './law-source-titles.mjs';
 import { exportRuntimeModelData, stripFactHintDeep, SPEC_PACK_SIZE } from './runtime-model-export.mjs';
 import { writeResourceHashes } from './runtime-hashes.mjs';
 
@@ -331,6 +332,16 @@ export async function buildModelData(opts = {}) {
     } catch { return false; }
   }
 
+  const batchWrapperSnapshot = new Map();
+  for (const fn of fs.readdirSync(srcDir)) {
+    if (!/^Batch_.*\.lean$/.test(fn)) continue;
+    const p = path.join(srcDir, fn);
+    const oleanP = path.join(oleanDir, fn.replace(/\.lean$/, '.olean'));
+    const cP = path.join(cDir, fn.replace(/\.lean$/, '.c'));
+    if (!fs.existsSync(oleanP) || !fs.existsSync(cP)) continue;
+    batchWrapperSnapshot.set(fn, { hash: sha256(fs.readFileSync(p)), mtimeMs: fs.statSync(p).mtimeMs });
+  }
+
   await mapPool(shardInfos, 4, async (s) => {
     if (!forceExtract && fs.existsSync(s.markPath) && shardWrapperOutputsExist(s)) {
       try {
@@ -353,6 +364,23 @@ export async function buildModelData(opts = {}) {
     fs.writeFileSync(s.markPath, JSON.stringify({ version: shardVersion, modListHash: modListHashOf(s.mods), modCount: s.mods.length, metaCount: metaArr.length, supportedCount: supCount }), 'utf8');
     return { tag: s.tag, skipped: false, metaCount: metaArr.length, supCount };
   });
+
+  let keptWrapperCacheCount = 0;
+  for (const [fn, prev] of batchWrapperSnapshot) {
+    const p = path.join(srcDir, fn);
+    if (!fs.existsSync(p)) continue;
+    if (sha256(fs.readFileSync(p)) !== prev.hash) continue;
+    const oleanP = path.join(oleanDir, fn.replace(/\.lean$/, '.olean'));
+    const cP = path.join(cDir, fn.replace(/\.lean$/, '.c'));
+    if (!fs.existsSync(oleanP) || !fs.existsSync(cP)) continue;
+    const minOutMtime = Math.min(fs.statSync(oleanP).mtimeMs, fs.statSync(cP).mtimeMs);
+    if (minOutMtime < prev.mtimeMs) continue;
+    fs.utimesSync(p, new Date(prev.mtimeMs), new Date(prev.mtimeMs));
+    keptWrapperCacheCount += 1;
+  }
+  if (keptWrapperCacheCount > 0) {
+    console.log(`[bridge] 分片重提取后 ${keptWrapperCacheCount} 个 Batch wrapper 源码字节未变，保留原 mtime 以复用已编译缓存。`);
+  }
 
   const allMeta = [];
   for (const s of shardInfos) {
@@ -564,11 +592,32 @@ export async function buildModelData(opts = {}) {
 
   const lawCorpusIndex = buildLawCorpusIndex(subRoot);
   const newAnchors = [];
+  const lawRegistries = loadUpstreamLawRegistries(subRoot, lawCorpusIndex.titleMap, new Set(lawCorpusIndex.filesByLaw.keys()));
+  const lawTitleResolution = resolveLawTitlesOrThrow(mergedMeta, lawRegistries, cfg.lawTitles || {});
   const enriched = mergedMeta.map((m) => {
-    const lawTitle = lawCorpusIndex.titleMap.get(m.lawId) || (cfg.lawTitles && cfg.lawTitles[m.lawId]) || m.lawId || '';
-    const qv = lookupQuoteVerbatim(lawCorpusIndex, m.lawId, m.article, m.quote || '');
-    return { ...m, lawTitle, ...qv };
+    const lawInfo = lawTitleResolution.get(m.id) || { lawTitle: '', lawTitleSource: 'none', lawRegKind: 'registered' };
+    const candidates = quoteVerbatimCorpusCandidates(m, lawInfo, lawRegistries);
+    let qv = { quoteVerbatim: false };
+    for (const cand of candidates) {
+      const hit = lookupQuoteVerbatim(lawCorpusIndex, cand, m.article, m.quote || '');
+      if (hit.quoteVerbatim) {
+        qv = hit;
+        break;
+      }
+    }
+    return {
+      ...m,
+      lawTitle: lawInfo.lawTitle,
+      lawRegKind: lawInfo.lawRegKind,
+      lawTitleSource: lawInfo.lawTitleSource,
+      ...qv,
+    };
   });
+  const layerCounts = new Map();
+  for (const info of lawTitleResolution.values()) {
+    layerCounts.set(info.lawTitleSource, (layerCounts.get(info.lawTitleSource) || 0) + 1);
+  }
+  console.log(`[bridge] lawTitle 解析分层统计：${[...layerCounts.entries()].sort().map(([k, v]) => `${k}=${v}`).join(', ')}；quoteVerbatim=true 模型数 ${enriched.filter((m) => m.quoteVerbatim).length}`);
 
   const typeSupportedEnriched = enriched.filter((m) => m.typeSupported === true);
   console.log(`[bridge] 生成参数 schema 测试向量（每模型 8 组，要求 ≥5）与预计算组合，开始原生批量真算...`);
@@ -703,7 +752,7 @@ export async function buildModelData(opts = {}) {
       module: m.module || m.id,
       name: m.name || m.id,
       lawId: m.lawId || '',
-      lawTitle: m.lawTitle || m.lawId || '',
+      lawTitle: m.lawTitle || '',
       edition: m.edition || '',
       article: m.article || '',
       paragraph: m.paragraph || '',

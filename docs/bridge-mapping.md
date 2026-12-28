@@ -43,6 +43,16 @@
 4. **编译与自动隔离**：`run_i` 检查 `args.size == params.length`，解析参数、调用原版模型、返回 JSON `Val`。若某 wrapper 子批（≤50 模型）Lean 编译失败，构建脚本自动二分重生成子批 wrapper 并单独编译隔离问题模型；未通过隔离的模型会诚实标 `supported:false` 并写明原因（本版目标与实测均为 0 个隔离剔除）。
 5. **根分发与防漏链**：原生 `GeneratedWrappers.lean` 与每个 WASM `PackRoot_*.lean` 的模型查找表**必须按与 Lean `String` `<` 一致的码元顺序**排序（禁止 JS `localeCompare`），二分查找定位 `modelId`，确保接入模型 100% 可找到、无漏链。根大数组编译开启 `maxHeartbeats 8000000`。
 6. **原生样本与预计算真跑筛选**：对每个候选可算模型生成 8 组按 schema 构造的测试参数（`generateSchemaSamples`，要求 ≥5 组）以及预计算组合（全 `tri`/`bool` 且组合数 ≤512 时穷举，否则抽样至多 32 组，`generateInputCombinations`），在原生 `bridge_native` 上真跑。只有**全部样本和预计算组合返回 `ok:true` 且样本数 ≥5** 的模型才标 `supported:true` 进入 `manifest.json`、原生桥与 WASM 分包；若有失败则如实标 `supported:false` 附报错原因，不跳过失败向量凑数。
+### 2.1 模型中文法名（`lawTitle`）解析、最小人工表与 fail loud
+
+- 桥接提取（`BridgeMeta.lean`）对每个模型额外输出 `lawRegKind`（`"registered"` 或 `"pending"`）与 `lawOfficialTitle`（仅 `.pending` 自带的 `officialTitle` 中文名，`.registered` 为 `""`）；`lawId` 原值保持不变（`.pending` 仍带 `pending:` 前缀），保证模型分组与兼容引用不变。
+- 展示法名 `lawTitle` 由 `scripts/law-source-titles.mjs` 按以下优先级解析（全部为精确匹配，歧义 `law_id` 不任取）：
+  - `.pending`：`officialTitle`（模型各自绑定值）→ 人工例外表；
+  - `.registered`：`corpus/national/<lawId>/source.json` 的 `title_zh` → 上游 `corpus/catalog/sources.json` `law_identity_links` 对应 `national_law_id` 的 `title_zh` → 上游骨架表 `reports/national_300_skeleton_index.json` 的 `title_zh` → 上游 `reports/citation_index.json` `corpora` 精确 `key` 的 `title_zh`（其次唯一 `law_id` 的 `title_zh`）→ 上游 `corpus/catalog/admin_regulations_lock.json` `official_match.title` → 人工例外表。
+- **合法判据与 fail loud**：最终 `lawTitle` 必须非空、含中文汉字且不含 `pending:`。任何非空 `lawId` 模型在走完上述来源与 `config/upstream.json` 的 `lawTitles` 后仍无法得到合法中文名，构建立即汇总全部未识别 `lawId`（附 `lawRegKind`、影响模型数、示例模型与引文片段）抛错并以非零退出，绝不回退把编号写进 `lawTitle`。上游登记表文件缺失或格式损坏同样 fail-closed 报错。
+- **人工映射表最小化**：`config/upstream.json` 的 `lawTitles` 仅作人工 override 兜底（当前为 `{}`，0 条）。单元测试强制要求：表中每个键若去掉人工映射后能被上游自动来源解析，即判定冗余并让测试失败，促使维护者及时清理。
+- **`quoteVerbatim` 不放宽**：模型自带 `quote` 核对依次尝试候选语料目录（`lawId` 直配目录 → `law_identity_links` 对应目录 → 非 `pending` 模型按 `lawTitle` 唯一匹配的 `national` 目录），仍须在该上游目录真实 `.md` 文件中逐字（去空白）命中才标 `quoteVerbatim: true` 并记录 `quoteSourceFile`/`quoteFileSha256`；`.pending` 或找不到原文的模型继续标 `false`。
+
 7. **分发产物**：
    - 原生桥：`.cache/bridge/bin/bridge_native`（CLI `--engine native` 使用）。
    - WASM 分包：`public/wasm/bridge_models*.wasm`（按模型组分包，单包 ≤15MB，含 `bridge_call_c` 模型执行和 `logic_eval_c` 公式求值导出），网页与 CLI/MCP 默认用 WASM 现场真算。

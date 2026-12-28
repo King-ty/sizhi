@@ -12,13 +12,7 @@
     "CnLaw.Semantics.Constitutional.Supervision.CoerciveMeasures",
     "CnLaw.Semantics.CivilCommercial.Company.JscGovernance"
   ],
-  "lawTitles": {
-    "cn_04_043": "中华人民共和国行政许可法",
-    "cn_04_023": "中华人民共和国人民警察法",
-    "cn_04_026": "中华人民共和国行政处罚法",
-    "cn_02_043": "中华人民共和国监察法",
-    "cn_03_007": "中华人民共和国公司法"
-  },
+  "lawTitles": {},
   "sourceAnchors": [
     {
       "file": "corpus/administrative_penalty_law/第005条.md",
