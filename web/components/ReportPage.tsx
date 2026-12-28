@@ -1,4 +1,4 @@
-import type { CollisionReport } from '../../lib/collide/report.ts';
+import { countLine, type CollisionReport } from '../../lib/collide/report.ts';
 
 interface Props {
   report: CollisionReport | null;
@@ -43,6 +43,8 @@ export function ReportPage({ report, markdown }: Props) {
           {LEVEL_LABEL[report.evidenceLevel] || report.evidenceLevel}
         </span>
       </div>
+      {report.cancelled && <p role="status" className="warn-text">已取消，分析未完成</p>}
+      <p data-testid="report-counts">{countLine(report)}</p>
       <div className="meta-grid">
         <div>上游固定版本：<code data-testid="report-commit">{report.upstreamCommit}</code></div>
         <div>对照模型：<code data-testid="report-model-id">{report.modelId}</code></div>

@@ -7,6 +7,7 @@ export type SolveFn = (req: Z3SolveRequest) => Promise<Z3SolveResult>;
 export interface GenerateOptions {
   target: 'draft-yes' | 'draft-no';
   count: number;
+  shouldCancel?: () => boolean;
   extraConstraints?: SmtTerm[];
   numericBounds?: Record<string, { lo: number; hi: number }>;
 }
@@ -16,6 +17,7 @@ export async function generateZ3Bindings(rule: DraftRule, solve: SolveFn, opts: 
   const out: Binding[] = [];
   let exhausted = false;
   for (let i = 0; i < opts.count; i += 1) {
+    if (opts.shouldCancel?.()) break;
     const req = buildZ3SolveRequest(rule, extra, opts.target);
     if (opts.numericBounds) {
       req.vars = req.vars.map((v) => {
@@ -24,7 +26,13 @@ export async function generateZ3Bindings(rule: DraftRule, solve: SolveFn, opts: 
         return { ...v, lo: b.lo, hi: b.hi };
       });
     }
-    const res = await solve(req);
+    let res: Z3SolveResult;
+    try { res = await solve(req); }
+    catch (error) {
+      if (opts.shouldCancel?.()) break;
+      throw error;
+    }
+    if (opts.shouldCancel?.()) break;
     if (res.status === 'unsat') {
       exhausted = true;
       break;

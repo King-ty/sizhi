@@ -1,7 +1,7 @@
 import type { ResultExtract } from './result-conversion.ts';
 import { triToZh } from '../ir/print.ts';
 import type { Tri } from '../ir/types.ts';
-import type { CollisionCase, CollisionSummary } from './engine.ts';
+import type { CollisionSummary } from './engine.ts';
 import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue, ModelSource } from '../bridge/types.ts';
 
@@ -26,8 +26,7 @@ export interface CollisionReportInput extends ModelSource {
   notes?: string[];
 }
 
-export interface CollisionReport extends ModelSource, Pick<CollisionSummary,
-  'validCount' | 'unknownCount' | 'executionFailureCount' | 'extractionFailureCount' | 'failures'> {
+export interface CollisionReport extends ModelSource, CollisionSummary {
   quoteVerbatim?: boolean;
   format: 'rule-sandbox-report';
   generatedAt: string;
@@ -39,13 +38,8 @@ export interface CollisionReport extends ModelSource, Pick<CollisionSummary,
   quoteSourceFile?: string;
   quoteFileSha256?: string;
   modelParamLines: string[];
-  evidenceLevel: CollisionSummary['evidenceLevel'];
   methodLabel: string;
   z3Used: boolean;
-  testedCount: number;
-  conflictCount: number;
-  uncoveredCount: number;
-  cases: CollisionCase[];
   draftSummaryLines: string[];
   mappingTextLines: string[];
   conversion?: ResultExtract;
@@ -75,23 +69,18 @@ export function buildReport(input: CollisionReportInput): CollisionReport {
     quoteVerbatim: input.quoteVerbatim,
     quoteFileSha256: input.quoteFileSha256,
     modelParamLines: input.modelParamLines ?? [],
-    evidenceLevel: input.summary.evidenceLevel,
+    ...input.summary,
     methodLabel: input.methodLabel,
     z3Used: input.z3Used,
-    testedCount: input.summary.testedCount,
     conversion: input.conversion,
-    validCount: input.summary.validCount,
-    unknownCount: input.summary.unknownCount,
-    executionFailureCount: input.summary.executionFailureCount,
-    extractionFailureCount: input.summary.extractionFailureCount,
-    failures: input.summary.failures,
-    conflictCount: input.summary.conflictCount,
-    uncoveredCount: input.summary.uncoveredCount,
-    cases: input.summary.cases,
     draftSummaryLines: input.draftSummaryLines,
     mappingTextLines: input.mappingTextLines,
     notes: [...new Set([...input.summary.notes, ...(input.notes ?? [])])],
   };
+}
+
+export function countLine(s: CollisionSummary): string {
+  return `计划 ${s.plannedCount} 组，开始 ${s.startedCount} 组，完成 ${s.completedCount} 组，未执行 ${s.notRunCount} 组。`;
 }
 
 export function renderMarkdownReport(r: CollisionReport): string {
@@ -104,6 +93,8 @@ export function renderMarkdownReport(r: CollisionReport): string {
   if (r.quoteSourceFile) lines.push(`- 引文语料文件：\`${r.quoteSourceFile}\``);
   if (r.quoteFileSha256) lines.push(`- 语料文件 SHA-256：\`${r.quoteFileSha256}\``);
   lines.push(`- 对撞方法：${r.methodLabel}${r.z3Used ? '（含 Z3 辅助出题）' : ''}`);
+  if (r.cancelled) lines.push('- **已取消，分析未完成**');
+  lines.push(`- ${countLine(r)}`);
   lines.push(`- 证据等级：**${LEVEL_ZH[r.evidenceLevel]}**`);
   lines.push(`- 测试输入数：${r.testedCount}；确认冲突数：${r.conflictCount}；超出覆盖未计入数：${r.uncoveredCount}`);
   lines.push('');
@@ -144,6 +135,7 @@ export function renderMarkdownReport(r: CollisionReport): string {
       }
       lines.push(`| 草案结论 | ${triToZh(c.draftConclusion)} |`);
       lines.push(`| 模型输出结论 | ${triToZh(c.modelConclusion)} |`);
+      if (c.simplified) lines.push('', `经实算复核的简化输入 ${JSON.stringify(c.simplified.input)}`);
       lines.push('');
     });
   }

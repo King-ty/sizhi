@@ -231,3 +231,64 @@ test('列表选择位置、数值变量、单位和方向。越界失败不宣�
   await expect(page.getByTestId('comparison-counts')).toContainText('有效比较 0 组');
   await expect(page.getByTestId('report-evidence-level')).toContainText('没有有效比较');
 });
+
+test('工作台计划 20,000 组，在 0、3、22 次真实返回时取消，导出与页面一致', async ({ page }) => {
+  await page.goto('/#workbench');
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
+  await expect(page.getByTestId('run-check-btn')).toBeEnabled();
+  for (let i = 0; i < 8; i++) await page.getByTestId('add-tri-var-btn').click();
+  for (const at of [0, 3, 22]) {
+    // Observe the existing WASM JSON response without substituting a model result or requiring a debug hook.
+    await page.evaluate(at => {
+      const run = document.querySelector<HTMLButtonElement>('[data-testid="run-check-btn"]')!;
+      const cancel = document.querySelector<HTMLButtonElement>('[data-testid="cancel-check-btn"]')!;
+      let done = 0;
+      const parse = JSON.parse;
+      if (at) JSON.parse = (...args: Parameters<typeof JSON.parse>) => {
+        const v = parse(...args);
+        if (v?.ok === true && typeof v.result === 'string' && ++done === at) {
+          JSON.parse = parse;
+          cancel.click();
+        }
+        return v;
+      };
+      run.click();
+      if (!at) queueMicrotask(() => cancel.click());
+    }, at);
+    const line = `计划 20000 组，开始 ${at} 组，完成 ${at} 组，未执行 ${20000 - at} 组。`;
+    await expect(page.getByTestId('run-counts')).toHaveText(line);
+    await expect(page.getByTestId('report-counts')).toHaveText(line);
+    await expect(page.getByTestId('report-page')).toContainText('已取消，分析未完成');
+    const md = await page.getByTestId('report-md-text').inputValue();
+    expect(md).toContain(line);
+    expect(md).toContain('已取消，分析未完成');
+    const file = page.waitForEvent('download');
+    await page.getByTestId('download-json-btn').click();
+    const report = JSON.parse(fs.readFileSync(await (await file).path(), 'utf8'));
+    expect(report).toMatchObject({ plannedCount: 20000, completedCount: at, testedCount: at, cancelled: true, exhaustive: false });
+    expect(report.cases.length).toBe(report.conflictCount);
+    if (report.conflictCount) expect(md).toContain('反例 1');
+  }
+});
+
+test('Z3 加载期间取消仍可导出，下一次使用新 Worker', async ({ page }) => {
+  await page.goto('/#workbench');
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
+  await page.getByTestId('run-mode').selectOption('z3');
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const loading = page.waitForRequest('**/wasm-z3/**');
+  await page.route('**/wasm-z3/**', async route => { await hold; await route.abort().catch(() => {}); }, { times: 1 });
+  try {
+    await page.getByTestId('run-check-btn').click();
+    await loading;
+    await page.getByTestId('cancel-check-btn').click();
+  } finally { release(); }
+  await expect(page.getByTestId('report-page')).toContainText('已取消，分析未完成');
+  expect(JSON.parse(await page.getByTestId('report-json-text').inputValue())).toMatchObject({ completedCount: 0, cancelled: true });
+  await page.unroute('**/wasm-z3/**');
+  await page.getByTestId('run-check-btn').click();
+  await expect(page.getByTestId('z3-status')).toBeVisible({ timeout: 60_000 });
+});
