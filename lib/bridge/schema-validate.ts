@@ -1,3 +1,4 @@
+import { extraField } from './field-names.ts';
 import type { ParamFieldSpec } from './types.ts';
 
 const DSL_OPS = new Set(['lit', 'arg', 'var', 'let', 'field', 'not', 'and', 'or', 'implies', 'cmp', 'if', 'add', 'sub', 'mul', 'div', 'toBool', 'toTri']);
@@ -105,8 +106,10 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
     case 'struct': {
       if (!v || typeof v !== 'object' || Array.isArray(v)) return err(path, '应为结构体对象');
       const obj = v as Record<string, unknown>;
+      const unknown = extraField(obj, (p.fields || []).map(f => f.name));
+      if (unknown) return err(path, unknown);
       for (const f of p.fields || []) {
-        if (!(f.name in obj)) return err(path, `缺少字段 ${f.name}`);
+        if (!Object.hasOwn(obj, f.name)) return err(path, `缺少字段 ${f.name}`);
         const e = validateValueAgainstParam(f, obj[f.name], `${path}.${f.name}`);
         if (e) return e;
       }
@@ -121,13 +124,17 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
     case 'adt': {
       if (!v || typeof v !== 'object' || Array.isArray(v)) return err(path, '应为 { tag, fields } 分支对象');
       const o = v as { tag?: unknown; fields?: unknown };
+      const unknown = extraField(o, ['tag', 'fields']);
+      if (unknown) return err(path, unknown);
       if (typeof o.tag !== 'string') return err(path, '缺少字符串分支 tag');
       const cs = (p.cases || []).find((c) => c.tag === o.tag);
       if (!cs) return err(path, `未知分支 tag: ${o.tag}`);
       if (!o.fields || typeof o.fields !== 'object' || Array.isArray(o.fields)) return err(path, '分支 fields 应为对象');
       const fv = o.fields as Record<string, unknown>;
+      const unknownKey = extraField(fv, (cs.fields || []).map(f => f.name));
+      if (unknownKey) return err(path, unknownKey);
       for (const f of cs.fields || []) {
-        if (!(f.name in fv)) return err(path, `分支 ${cs.tag} 缺少字段 ${f.name}`);
+        if (!Object.hasOwn(fv, f.name)) return err(path, `分支 ${cs.tag} 缺少字段 ${f.name}`);
         const e = validateValueAgainstParam(f, fv[f.name], `${path}.${f.name}`);
         if (e) return e;
       }
@@ -136,6 +143,8 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
     case 'sum': {
       if (!v || typeof v !== 'object' || Array.isArray(v) || !('value' in v)) return err(path, '应为 { tag: inl/inr, value } 对象');
       const o = v as { tag?: unknown; value?: unknown };
+      const unknown = extraField(o, ['tag', 'value']);
+      if (unknown) return err(path, unknown);
       if (o.tag === 'inl') return validateValueAgainstParam(p.left || { name: 'value', kind: 'tri', typeLabel: 'FactStatus' }, o.value, `${path}.value`);
       if (o.tag === 'inr') return validateValueAgainstParam(p.right || { name: 'value', kind: 'tri', typeLabel: 'FactStatus' }, o.value, `${path}.value`);
       return err(path, 'sum tag 应为 inl 或 inr');
@@ -143,8 +152,10 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
     case 'fun-table': {
       if (!v || typeof v !== 'object' || Array.isArray(v)) return err(path, '真值表参数应为键到返回值的对象');
       const o = v as Record<string, unknown>;
+      const unknown = extraField(o, p.domainKeys || []);
+      if (unknown) return err(path, unknown);
       for (const k of p.domainKeys || []) {
-        if (!(k in o)) return err(path, `真值表缺少定义域键 ${k}`);
+        if (!Object.hasOwn(o, k)) return err(path, `真值表缺少定义域键 ${k}`);
         const e = validateValueAgainstParam(p.ret || { name: 'item', kind: 'tri', typeLabel: 'FactStatus' }, o[k], `${path}[${k}]`);
         if (e) return e;
       }
@@ -161,4 +172,12 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
 
 export function validateParamValues(params: ParamFieldSpec[], args: unknown[]): (string | null)[] {
   return params.map((p, i) => validateValueAgainstParam(p, args[i], `参数 ${i + 1}（${p.name}）`));
+}
+
+export class ModelInputError extends Error {}
+
+export function checkModelArgs(params: ParamFieldSpec[], args: unknown[]): void {
+  if (!Array.isArray(args) || args.length !== params.length) throw new ModelInputError(`args 应含 ${params.length} 个参数`);
+  const error = validateParamValues(params, args).find(Boolean);
+  if (error) throw new ModelInputError(error);
 }

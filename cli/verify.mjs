@@ -4,6 +4,7 @@
 
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
+import { unknownField } from '../lib/bridge/field-names.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase } from '../lib/app/usecases.ts';
@@ -42,7 +43,13 @@ function parseArgs(argv) {
   const pos = [];
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--engine') { flags.engine = argv[++i] || 'wasm'; }
+    if (['--engine', '--cache-dir', '--base-url'].includes(a) && (!argv[i + 1] || argv[i + 1].startsWith('--'))) {
+      throw new Error(`${a} 缺少取值`);
+    }
+    if (a === '--engine') {
+      flags.engine = argv[++i];
+      if (!['native', 'wasm', 'precompute'].includes(flags.engine)) throw new Error('--engine 须为 wasm、native 或开发者 precompute');
+    }
     else if (a === '--base-url') { flags.baseUrl = argv[++i]; }
     else if (a === '--cache-dir') { flags.cacheDir = argv[++i]; }
     else if (a === '--offline') flags.offline = true;
@@ -51,6 +58,10 @@ function parseArgs(argv) {
     else if (a === '--text') flags.text = true;
     else if (a === '--all') flags.all = true;
     else if (a === '--help' || a === '-h' || a === 'help') flags.help = true;
+    else if (a === '--') { pos.push(...argv.slice(i + 1)); break; }
+    else if (a.startsWith('-')) throw new Error(unknownField(a, [
+      '--engine', '--base-url', '--cache-dir', '--offline', '--compact', '--stdin', '--text', '--all', '--help',
+    ]));
     else pos.push(a);
   }
   return { flags, pos };
@@ -83,6 +94,8 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
     cmd = 'selfcheck';
   }
 
+  if (flags.engine === 'precompute' && cmd !== 'run') throw new Error('precompute 仅用于开发者 run 查表');
+  if (cmd !== 'list' && rest.length > (cmd === 'run' ? 2 : 1)) throw new Error(`${cmd} 多余的位置参数`);
   const compactJson = (v) => JSON.stringify(v, null, flags.compact ? 0 : 2);
   const bridgeOpts = {
     ...(flags.offline ? { offline: true } : {}),
