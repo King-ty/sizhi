@@ -149,6 +149,11 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     const dl2 = await dl2Promise;
     const jsonObj = JSON.parse(fs.readFileSync((await dl2.path())!, 'utf8'));
     expect(jsonObj.format).toBe('rule-sandbox-report');
+    await page.getByTestId('toggle-then-btn').click();
+    await expect(page.getByTestId('download-json-btn')).toHaveCount(0);
+    await expect(page.getByTestId('download-md-btn')).toHaveCount(0);
+    await expect(page.getByTestId('report-md-text')).toHaveCount(0);
+    await expect(page.getByTestId('conflict-card')).toHaveCount(0);
 
     // Draft persistence across reload.
     await page.getByTestId('rule-title-input').fill('对撞持久化标题-7788');

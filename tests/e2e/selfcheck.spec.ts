@@ -73,6 +73,10 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     await expect(page.getByTestId('manual-report-root')).toHaveAttribute('data-overall', 'pass', { timeout: 60_000 });
     await expect(page.getByTestId('manual-report-banner')).toHaveText('验证通过');
 
+    await page.getByTestId('manual-json-input').fill('{');
+    await expect(page.getByTestId('manual-report-banner')).toHaveCount(0);
+    await page.getByTestId('manual-run-btn').click();
+    await expect(page.getByTestId('manual-report-banner')).toHaveCount(0);
     await page.getByTestId('manual-fill-reject').click();
     await page.getByTestId('manual-run-btn').click();
     await expect(page.getByTestId('manual-report-root')).toHaveAttribute('data-overall', 'rejected', { timeout: 60_000 });
@@ -119,6 +123,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     await expect(page.getByTestId('quote-matched-text')).not.toBeEmpty();
 
     await page.getByTestId('quote-fill-invalid').click();
+    await expect(page.getByTestId('quote-check-result')).toHaveCount(0);
     await page.getByTestId('quote-check-btn').click();
     await expect(page.getByTestId('quote-check-result')).toHaveAttribute('data-status', 'fail', { timeout: 45_000 });
     await expect(page.getByTestId('quote-check-banner')).toHaveText('打回重写');

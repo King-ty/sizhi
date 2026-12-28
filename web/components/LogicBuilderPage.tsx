@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ModelSummary } from '../../lib/bridge/types.ts';
 import type { LogicEvalFn } from '../../lib/bridge/logic-eval.ts';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
@@ -106,9 +106,15 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
     return () => { cancelled = true; };
   }, [bridge, pickerSearch]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let cancelled = false;
     const runSeq = ++seqRef.current;
+    setRootConclusion(null);
+    setRootError('');
+    setRunByNodeId({});
+    setLeanValueByNodeId({});
+    setNodeErrById({});
+    setCopyHint('');
     setEvaluating(true);
 
     const runAll = async () => {
@@ -210,7 +216,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
   const rootAstRes = useMemo(() => graphToLogicAst(graph, graph.rootNodeId), [graph]);
   const rootAstText = useMemo(() => (rootAstRes.ok ? JSON.stringify(rootAstRes.ast, null, 2) : `公式生成失败：${rootAstRes.error}`), [rootAstRes]);
 
-  const reviewMd = useMemo(() => buildBuilderReviewMarkdown({
+  const reviewMd = useMemo(() => evaluating || rootError || rootConclusion === null ? '' : buildBuilderReviewMarkdown({
     graph,
     specsById,
     runByNodeId,
@@ -219,7 +225,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
     rootConclusion,
     rootError,
     upstreamCommit,
-  }), [graph, specsById, runByNodeId, leanValueByNodeId, rootConclusion, rootError, upstreamCommit]);
+  }), [evaluating, graph, specsById, runByNodeId, leanValueByNodeId, rootConclusion, rootError, upstreamCommit]);
 
   const applyGraph = (g: LogicBuilderGraph) => {
     setGraph(g);
@@ -529,13 +535,15 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
             type="button"
             className="btn btn-primary"
             data-testid="builder-export-review-md"
+            disabled={!reviewMd}
             onClick={async () => {
+              const revision = seqRef.current;
               setReviewMdOpen(true);
               try {
                 await navigator.clipboard.writeText(reviewMd);
-                setCopyHint('已复制 Markdown 组合审阅单到剪贴板');
+                if (revision === seqRef.current) setCopyHint('已复制 Markdown 组合审阅单到剪贴板');
               } catch {
-                setCopyHint('已展开下方 Markdown 全文，可手动复制');
+                if (revision === seqRef.current) setCopyHint('已展开下方 Markdown 全文，可手动复制');
               }
             }}
           >复制 Markdown 组合审阅单</button>

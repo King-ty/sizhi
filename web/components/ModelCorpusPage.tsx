@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRunGuard } from '../useRunGuard.ts';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ModelSummary } from '../../lib/bridge/types.ts';
 import { defaultArgForParam, sampleArgsForParams } from '../../lib/bridge/param-defaults.ts';
 import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
@@ -24,26 +25,28 @@ interface LockedFileInfo {
   canonicalTitle: string;
 }
 
-function ArgsJsonPanel({ args, onApply }: { args: JsonValue[]; onApply: (next: JsonValue[]) => void }) {
+function ArgsJsonPanel({ args, onApply, onInvalid }: {
+  args: JsonValue[];
+  onApply: (next: JsonValue[]) => void;
+  onInvalid: () => void;
+}) {
   const [errText, setErrText] = useState('');
-  const key = JSON.stringify(args);
   return (
     <details className="no-print" data-testid="trial-json-details" style={{ marginTop: 8 }}>
       <summary className="small muted">JSON 模式查看 / 编辑整组参数（点开后可直接改 JSON 数组）</summary>
-      <textarea
-        key={key}
-        className="code-area"
-        rows={4}
-        defaultValue={key}
+      <textarea className="code-area" rows={4} defaultValue={JSON.stringify(args)}
         data-testid="trial-args-json"
         onChange={(e) => {
           try {
-            const parsed = JSON.parse(e.target.value) as unknown;
-            if (!Array.isArray(parsed)) { setErrText('JSON 必须是参数数组'); return; }
+            const parsed: unknown = JSON.parse(e.target.value);
+            if (!Array.isArray(parsed) || parsed.length !== args.length) {
+              throw new Error(`需要恰好 ${args.length} 个参数组成的数组`);
+            }
             setErrText('');
             onApply(parsed as JsonValue[]);
           } catch (err) {
-            setErrText(`JSON 数组语法错误：${err instanceof Error ? err.message : String(err)}`);
+            onInvalid();
+            setErrText(`参数 JSON 错误：${err instanceof Error ? err.message : String(err)}`);
           }
         }}
       />
@@ -63,6 +66,13 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
   const [lockedError, setLockedError] = useState('');
   const [paramValues, setParamValues] = useState<JsonValue[]>([]);
   const [draftErrorMap, setDraftErrorMap] = useState<Record<number, boolean>>({});
+  const [formRevision, setFormRevision] = useState(0);
+  const [jsonInvalid, setJsonInvalid] = useState(false);
+  const [requestedId, setRequestedId] = useState('');
+  const [selectionError, setSelectionError] = useState('');
+  const beginTrial = useRunGuard();
+  const beginCopy = useRunGuard();
+  const beginQuote = useRunGuard();
   const [trialRunning, setTrialRunning] = useState(false);
   const [trialResult, setTrialResult] = useState<{ status: string; result?: JsonValue; message?: string } | null>(null);
   const [trialInputError, setTrialInputError] = useState('');
@@ -112,7 +122,23 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     return { file: f.file, text: f.text, sha256: f.sha256, canonicalTitle: law.canonicalTitle };
   };
 
-  const loadLockedArticle = useCallback(async (spec: ModelSpec) => {
+  useLayoutEffect(() => {
+    beginTrial();
+    beginCopy();
+    setTrialRunning(false);
+    setTrialInputError('');
+    setTrialResult(null);
+    setCopyHint('');
+    setReviewMdOpen(false);
+  }, [beginTrial, beginCopy, selected, paramValues, draftErrorMap, jsonInvalid]);
+
+  useLayoutEffect(() => {
+    beginQuote();
+    setQuoteResult(null);
+    setQuoteChecking(false);
+  }, [beginQuote, quoteText, quoteCitation]);
+
+  const loadLockedArticle = useCallback(async (spec: ModelSpec, current: () => boolean) => {
     setLockedArticle(null);
     setLockedError('');
     if (!resolver) return;
@@ -127,6 +153,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       return;
     }
     const files = await resolver.loadPackFiles(law.pack);
+    if (!current()) return;
     const art = parseArticleNumber(spec.article);
     const candidates = files.filter((f) => articleMatchesFile(art, f));
     const strict = candidates.find((f) => new RegExp(`^第0*${String(art).replace(/[^0-9].*$/, '')}条\\.md$`).test(f.file.split('/').pop() || '')) || candidates[0];
@@ -146,34 +173,49 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     return () => { cancelled = true; };
   }, [bridge]);
 
-  const selectModel = useCallback(async (id: string) => {
-    const spec = await bridge.getModelSpec(id);
-    setSelected(spec);
-    setTrialResult(null);
-    setTrialInputError('');
-    setCopyHint('');
-    setDraftErrorMap({});
-    setParamValues(spec.params.map((p) => defaultArgForParam(p)));
-    await loadLockedArticle(spec);
-  }, [bridge, loadLockedArticle]);
-
   useEffect(() => {
-    if (selected || models.length === 0) return;
+    if (requestedId || models.length === 0) return;
     const pick = models.find((m) => m.supported && m.id.endsWith('DecisionAndTimeLimits.art42GeneralTimeLimit'))
       || models.find((m) => m.supported)
       || models[0];
-    if (pick) void selectModel(pick.id);
-  }, [models, selected, selectModel]);
+    if (pick) setRequestedId(pick.id);
+  }, [models, requestedId]);
+
+  useLayoutEffect(() => {
+    if (!requestedId) return;
+    let active = true;
+    setSelected(null);
+    setLockedArticle(null);
+    setLockedError('');
+    setSelectionError('');
+    setDraftErrorMap({});
+    setJsonInvalid(false);
+    bridge.getModelSpec(requestedId).then((spec) => {
+      if (!active) return;
+      setSelected(spec);
+      setParamValues(spec.params.map((p) => defaultArgForParam(p)));
+    }).catch((err) => { if (active) setSelectionError(String(err)); });
+    return () => { active = false; };
+  }, [requestedId, bridge]);
+
+  useEffect(() => {
+    if (!selected) return;
+    let active = true;
+    loadLockedArticle(selected, () => active).catch((err) => {
+      if (active) setLockedError(String(err));
+    });
+    return () => { active = false; };
+  }, [selected, loadLockedArticle]);
 
   const paramSchemaErrors = useMemo(
     () => (selected ? validateParamValues(selected.params, paramValues) : []),
     [selected, paramValues],
   );
   const hasDraftErrors = Object.values(draftErrorMap).some(Boolean);
-  const hasAnyFormError = paramSchemaErrors.some(Boolean) || hasDraftErrors;
+  const hasAnyFormError = jsonInvalid || paramSchemaErrors.some(Boolean) || hasDraftErrors;
 
   const reviewInput = useMemo(() => {
-    if (!selected) return null;
+    if (!selected || trialResult?.status !== 'ok' || hasAnyFormError) return null;
     const efArr = selected.externalFactsArr && selected.externalFactsArr.length > 0
       ? selected.externalFactsArr
       : (selected.externalFacts ? selected.externalFacts.split('；').filter(Boolean) : []);
@@ -207,7 +249,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       modelResult: trialResult?.result,
       upstreamCommit,
     };
-  }, [selected, lockedArticle, paramValues, trialResult, upstreamCommit]);
+  }, [selected, lockedArticle, paramValues, trialResult, upstreamCommit, hasAnyFormError]);
 
   const reviewMarkdown = useMemo(() => (reviewInput ? buildModelReviewMarkdown(reviewInput) : ''), [reviewInput]);
   const reviewHash = useMemo(() => (reviewInput ? computeModelReviewHash(reviewInput) : ''), [reviewInput]);
@@ -219,33 +261,39 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       setTrialInputError(paramSchemaErrors.filter(Boolean).join('；') || '请先修正参数输入格式');
       return;
     }
+    const current = beginTrial();
+    beginCopy();
+    setCopyHint('');
     const args: JsonValue[] = paramValues.slice();
     setTrialResult(null);
     setTrialRunning(true);
     try {
       const r = await bridge.run(selected.id, args);
-      setTrialResult(r);
+      if (current()) setTrialResult(r);
     } catch (e) {
-      setTrialResult({ status: 'error', message: e instanceof Error ? e.message : String(e) });
+      if (current()) setTrialResult({ status: 'error', message: e instanceof Error ? e.message : String(e) });
     } finally {
-      setTrialRunning(false);
+      if (current()) setTrialRunning(false);
     }
   };
 
   const copyReviewMarkdown = async () => {
+    if (!reviewInput) return;
+    const current = beginCopy();
     setReviewMdOpen(true);
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(reviewMarkdown);
-        setCopyHint('已复制 Markdown 审阅单到剪贴板（下方也可手动复制）');
+        if (current()) setCopyHint('已复制 Markdown 审阅单到剪贴板（下方也可手动复制）');
         return;
       }
     } catch { /* fall through to manual textarea */ }
-    setCopyHint('已展开 Markdown 全文，可直接全选复制');
+    if (current()) setCopyHint('已展开 Markdown 全文，可直接全选复制');
   };
 
   const runQuote = async () => {
     if (!corpus || !resolver) return;
+    const current = beginQuote();
     setQuoteChecking(true);
     setQuoteResult(null);
     try {
@@ -258,7 +306,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
         const f = await findLockedFileByPath(item.matchedLawTitle, item.matchedLawId, item.matchedFile);
         if (f) matchedText = f.text;
       }
-      setQuoteResult({
+      if (current()) setQuoteResult({
         status: st,
         message: item.status === 'pass' ? item.message : (res.feedback[0] || item.message),
         expectedText: item.expectedTextForTarget,
@@ -266,18 +314,22 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
         matchedFile: item.matchedFile,
       });
     } catch (e) {
-      setQuoteResult({ status: 'fail', message: e instanceof Error ? e.message : String(e) });
+      if (current()) setQuoteResult({ status: 'fail', message: e instanceof Error ? e.message : String(e) });
     } finally {
-      setQuoteChecking(false);
+      if (current()) setQuoteChecking(false);
     }
   };
 
   const fillValidQuote = async () => {
+    const current = beginQuote();
+    setQuoteResult(null);
+    setQuoteChecking(false);
     if (!resolver) return;
     const reg = resolver.registry;
     const law = reg.laws.find((l) => l.lawIds.includes('cn_04_043'));
     if (law) {
       const files = await resolver.loadPackFiles(law.pack);
+      if (!current()) return;
       const f42 = files.find((f) => f.article === '42' && /第0*42条\.md$/.test(f.file));
       if (f42) {
         setQuoteCitation('《中华人民共和国行政许可法》第四十二条');
@@ -296,7 +348,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       <SearchAndGapsPanel
         bridge={bridge}
         currentModelId={selected?.id || ''}
-        onLoadModel={(id) => { void selectModel(id); }}
+        onLoadModel={setRequestedId}
       />
       <div className="page-grid">
         <section className="panel">
@@ -320,7 +372,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
           <div className="muted small" data-testid="lib-count">{lawsCountLabel}</div>
           <div className="model-list" data-testid="lib-model-list">
             {models.map((m) => (
-              <div key={m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={() => selectModel(m.id)}>
+              <div key={m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={() => setRequestedId(m.id)}>
                 <div className="row-between">
                   <strong>{m.lawTitle || m.lawId} · 第 {m.article} 条</strong>
                   <span className="row-inline">
@@ -410,7 +462,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                     <ParamValueInput
                       spec={p}
                       value={paramValues[i] !== undefined ? paramValues[i] : defaultArgForParam(p)}
-                      onChange={(next) => setParamValues((prev) => prev.map((x, j) => (j === i ? next : x)))}
+                      onChange={(next) => { setFormRevision((v) => v + 1); setJsonInvalid(false); setParamValues((prev) => prev.map((x, j) => (j === i ? next : x))); }}
                       baseTestId={`param-input-${i}`}
                       onDraftError={(hasErr) => setDraftErrorMap((prev) => ({ ...prev, [i]: hasErr }))}
                     />
@@ -418,7 +470,15 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                   </div>
                 </div>
               ))}
-              <ArgsJsonPanel args={paramValues} onApply={(next) => { setParamValues(next); setTrialInputError(''); }} />
+              <ArgsJsonPanel key={formRevision} args={paramValues}
+                onInvalid={() => setJsonInvalid(true)}
+                onApply={(next) => {
+                  setJsonInvalid(false);
+                  setDraftErrorMap({});
+                  setParamValues(next);
+                  setTrialInputError('');
+                }}
+              />
               {trialInputError && <div className="error-text" data-testid="trial-input-error">{trialInputError}</div>}
               <div className="toolbar no-print">
                 <button type="button" className="btn-primary" data-testid="run-model-trial-btn" disabled={!selected.supported || trialRunning || hasAnyFormError} onClick={runTrial}>
@@ -426,6 +486,8 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 </button>
                 <button type="button" className="btn" data-testid="fill-sample-args" onClick={() => {
                   const args = sampleArgsForParams(selected.params, 4);
+                  setFormRevision((v) => v + 1);
+                  setJsonInvalid(false);
                   setParamValues(args);
                   setDraftErrorMap({});
                   setTrialInputError('');
@@ -442,7 +504,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 </div>
               )}
 
-              <div className="model-review-card" data-testid="model-review-card">
+              {reviewInput && <div className="model-review-card" data-testid="model-review-card">
                 <h4 style={{ marginTop: 0 }}>规则试算审阅报告卡</h4>
                 <div className="mono small muted" data-testid="review-hash">reviewHash：{reviewHash}</div>
                 <div className="small" data-testid="review-law-line">
@@ -470,10 +532,10 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                   <summary className="small muted">查看 / 手动复制 Markdown 全文</summary>
                   <textarea className="code-area" rows={12} readOnly value={reviewMarkdown} data-testid="review-md-text" />
                 </details>
-              </div>
+              </div>}
             </>
           ) : (
-            <p className="muted">正在加载模型详情…</p>
+            <p className={selectionError ? 'error-text' : 'muted'}>{selectionError || '正在加载模型详情…'}</p>
           )}
         </section>
       </div>
