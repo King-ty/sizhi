@@ -67,7 +67,7 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
     case 'bool':
       return typeof v === 'boolean' ? null : err(path, '应为布尔值（是 true / 否 false）');
     case 'int': {
-      if (typeof v !== 'number' || !Number.isInteger(v)) return err(path, '应为整数');
+      if (typeof v !== 'number' || !Number.isSafeInteger(v)) return err(path, '应为安全精度范围内的整数');
       if (p.leanType !== 'Int' && v < 0) return err(path, '非负整数（Nat）不能为负');
       if (Array.isArray(p.allowedNumbers) && p.allowedNumbers.length > 0 && !p.allowedNumbers.includes(v)) {
         return err(path, `取值须属于允许范围 [${p.allowedNumbers.slice(0, 12).join(', ')}${p.allowedNumbers.length > 12 ? '…' : ''}]`);
@@ -76,7 +76,7 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
     }
     case 'option-int':
       if (v === null) return null;
-      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) return err(path, '可选非负整数应为「空值（null）」或非负整数');
+      if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) return err(path, '可选非负整数应为「空值（null）」或非负整数');
       if (Array.isArray(p.allowedNumbers) && p.allowedNumbers.length > 0 && !p.allowedNumbers.includes(v)) {
         return err(path, `取值须属于允许范围 [${p.allowedNumbers.join(', ')}]`);
       }

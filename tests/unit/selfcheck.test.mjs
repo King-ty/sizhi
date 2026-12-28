@@ -366,12 +366,13 @@ const NC_QUOTES = [{
   text: '除可以当场作出行政许可决定的外，行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定。',
 }];
 
-function ncEvidence(args) {
+function ncEvidence(args, params) {
   const excerpts = [];
   const evidence = [];
   args.forEach((val, idx) => {
     if (typeof val === 'number' && Number.isFinite(val)) {
-      const ex = `经核定登记数值为${val}元整`;
+      const suffix = { none: '', yuan: '元整', fen: '分钱', day: '日', workday: '个工作日', hour: '小时', month: '个月' };
+      const ex = `经核定登记数值为${val}${suffix[params[idx].unit] ?? ''}`;
       excerpts.push(ex);
       evidence.push({ argIndex: idx, excerpt: ex, materialId: NC_MAT_ID });
     } else {
@@ -388,7 +389,7 @@ function hasNegNumber(args) {
 }
 
 function ncBuildReq(m, args, rResult, extract) {
-  const { text, evidence } = ncEvidence(args);
+  const { text, evidence } = ncEvidence(args, m.params);
   const triVal = extractClaimTriValue(rResult, extract);
   const claim = {
     id: 'c1', modelId: m.id, args,

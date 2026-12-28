@@ -4,9 +4,9 @@ import { validateParamValues } from '../bridge/schema-validate.ts';
 import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
-import { extractNumbersFromText } from '../verify/numbers.ts';
+import { matchNumber, type NumberMatch } from '../verify/numbers.ts';
 import { runQuoteChecks } from '../verify/quote-check.ts';
-import { normWs } from '../verify/text.ts';
+import { normWs, findNormalizedSpan } from '../verify/text.ts';
 import type { QuoteInput } from '../verify/types.ts';
 import { formatDiagnosticText } from './diagnostic.ts';
 import { canonicalJson, sha256Hex } from './sha256.ts';
@@ -406,7 +406,7 @@ export async function runSelfCheck(
       }
 
       const mats = req.caseMaterials || [];
-      let bestPass: { excerpt: string; materialId: string } | null = null;
+      let bestPass: { excerpt: string; materialId: string; numeric?: NumberMatch } | null = null;
       const failReasons: string[] = [];
       const failHelps: string[] = [];
 
@@ -434,15 +434,16 @@ export async function runSelfCheck(
           failHelps.push('excerpt 必须是卷宗原文连续片段（不可凭记忆改写）；确实没有原话依据时请把参数标为 undetermined / null。');
           continue;
         }
-        if (typeof val === 'number' && Number.isFinite(val)) {
-          const nums = extractNumbersFromText(ev.excerpt);
-          if (!nums.includes(val)) {
-            failReasons.push(`数值参数值为 ${val}，但摘录中的数字为 [${nums.join(', ')}]（含中文数字解析），二者不一致`);
-            failHelps.push(`请摘录直接写明该数值 ${val} 的卷宗句子（注意单位换算，如万元与元的差异）；若原话并未写明该数，请把参数标为未知。`);
-            continue;
-          }
+        const span = findNormalizedSpan(hit.text, ne)!;
+        const result = typeof val === 'number'
+          ? matchNumber(hit.text, val, pSpec?.unit ?? (pSpec?.kind === 'fin' ? 'none' : undefined), span.start, span.end)
+          : undefined;
+        if (result && !result.ok) {
+          failReasons.push(result.reason);
+          failHelps.push(`请摘录完整数值与单位，按模型单位精确填写 ${val}。不确定时请标为未知。`);
+          continue;
         }
-        bestPass = { excerpt: ev.excerpt, materialId: hit.id };
+        bestPass = { excerpt: ev.excerpt, materialId: hit.id, ...(result ? { numeric: result.match } : {}) };
         break;
       }
 
@@ -451,10 +452,10 @@ export async function runSelfCheck(
           code: 'evidence-anchor',
           title: '卷宗证据锚点核对',
           target,
-          actual: { excerpt: bestPass.excerpt, materialId: bestPass.materialId, value: val },
+          actual: { ...bestPass, value: val },
           expected: '卷宗逐字命中且数值匹配',
           ok: true,
-          reason: `证据原话在卷宗材料 ${bestPass.materialId} 中逐字命中${typeof val === 'number' ? `，且数值 ${val} 与摘录数字一致` : ''}`,
+          reason: `证据原话在卷宗材料 ${bestPass.materialId} 中逐字命中${bestPass.numeric ? `，${bestPass.numeric.conversion}（原文位置 ${bestPass.numeric.start}–${bestPass.numeric.end}）` : ''}`,
           help: '该项已通过，无需修改。',
         });
       } else {
