@@ -13,11 +13,10 @@ function shortId(id: string): string {
 
 function formatFactLine(f: KeyFactItem, kind: 'critical' | 'irrelevant'): string {
   const loc = `${f.claimId} 参数#${f.argIndex + 1}（${f.paramName}，${shortId(f.modelId)}）`;
-  const src = f.materialId ? `出处 ${f.materialId}` : '出处见所附材料';
-  if (kind === 'critical') {
-    return `  - [关键前提] ${loc} 当前值=${fmtVal(f.value)}（改未知后结论变为 ${String(f.variantConclusion ?? '执行异常')}）；原话：「${f.excerpt}」（${src}）`;
-  }
-  return `  - [无需核对] ${loc} 当前值=${fmtVal(f.value)}（改为未知后结论不变，无需人核）${f.excerpt ? `；参考原话：「${f.excerpt}」` : ''}`;
+  const sources = f.evidence.map(ev =>
+    `原话「${ev.excerpt}」（出处 ${ev.materialId} [${ev.start}, ${ev.end})）`).join('，');
+  const effect = kind === 'critical' ? `改未知后结论变为 ${String(f.variantConclusion)}` : '改为未知后结论不变';
+  return `  - [${f.label}] ${loc} 当前值=${fmtVal(f.value)}（${effect}） ${sources}`;
 }
 
 export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnostic'> | SelfCheckReport): string {

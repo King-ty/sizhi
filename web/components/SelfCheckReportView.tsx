@@ -68,7 +68,9 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
               {report.keyFacts.critical.map((f, i) => (
                 <div key={`c-${i}`} className="fact-item fact-critical" data-testid="keyfact-critical" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
                   <strong>关键前提</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}）当前值 <code>{JSON.stringify(f.value)}</code>，改未知后结论变为 <code>{String(f.variantConclusion)}</code>
-                  <div className="muted small">原话：「{f.excerpt}」{f.materialId ? `（出处：${f.materialId}）` : ''}</div>
+                  {f.evidence.map(ev => <div className="muted small" key={ev.evidenceIndex}>
+                    原话「{ev.excerpt}」（出处 {ev.materialId} [{ev.start}, {ev.end})）
+                  </div>)}
                 </div>
               ))}
               <h3 className="note-title">note: 无需核对的事实（改未知后结论仍不变）</h3>
@@ -76,6 +78,9 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
               {report.keyFacts.irrelevant.map((f, i) => (
                 <div key={`i-${i}`} className="fact-item fact-irrelevant" data-testid="keyfact-irrelevant" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
                   <strong>无需核对</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}）当前值 <code>{JSON.stringify(f.value)}</code> —— 改为未知后结论不变
+                  {f.evidence.map(ev => <div className="muted small" key={ev.evidenceIndex}>
+                    原话「{ev.excerpt}」（出处 {ev.materialId} [{ev.start}, {ev.end})）
+                  </div>)}
                 </div>
               ))}
             </div>

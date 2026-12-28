@@ -237,3 +237,23 @@ test('修复语料后主动重试，保留草稿并成功自证', async ({ page 
   await expect(page.getByTestId('manual-report-root')).toHaveAttribute('data-overall', 'pass');
   expect(reads).toBe(2);
 });
+
+test('手动报告逐条显示已核实来源，混入假摘录后打回并移除关键前提', async ({ page }) => {
+  await page.goto('/');
+  const field = page.getByTestId('manual-json-input');
+  const report = page.getByTestId('manual-report-root');
+  const request = JSON.parse(await field.inputValue());
+  const excerpt = '复核表另行核定了三十五个工作日';
+  request.caseMaterials.push({ id: 'second-record', text: excerpt + '。' });
+  request.claims[0].evidence.push({ argIndex: 0, excerpt });
+  await field.fill(JSON.stringify(request));
+  await page.getByTestId('manual-run-btn').click();
+  await expect(report).toHaveAttribute('data-overall', 'pass');
+  await expect(report.getByTestId('keyfact-critical').filter({ hasText: 'second-record' })).toContainText(excerpt);
+  request.claims[0].evidence.push({ argIndex: 0, excerpt: '此份卷宗从未提及这条记录' });
+  await field.fill(JSON.stringify(request));
+  await page.getByTestId('manual-run-btn').click();
+  await expect(report).toHaveAttribute('data-overall', 'rejected');
+  await expect(report).toContainText('evidence[3]');
+  await expect(report.getByTestId('keyfact-critical')).toHaveCount(0);
+});
