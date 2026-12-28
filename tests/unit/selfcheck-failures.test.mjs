@@ -6,7 +6,11 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { getNodeRuntimeDeps } from '../../cli/node-runtime.mjs';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createVerifierMcpServer } from '../../cli/mcp-server.mjs';
+import { LocalFsSource } from '../../adapters/node-resource-sources.ts';
+import { IndexModelBridge } from '../../lib/bridge/index-model-bridge.ts';
+import { createNodeRuntime, getNodeRuntimeDeps } from '../../cli/node-runtime.mjs';
 import { startSizhiServe } from '../../cli/serve.mjs';
 import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
 import { SelfCheckFailure } from '../../lib/selfcheck/failure.ts';
@@ -106,4 +110,83 @@ test('同一缺包环境下 HTTP 先识别错误输入，执行故障返回 503�
     await client.close();
     await server.close();
   }
+});
+
+test('登记表故障隔离至核验，同一 MCP 会话与 HTTP 服务修复后恢复，独立试算保留未核验标记', async (t) => {
+  const { dir } = isolatedResources(t);
+  const registry = path.join(dir, 'model-data/corpus-registry.json');
+  fs.renameSync(registry, registry + '.held');
+  const { modelId, args } = request.claims[0];
+  const bridgeOpts = { resourcesDir: dir, offline: true };
+  const server = await startSizhiServe({ port: 0, root, bridgeOpts, sessionFile: path.join(dir, 'session.json') });
+  const headers = { Authorization: 'Bearer ' + server.token, 'Content-Type': 'application/json' };
+  const mcp = createVerifierMcpServer('wasm', { root, bridgeOpts });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'recovery-test', version: '1.0.0' });
+  const post = (path, body) => fetch(server.url + '/api/' + path, { method: 'POST', headers, body: JSON.stringify(body) });
+  const call = (name, data) => client.callTool({ name, arguments: data });
+  try {
+    await mcp.connect(a);
+    await client.connect(b);
+    assert.equal((await call('legal_selfcheck', { request })).isError, true);
+    assert.equal((await post('selfcheck', request)).status, 503);
+    for (const endpoint of ['health', 'models?query=' + modelId, 'spec?modelId=' + modelId]) {
+      const r = await fetch(server.url + '/api/' + endpoint, { headers });
+      assert.equal(r.status, 200);
+      assert.ok(await r.json());
+    }
+    for (const [name, data] of [['legal_list_models', { query: modelId }], ['legal_get_model_spec', { modelId }]]) {
+      assert.ok(!(await call(name, data)).isError);
+    }
+    const httpRun = await (await post('run', { modelId, args })).json();
+    const mcpRun = JSON.parse((await call('legal_run_model', { modelId, args })).content[0].text).run;
+    assert.equal(httpRun.result, 'established');
+    assert.equal(httpRun.sourceVerification, 'not-checked');
+    assert.deepEqual(httpRun, mcpRun);
+    for (const argv of [['list', modelId], ['spec', modelId], ['run', modelId, JSON.stringify(args)]]) {
+      const out = spawnSync(process.execPath, ['cli/sizhi.mjs', ...argv, '--offline', '--compact'], {
+        cwd: root, encoding: 'utf8', env: { ...process.env, SIZHI_RESOURCES_DIR: dir },
+      });
+      assert.equal(out.status, 0, out.stderr);
+      assert.ok(JSON.parse(out.stdout));
+    }
+    fs.renameSync(registry + '.held', registry);
+    const httpReport = await (await post('selfcheck', request)).json();
+    assert.equal(httpReport.overall, 'pass');
+    const result = await call('legal_selfcheck', { request });
+    assert.ok(!result.isError);
+    assert.equal(JSON.parse(result.content[0].text).reportHash, httpReport.reportHash);
+  } finally {
+    await client.close();
+    await mcp.close();
+    await server.close();
+  }
+});
+
+test('并发共享进行中的读取，失败后只重读失败资源，目录与 ID 映射也可恢复', async t => {
+  const { dir } = isolatedResources(t);
+  const count = new Map();
+  const source = new LocalFsSource(dir);
+  const readJson = source.readJson.bind(source);
+  const broken = new Set(['model-data/corpus-registry.json', 'model-data/models-index.json']);
+  source.readJson = async file => {
+    count.set(file, 1 + (count.get(file) || 0));
+    if (broken.has(file)) throw new Error('故障注入');
+    return readJson(file);
+  };
+  const runtime = createNodeRuntime('wasm', root, { resources: source });
+  const index = new IndexModelBridge({ source });
+  const getSpec = () => index.getModelSpec(request.claims[0].modelId);
+  await assert.rejects(getSpec);
+  const outcomes = await Promise.allSettled(Array.from({ length: 10 }, runtime.getDeps));
+  assert.ok(outcomes.every(r => r.status === 'rejected'));
+  assert.equal(count.get('model-data/corpus-registry.json'), 1);
+  assert.equal(count.get('model-data/corpus-bundle.json'), 1);
+  broken.clear();
+  const [, spec, runtimeDeps] = await Promise.all([index.listModels(), getSpec(), runtime.getDeps()]);
+  assert.equal(spec.id, request.claims[0].modelId);
+  assert.ok(runtimeDeps.corpusResolver);
+  assert.equal(count.get('model-data/corpus-registry.json'), 2);
+  assert.equal(count.get('model-data/corpus-bundle.json'), 1);
+  assert.equal(count.get('model-data/models-index.json'), 2);
 });

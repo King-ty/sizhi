@@ -213,3 +213,27 @@ test('模型库：含 fn-expr JSON 公式参数的可算模型可在页面填入
   await page.getByTestId('run-model-trial-btn').click();
   await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 90_000 });
 });
+
+test('修复语料后主动重试，保留草稿并成功自证', async ({ page }) => {
+  let broken = true;
+  let reads = 0;
+  await page.route('**/corpus-registry.json', route => {
+    reads++;
+    return broken ? route.fulfill({ status: 503, body: '' }) : route.continue();
+  });
+  await page.goto('/');
+  const retry = page.getByTestId('retry-corpus');
+  await expect(retry).toBeVisible();
+  await expect(page.getByTestId('manual-run-btn')).toBeDisabled();
+  const draft = page.getByTestId('manual-json-input');
+  const value = await draft.inputValue() + '  ';
+  await draft.fill(value);
+  expect(reads).toBe(1);
+  broken = false;
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(draft).toHaveValue(value);
+  await page.getByTestId('manual-run-btn').click();
+  await expect(page.getByTestId('manual-report-root')).toHaveAttribute('data-overall', 'pass');
+  expect(reads).toBe(2);
+});

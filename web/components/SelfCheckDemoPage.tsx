@@ -5,9 +5,7 @@ import { SelfCheckFailure } from '../../lib/selfcheck/failure.ts';
 import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
 import type { DemoStory } from '../../lib/selfcheck/story-types.ts';
-import type { CorpusBundle } from '../../lib/verify/types.ts';
-import type { CorpusPackResolver } from '../../lib/verify/citation.ts';
-import { getWebCorpusResolver, loadWebCorpusBundle } from '../corpus-loader.ts';
+import { useWebCorpus } from '../corpus-loader.ts';
 import { makeWebLogicEvalFn } from '../wasm-loader.ts';
 import { SelfCheckReportView } from './SelfCheckReportView.tsx';
 import { SELF_CHECK_STORIES } from '../selfcheck-demos.ts';
@@ -46,8 +44,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
   const [playing, setPlaying] = useState(false);
   const [playDone, setPlayDone] = useState(false);
 
-  const [corpus, setCorpus] = useState<CorpusBundle | null>(null);
-  const [resolver, setResolver] = useState<CorpusPackResolver | null>(null);
+  const { corpus, resolver, corpusError, retryCorpus } = useWebCorpus();
   const [manualJson, setManualJson] = useState(() => JSON.stringify((SELF_CHECK_STORIES[0]?.manualPassBundle ?? {}), null, 2));
   const [manualReport, setManualReport] = useState<SelfCheckReport | null>(null);
   const [manualLoading, setManualLoading] = useState(false);
@@ -55,14 +52,6 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
 
   const cacheRef = useRef(new Map<string, SelfCheckReport>());
   const tokenRef = useRef(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([loadWebCorpusBundle(), getWebCorpusResolver()])
-      .then(([b, r]) => { if (!cancelled) { setCorpus(b); setResolver(r); } })
-      .catch((e) => { if (!cancelled) setRunError(String(e)); });
-    return () => { cancelled = true; };
-  }, []);
 
   const runForBundle = useCallback(async (key: string, bundle: unknown): Promise<SelfCheckReport> => {
     if (cacheRef.current.has(key)) return cacheRef.current.get(key)!;
@@ -226,6 +215,10 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
 
   return (
     <div data-testid="selfcheck-demo-page">
+      {corpusError && <div className="warn-banner" role="alert">
+        锁定语料未就绪，法源核验尚未完成。可继续查看模型和独立试算。
+        <button className="btn" type="button" data-testid="retry-corpus" onClick={retryCorpus}>重新读取语料</button>
+      </div>}
       <section className="panel" style={{ marginBottom: 16 }}>
         <div className="row-between">
           <h2>Agent 自证演示：先拿证据自证，再给准确回答</h2>
@@ -267,7 +260,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
         <div className="toolbar">
           <button type="button" className="btn" data-testid="demo-prev-btn" disabled={step === 1 || playing} onClick={() => { tokenRef.current += 1; setStep((s) => Math.max(1, s - 1)); }}>上一步</button>
           <button type="button" className="btn btn-primary" data-testid="demo-next-btn" disabled={step === 5 || playing || reportLoading} onClick={() => { tokenRef.current += 1; setStep((s) => Math.min(5, s + 1)); }}>下一步</button>
-          <button type="button" className="btn" data-testid="demo-play-btn" disabled={playing || !wasmReady} onClick={handlePlayAll}>{playing ? '一键播放中…' : '一键播放 5 步'}</button>
+          <button type="button" className="btn" data-testid="demo-play-btn" disabled={playing || !wasmReady || !corpus || !resolver} onClick={handlePlayAll}>{playing ? '一键播放中…' : '一键播放 5 步'}</button>
           {playDone && <span className="ok-text" data-testid="demo-play-done" data-story-kind={story.kind}>一键播放完成（已到第 5 步）</span>}
           {!wasmReady && <span className="muted small">等待本地 WASM 模型模块加载完成后即可实算演示…</span>}
         </div>
@@ -370,7 +363,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
         <div className="toolbar">
           <button type="button" className="btn" data-testid="manual-fill-pass" onClick={() => { setManualJson(JSON.stringify(story.manualPassBundle, null, 2)); setManualReport(null); setManualErr(''); }}>填入验证通过样例</button>
           <button type="button" className="btn" data-testid="manual-fill-reject" onClick={() => { setManualJson(JSON.stringify(story.manualRejectBundle, null, 2)); setManualReport(null); setManualErr(''); }}>填入打回重写样例</button>
-          <button type="button" className="btn-primary btn" data-testid="manual-run-btn" disabled={manualLoading || !wasmReady} onClick={handleManualRun}>
+          <button type="button" className="btn-primary btn" data-testid="manual-run-btn" disabled={manualLoading || !wasmReady || !corpus || !resolver} onClick={handleManualRun}>
             {manualLoading ? '正在真算核验…' : '开始自证'}
           </button>
           {!wasmReady && <span className="muted small">（WASM 加载中，稍候可点）</span>}

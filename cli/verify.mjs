@@ -105,7 +105,7 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
   };
 
   if (cmd === 'list') {
-    const deps = await getNodeRuntimeDeps('wasm', ROOT, bridgeOpts);
+    const deps = { bridge: await getNodeBridge('wasm', ROOT, bridgeOpts) };
     const list = await listModelsUseCase(deps, { text: rest.join(' ') || undefined, includeUnsupported: flags.all });
     outStream.write(compactJson(list) + '\n');
     return 0;
@@ -113,7 +113,7 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
 
   if (cmd === 'spec') {
     if (!rest[0]) throw new Error('spec 命令需要 <modelId>');
-    const deps = await getNodeRuntimeDeps('wasm', ROOT, bridgeOpts);
+    const deps = { bridge: await getNodeBridge('wasm', ROOT, bridgeOpts) };
     const spec = await getModelSpecUseCase(deps, rest[0]);
     outStream.write(compactJson({ ...spec, paramFormatHint: PARAM_FORMAT_HINT }) + '\n');
     return 0;

@@ -1,3 +1,4 @@
+import { sharedLoad } from '../lib/bridge/shared-load.ts';
 // Shared Node runtime for CLI, MCP server and local HTTP server.
 // Default model runs use shared WasmModelBridge over ResourceSource; metadata uses IndexModelBridge
 // (models-index.json + spec-packs only, never fat manifest/catalog/precompute files).
@@ -142,7 +143,8 @@ async function materializeMjsLocalPath(resources, mjsRelPath, root) {
   return out;
 }
 
-const wasmBridgeCache = new Map();
+const wasmBridgesBySource = new WeakMap();
+const keyedWasmBridges = new Map();
 const httpSourceCache = new Map();
 const localFsSourceCache = new Map();
 let bundledGlueRegistry = null;
@@ -205,7 +207,8 @@ export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
 
 export function getNodeWasmBridge(root = REPO_ROOT, opts = {}) {
   const resources = resolveNodeResourceSource(root, opts);
-  const key = opts.cacheKey || `${path.resolve(root)}::${resources.name}`;
+  const wasmBridgeCache = opts.cacheKey ? keyedWasmBridges : wasmBridgesBySource;
+  const key = opts.cacheKey || resources;
   if (!opts.bypassCache && wasmBridgeCache.has(key)) return Promise.resolve(wasmBridgeCache.get(key));
   const promise = (async () => {
     const indexBridge = opts.indexBridge || new IndexModelBridge({ source: resources, dataBase: 'model-data' });
@@ -224,19 +227,35 @@ export function getNodeWasmBridge(root = REPO_ROOT, opts = {}) {
       },
     });
   })();
-  if (!opts.bypassCache) wasmBridgeCache.set(key, promise);
+  if (!opts.bypassCache) {
+    wasmBridgeCache.set(key, promise);
+    promise.catch(() => { if (wasmBridgeCache.get(key) === promise) wasmBridgeCache.delete(key); });
+  }
   return promise;
 }
 
-export async function getNodeRuntimeDeps(engine = 'wasm', root = REPO_ROOT, opts = {}) {
-  const resources = engine === 'wasm' ? resolveNodeResourceSource(root, opts) : null;
-  const bridge = await getNodeBridge(engine, root, engine === 'wasm' ? { ...opts, resources } : {});
-  const logicEval = getNodeLogicEval(engine, root, engine === 'wasm' ? { ...opts, resources } : {});
-  const corpus = resources ? await loadCorpusBundleFromSource(resources, 'model-data') : loadCorpusBundle(root);
-  const corpusResolver = resources
-    ? await createCorpusResolverFromSource(resources, 'model-data')
-    : loadNodeCorpusResolver(root);
-  return { bridge, logicEval, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit };
+// A long-lived host keeps one set of independent loaders per resource source.
+// Constructing the bridge reads neither the model index nor any WASM bytes.
+export function createNodeRuntime(engine = 'wasm', root = REPO_ROOT, opts = {}) {
+  const source = sharedLoad(() => resolveNodeResourceSource(root, opts));
+  const options = sharedLoad(async () => engine === 'wasm' ? { ...opts, resources: await source() } : {});
+  const getModels = sharedLoad(async () => ({ bridge: await getNodeBridge(engine, root, await options()) }));
+  const getBundle = sharedLoad(async () => engine === 'wasm'
+    ? loadCorpusBundleFromSource(await source()) : loadCorpusBundle(root));
+  const getResolver = sharedLoad(async () => engine === 'wasm'
+    ? createCorpusResolverFromSource(await source()) : loadNodeCorpusResolver(root));
+  const getQuotes = sharedLoad(async () => {
+    const [{ bridge }, corpus, corpusResolver] = await Promise.all([getModels(), getBundle(), getResolver()]);
+    return { bridge, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit };
+  });
+  const getDeps = sharedLoad(async () => ({
+    ...await getQuotes(), logicEval: getNodeLogicEval(engine, root, await options()),
+  }));
+  return { getModels, getQuotes, getDeps };
+}
+
+export function getNodeRuntimeDeps(engine = 'wasm', root = REPO_ROOT, opts = {}) {
+  return createNodeRuntime(engine, root, opts).getDeps();
 }
 
 const nativeBridgeCache = new Map();

@@ -14,7 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createVerifierMcpServer } from './mcp-server.mjs';
-import { getNodeRuntimeDeps, resolveNodeResourceSource, REPO_ROOT } from './node-runtime.mjs';
+import { sharedLoad } from '../lib/bridge/shared-load.ts';
+import { createNodeRuntime, resolveNodeResourceSource, REPO_ROOT } from './node-runtime.mjs';
 import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
 import {
   getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase, verifyQuoteUseCase,
@@ -103,44 +104,23 @@ export async function startSizhiServe(opts = {}) {
   const resourcesDir = opts.resourcesDir
     ? path.resolve(opts.resourcesDir)
     : (fs.existsSync(path.join(exeResourcesDir, 'model-data', 'models-index.json')) ? exeResourcesDir : null);
-  let resourceSourcePromise = null;
-  const getResourceSource = () => {
-    if (!resourceSourcePromise) {
-      resourceSourcePromise = Promise.resolve(resolveNodeResourceSource(root, {
-        ...opts.bridgeOpts,
-        ...(resourcesDir ? { resourcesDir } : {}),
-      }));
-    }
-    return resourceSourcePromise;
-  };
+  const bridgeOpts = { ...opts.bridgeOpts, ...(resourcesDir ? { resourcesDir } : {}) };
+  const getResourceSource = sharedLoad(() => resolveNodeResourceSource(root, bridgeOpts));
   const isForbiddenDataFile = (r) => {
     const base = path.basename(r);
     return base === 'manifest.json' || base === 'catalog.json' || base === 'summary.json'
       || base === 'verification-vectors.json' || base.startsWith('precompute-');
   };
 
-  let searchGraphRtPromise = null;
-  const getSearchGraphRt = () => {
-    if (!searchGraphRtPromise) {
-      searchGraphRtPromise = Promise.resolve(getResourceSource()).then((resources) => createSearchGraphRuntime({
-        root,
-        resources,
-        bridgeOpts: opts.bridgeOpts || {},
-        ...(opts.installDir ? { installDir: opts.installDir } : {}),
-      }));
-    }
-    return searchGraphRtPromise;
-  };
+  const getSearchGraphRt = sharedLoad(async () => createSearchGraphRuntime({
+    root, resources: await getResourceSource(), bridgeOpts, installDir: opts.installDir,
+  }));
 
   const token = opts.token || process.env.SIZHI_SERVE_TOKEN || crypto.randomBytes(24).toString('hex');
-  const getDeps = opts.getDeps || (() => {
-    let p = getDeps._cache;
-    if (!p) {
-      p = getNodeRuntimeDeps('wasm', root, opts.bridgeOpts || {});
-      getDeps._cache = p;
-    }
-    return p;
-  });
+  const runtime = createNodeRuntime('wasm', root, bridgeOpts);
+  const getModels = opts.getModels || opts.getDeps || runtime.getModels;
+  const getQuotes = opts.getQuotes || opts.getDeps || runtime.getQuotes;
+  const getDeps = opts.getDeps || runtime.getDeps;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -165,7 +145,7 @@ export async function startSizhiServe(opts = {}) {
           }
         }
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-        const mcpServer = createVerifierMcpServer('wasm', { root, getDeps, getSearchGraphRuntime: getSearchGraphRt });
+        const mcpServer = createVerifierMcpServer('wasm', { root, getDeps, getModels, getSearchGraphRuntime: getSearchGraphRt });
         res.on('close', () => {
           Promise.resolve(transport.close()).catch(() => {});
           Promise.resolve(mcpServer.close()).catch(() => {});
@@ -198,13 +178,13 @@ export async function startSizhiServe(opts = {}) {
           return;
         }
         if (pathname === '/api/health' && method === 'GET') {
-          const deps = await getDeps();
-          sendJson(res, 200, { ok: true, upstreamCommit: deps.upstreamCommit || deps.corpus.upstreamCommit, tokenRequired: true });
+          const deps = await getModels();
+          sendJson(res, 200, { ok: true, upstreamCommit: deps.upstreamCommit || await deps.bridge.getUpstreamCommit(), tokenRequired: true });
           return;
         }
         if (pathname === '/api/models' && method === 'GET') {
           const params = parseInput(httpListSchema, query);
-          const list = await listModelsUseCase(await getDeps(), {
+          const list = await listModelsUseCase(await getModels(), {
             text: params.query ?? params.text, lawId: params.lawId, includeUnsupported: params.includeUnsupported,
           });
           sendJson(res, 200, { total: list.length, models: list });
@@ -212,17 +192,17 @@ export async function startSizhiServe(opts = {}) {
         }
         if (pathname === '/api/spec' && method === 'GET') {
           const { modelId } = parseInput(specSchema, query);
-          sendJson(res, 200, await getModelSpecUseCase(await getDeps(), modelId));
+          sendJson(res, 200, await getModelSpecUseCase(await getModels(), modelId));
           return;
         }
         if (pathname === '/api/run' && method === 'POST') {
           const { modelId, args } = parseInput(runSchema, await readJson(req));
-          sendJson(res, 200, await runModelUseCase(await getDeps(), modelId, args));
+          sendJson(res, 200, await runModelUseCase(await getModels(), modelId, args));
           return;
         }
         if (pathname === '/api/quotes/verify' && method === 'POST') {
           const body = parseInput(quotesSchema, await readJson(req));
-          sendJson(res, 200, await verifyQuoteUseCase(await getDeps(), Array.isArray(body) ? body : body.quotes));
+          sendJson(res, 200, await verifyQuoteUseCase(await getQuotes(), Array.isArray(body) ? body : body.quotes));
           return;
         }
         if (pathname === '/api/search' && (method === 'GET' || method === 'POST')) {

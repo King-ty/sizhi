@@ -1,3 +1,4 @@
+import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
 // Shared Node runtime assembly for search (scan / sqlite-fts5) and law graph gap checking.
 // Used by CLI (search/gaps), MCP tools (legal_search / legal_check_gaps) and serve HTTP API.
@@ -22,36 +23,11 @@ export function createSearchGraphRuntime(opts = {}) {
   const bridgeOpts = opts.bridgeOpts || {};
   const resources = opts.resources || resolveNodeResourceSource(root, bridgeOpts);
   const indexBridge = getNodeIndexBridge(root, resources);
-  let scanEnginePromise = null;
-  let graphEnginePromise = null;
-  let lawBasisIndexPromise = null;
   const runtimeCacheKey = `${resources.name}::${opts.installDir || ''}`;
-
-  const getLawBasisIndexSafe = () => {
-    if (!lawBasisIndexPromise) {
-      lawBasisIndexPromise = loadLawBasisPack({ resources }).catch(() => null);
-    }
-    return lawBasisIndexPromise;
-  };
-
-  const getScanEngine = () => {
-    if (!scanEnginePromise) {
-      scanEnginePromise = (async () => {
-        const packs = await loadSearchTextPacks({ resources });
-        return new ScanSearchEngine(packs);
-      })();
-      scanEnginePromise.catch(() => { scanEnginePromise = null; });
-    }
-    return scanEnginePromise;
-  };
-
-  const getGraphEngine = () => {
-    if (!graphEnginePromise) {
-      graphEnginePromise = createShardedLawGraphEngine({ resources, sha256HexFn: sha256Hex });
-      graphEnginePromise.catch(() => { graphEnginePromise = null; });
-    }
-    return graphEnginePromise;
-  };
+  const getLawBasis = sharedLoad(() => loadLawBasisPack({ resources }));
+  const getLawBasisIndexSafe = () => getLawBasis().catch(() => null);
+  const getScanEngine = sharedLoad(async () => new ScanSearchEngine(await loadSearchTextPacks({ resources })));
+  const getGraphEngine = sharedLoad(() => createShardedLawGraphEngine({ resources, sha256HexFn: sha256Hex }));
 
   const resolveSqliteResourceSource = () => {
     const explicitDir = opts.installDir || process.env.SIZHI_SEARCH_SQLITE_DIR || '';

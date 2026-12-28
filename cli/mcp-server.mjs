@@ -4,6 +4,7 @@
 
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import path from 'node:path';
+import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -11,7 +12,7 @@ import {
   listSchema, specSchema, runSchema, selfcheckSchema, searchSchema, gapsSchema, searchInput, gapsInput,
 } from '../adapters/request-schema.ts';
 import { runModelUseCase, selfCheckUseCase } from '../lib/app/usecases.ts';
-import { getNodeRuntimeDeps, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
+import { createNodeRuntime, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
 import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
 
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
@@ -36,30 +37,15 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
   const modelEngine = engine === 'native' ? 'native' : 'wasm';
   const root = opts.root || REPO_ROOT;
   const bridgeOpts = opts.bridgeOpts || {};
-  let cachedSearchGraphRtPromise = null;
-  const ensureSearchGraphRt = () => {
-    if (opts.getSearchGraphRuntime) return Promise.resolve(opts.getSearchGraphRuntime());
-    if (!cachedSearchGraphRtPromise) {
-      try {
-        cachedSearchGraphRtPromise = Promise.resolve(createSearchGraphRuntime({
-          root,
-          bridgeOpts: opts.searchBridgeOpts || bridgeOpts,
-          ...(opts.installDir ? { installDir: opts.installDir } : {}),
-          ...(opts.resources ? { resources: opts.resources } : {}),
-        }));
-      } catch (e) {
-        cachedSearchGraphRtPromise = Promise.reject(e);
-        cachedSearchGraphRtPromise.catch(() => { cachedSearchGraphRtPromise = null; });
-      }
-    }
-    return cachedSearchGraphRtPromise;
-  };
-  let cachedDepsPromise = null;
-  const ensureDeps = () => {
-    if (opts.getDeps) return opts.getDeps();
-    if (!cachedDepsPromise) cachedDepsPromise = getNodeRuntimeDeps(modelEngine, root, bridgeOpts);
-    return cachedDepsPromise;
-  };
+  const ensureSearchGraphRt = opts.getSearchGraphRuntime || sharedLoad(() => createSearchGraphRuntime({
+    root,
+    bridgeOpts: opts.searchBridgeOpts || bridgeOpts,
+    installDir: opts.installDir,
+    resources: opts.resources,
+  }));
+  const runtime = createNodeRuntime(modelEngine, root, opts.resources ? { ...bridgeOpts, resources: opts.resources } : bridgeOpts);
+  const ensureDeps = opts.getDeps || runtime.getDeps;
+  const ensureModels = opts.getModels || opts.getDeps || runtime.getModels;
 
   const server = new McpServer({
     name: opts.name || 'sizhi-legal-verifier',
@@ -73,7 +59,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     annotations: READ_ONLY_ANNOTATIONS,
   }, async ({ query, limit, includeUnsupported }) => {
     try {
-      const deps = await ensureDeps();
+      const deps = await ensureModels();
       const all = await deps.bridge.listModels({ text: query, includeUnsupported: Boolean(includeUnsupported) });
       const cap = limit || 50;
       const slice = all.slice(0, cap);
@@ -109,7 +95,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     annotations: READ_ONLY_ANNOTATIONS,
   }, async ({ modelId }) => {
     try {
-      const deps = await ensureDeps();
+      const deps = await ensureModels();
       const spec = await deps.bridge.getModelSpec(modelId);
       return textResult({ ...spec, paramFormatHint: PARAM_FORMAT_HINT });
     } catch (e) {
@@ -119,12 +105,12 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
 
   server.registerTool('legal_run_model', {
     title: '原版模型真值计算',
-    description: '用原版 Lean 编译模型（本地 WASM 模块）真实计算给定参数下的输出。不执行自然语言，不做主观法律推理。若结果非单一三值（如结构体），可在自证 logic 的 var 节点用 extract 指定三值字段。',
+    description: '用原版 Lean 编译模型（本地 WASM 模块）真实计算给定参数下的输出。独立试算未核验锁定法源。若结果非单一三值（如结构体），可在自证 logic 的 var 节点用 extract 指定三值字段。',
     inputSchema: runSchema,
     annotations: READ_ONLY_ANNOTATIONS,
   }, async ({ modelId, args }) => {
     try {
-      const deps = await ensureDeps();
+      const deps = await ensureModels();
       const r = await runModelUseCase(deps, modelId, args);
       let specInfo;
       try {

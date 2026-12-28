@@ -5,11 +5,9 @@ import { defaultArgForParam, sampleArgsForParams } from '../../lib/bridge/param-
 import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
 import { buildModelReviewMarkdown, computeModelReviewHash, triToZhLabel } from '../../lib/selfcheck/review-export.ts';
 import { ParamValueInput } from './ParamValueInput.tsx';
-import type { CorpusBundle } from '../../lib/verify/types.ts';
-import type { CorpusPackResolver } from '../../lib/verify/citation.ts';
 import { articleMatchesFile, parseArticleNumber, resolveLawInRegistry } from '../../lib/verify/citation.ts';
 import { runQuoteChecks } from '../../lib/verify/quote-check.ts';
-import { getWebCorpusResolver, loadWebCorpusBundle } from '../corpus-loader.ts';
+import { useWebCorpus } from '../corpus-loader.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
 import { SearchAndGapsPanel } from './SearchAndGapsPanel.tsx';
 
@@ -80,20 +78,11 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
   const [copyHint, setCopyHint] = useState('');
   const [upstreamCommit, setUpstreamCommit] = useState('');
 
-  const [corpus, setCorpus] = useState<CorpusBundle | null>(null);
-  const [resolver, setResolver] = useState<CorpusPackResolver | null>(null);
+  const { corpus, resolver, corpusError, retryCorpus } = useWebCorpus();
   const [quoteCitation, setQuoteCitation] = useState('《中华人民共和国行政许可法》第四十二条');
   const [quoteText, setQuoteText] = useState('');
   const [quoteChecking, setQuoteChecking] = useState(false);
   const [quoteResult, setQuoteResult] = useState<{ status: 'pass' | 'fail'; message: string; expectedText?: string; matchedText?: string; matchedFile?: string } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([loadWebCorpusBundle(), getWebCorpusResolver()])
-      .then(([b, r]) => { if (!cancelled) { setCorpus(b); setResolver(r); } })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -345,6 +334,10 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
 
   return (
     <div data-testid="library-page">
+      {corpusError && <div className="warn-banner" role="alert">
+        锁定语料未就绪，法源核验尚未完成。可继续查看模型和独立试算。
+        <button className="btn" type="button" data-testid="retry-corpus" onClick={retryCorpus}>重新读取语料</button>
+      </div>}
       <SearchAndGapsPanel
         bridge={bridge}
         currentModelId={selected?.id || ''}
@@ -404,7 +397,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                   <pre className="law-quote pre-wrap" data-testid="locked-article-text">{lockedArticle.text.trim()}</pre>
                 </div>
               ) : (
-                <p className="muted small" data-testid="locked-article-missing">{lockedError || '正在读取锁定条文原文…'}</p>
+                <p className="muted small" data-testid="locked-article-missing">{lockedError || (corpusError ? '锁定原文未加载' : '正在读取锁定条文原文…')}</p>
               )}
 
               <h4>模型自带 quote（仅作参考，不冒充锁定原文）</h4>
@@ -498,6 +491,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
               </div>
               {trialResult && (
                 <div className={`manual-out ${trialResult.status === 'ok' ? '' : 'error-text'}`} data-testid="trial-result" data-status={trialResult.status}>
+                  {trialResult.status === 'ok' && <div className="muted small">本次仅试算模型，未核验法源。</div>}
                   {trialResult.status === 'ok'
                     ? `模型实算输出：${JSON.stringify(trialResult.result)}${typeof trialResult.result === 'string' ? `（${triToZhLabel(trialResult.result)}）` : ''}`
                     : `本次未算出：${trialResult.message || trialResult.status}`}
