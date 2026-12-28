@@ -75,6 +75,9 @@ export interface CachedHttpSourceOptions {
   cacheDir: string;
   offline?: boolean;
   fetchFn?: FetchLike;
+  permit?: (file: string) => Promise<void>;
+  verify?: (file: string, data: Uint8Array) => void;
+  memoryOnly?: boolean;
   loadHashes?: () => Promise<Record<string, string>>;
   hashes?: Record<string, string>;
   name?: string;
@@ -86,6 +89,9 @@ export class CachedHttpSource implements ResourceSource {
   readonly cacheDir: string;
   readonly offline: boolean;
   private readonly fetchFn?: FetchLike;
+  private readonly permit?: CachedHttpSourceOptions['permit'];
+  private readonly verify?: CachedHttpSourceOptions['verify'];
+  private readonly memory?: Map<string, Uint8Array>;
   private readonly loadHashesFn?: () => Promise<Record<string, string>>;
   private hashesMap: Record<string, string>;
   private hashesLoaded: boolean;
@@ -96,6 +102,9 @@ export class CachedHttpSource implements ResourceSource {
     this.offline = Boolean(opts.offline);
     this.name = opts.name || `http-cache:${opts.baseUrl}${this.offline ? ':offline' : ''}`;
     this.fetchFn = opts.fetchFn;
+    this.permit = opts.permit;
+    this.verify = opts.verify;
+    if (opts.memoryOnly) this.memory = new Map();
     this.loadHashesFn = opts.loadHashes;
     this.hashesMap = { ...opts.hashes };
     this.hashesLoaded = Boolean(opts.hashes);
@@ -136,9 +145,15 @@ export class CachedHttpSource implements ResourceSource {
   async readBytes(relPath: string): Promise<Uint8Array> {
     const norm = normalizeRelPath(relPath);
     const { dataPath, metaPath } = this.cachePaths(norm);
-    const cached = this.readCachedVerified(norm);
-    if (cached) return cached;
-    if (this.offline) {
+    const cached = this.memory ? this.memory.get(norm) : this.readCachedVerified(norm);
+    if (cached) {
+      try {
+        this.verify?.(norm, cached);
+        return cached;
+      } catch { /* A cached file matching its own metadata may still be the wrong version. */ }
+    }
+    if (this.permit) await this.permit(norm);
+    else if (this.offline) {
       throw new Error(`离线模式（--offline）下本地缓存未命中：${norm}。请先在联网环境运行一次拉取，或导入全量离线包后再试。`);
     }
 
@@ -147,7 +162,7 @@ export class CachedHttpSource implements ResourceSource {
     if (!doFetch) throw new Error('当前环境没有可用 fetch，无法按需拉取资源');
     let res: Awaited<ReturnType<FetchLike>>;
     try {
-      res = await doFetch(url);
+      res = await doFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
     } catch (e) {
       throw new Error(`按需拉取资源网络异常 ${norm}：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -159,11 +174,17 @@ export class CachedHttpSource implements ResourceSource {
       throw new Error(`资源 SHA-256 校验失败（fail-closed，拒绝使用与缓存）：${norm}，期望 ${expectedSha}，实际 ${actualSha}`);
     }
 
+    this.verify?.(norm, bytes);
+    if (this.memory) {
+      if (this.memory.size >= 48) this.memory.delete(this.memory.keys().next().value as string);
+      this.memory.set(norm, bytes);
+      return bytes;
+    }
     fs.mkdirSync(path.dirname(dataPath), { recursive: true });
-    const tmpData = `${dataPath}.tmp-${process.pid}-${Date.now()}`;
+    const tmpData = `${dataPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
     fs.writeFileSync(tmpData, bytes);
     fs.renameSync(tmpData, dataPath);
-    const tmpMeta = `${metaPath}.tmp-${process.pid}-${Date.now()}`;
+    const tmpMeta = `${metaPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
     fs.writeFileSync(tmpMeta, JSON.stringify({ url, sha256: actualSha, size: bytes.byteLength, savedAt: new Date().toISOString() }), 'utf8');
     fs.renameSync(tmpMeta, metaPath);
     return bytes;

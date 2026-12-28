@@ -101,7 +101,7 @@ export class IndexModelBridge implements ModelBridge {
       return parseModelsIndex(await this.source.readJson(this.dataPath('models-index.json')));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      throw new Error(`加载 models-index.json 失败（请检查运行索引或全量离线包）：${msg}`);
+      throw new Error(`加载 models-index.json 失败（请检查运行索引或离线包）：${msg}`, { cause: e });
     }
   });
 

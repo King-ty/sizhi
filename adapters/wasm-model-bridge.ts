@@ -1,3 +1,4 @@
+import { pendingDownload } from '../lib/resources/network.ts';
 import type { LogicEvalFn } from '../lib/bridge/logic-eval.ts';
 import { makeWasmLogicEvalFn } from '../lib/bridge/logic-eval.ts';
 import type { ModelBridge, ModelSpec, ModelSummary, JsonValue, RunResult } from '../lib/bridge/types.ts';
@@ -153,6 +154,7 @@ export class WasmModelBridge implements ModelBridge {
       const mod = await this.getPackModule(pi);
       return parseWasmRunOutput(callModelOnModule(mod, modelId, JSON.stringify(args)));
     } catch (e) {
+      if (pendingDownload(e)) throw e;
       return {
         status: 'error',
         message: e instanceof Error ? e.message : String(e),

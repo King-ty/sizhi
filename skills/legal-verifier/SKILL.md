@@ -7,6 +7,14 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 你（调用方 Agent）负责理解自然语言案情、把中文事实翻译成模型参数、选择逻辑连接并决定如何向用户表达。司直**不做自然语言断案、不猜关键词**，只做确定性的机器核验：原版 Lean 模型真算、纯 Lean 三值公式代入求值、锁定全语料逐字核对、卷宗原话证据锚点与通过后参数消元。
 
+## 需要联网授权时
+
+默认 `online` 先用本机有效文件，缺少所需程序资源才获取。`sizhi config set network offline` 持久设置先询问，`--offline` 只覆盖本次启动。调用方不要擅自更改该设置。
+
+收到 `authorization_required` 或 HTTP 428 时，本次核验尚无结论。向用户说明 `request.component`、`request.file`、`purpose`、`source`、字节数（未知须说明）以及下载范围。没有明确许可时不得授权。可选择只同意当前文件，或明确授权本次任务按需补齐同源基础资源（总量按需，不含扩展）。只向资源端发送资源路径，绝不上传案卷、查询或核验内容。
+
+仅在得到同意后，原参数重试原工具一次。单文件用 `resume.downloadGrant`，任务范围用 `taskScope.downloadGrant`，作为 MCP 参数 `downloadGrant` 或 HTTP 头 `X-Sizhi-Resource-Grant`。CLI 加上对应的 `cli` 两个参数。不要将授权保存在配置、后续对话或 Skill。若用户拒绝、返回 `download_declined` 或中断，则停止依赖该文件的操作，说明仍可使用已具备的资源，绝不能把等待或拒绝写成核验打回。
+
 ## 一、铁律（必须遵守）
 
 1. **先自证再答复，硬指标不过不能当通过**：结论报告 `overall` 只有 `"pass"`（验证通过）和 `"rejected"`（打回重写），没有中间模糊态。`rejected` 时严禁把该结论当作「已核验无误」发给用户。

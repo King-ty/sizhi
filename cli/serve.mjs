@@ -5,6 +5,8 @@ import {
   emptySchema, gapsInput, httpListSchema, parseInput, queryInput, quotesSchema, RequestInputError,
   runSchema, searchInput, selfcheckSchema, specSchema,
 } from '../adapters/request-schema.ts';
+import { accessFailure, withAccess } from '../adapters/node-network.ts';
+import { pendingDownload } from '../lib/resources/network.ts';
 import { UnknownModelError } from '../lib/bridge/index-model-bridge.ts';
 import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import { ModelInputError } from '../lib/bridge/schema-validate.ts';
@@ -40,6 +42,12 @@ const MIME = {
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
 function sendJson(res, status, obj, extraHeaders = {}) {
+  const pending = accessFailure();
+  if (pending) {
+    status = 428;
+    obj = pending.toJSON();
+    extraHeaders['Cache-Control'] = 'no-store';
+  }
   const body = JSON.stringify(obj);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...extraHeaders });
   res.end(body);
@@ -128,7 +136,12 @@ export async function startSizhiServe(opts = {}) {
   const getQuotes = opts.getQuotes || opts.getDeps || runtime.getQuotes;
   const getDeps = opts.getDeps || runtime.getDeps;
 
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer((req, res) => {
+    const grant = req.headers['x-sizhi-resource-grant'];
+    const extensions = req.headers['x-sizhi-selected-extension'] === 'sqlite' ? ['sqlite'] : [];
+    return withAccess({ grant, extensions }, () => handleRequest(req, res));
+  });
+  const handleRequest = async (req, res) => {
     try {
       const urlObj = new URL(req.url || '/', `http://${host}:${port}`);
       const pathname = decodeURIComponent(urlObj.pathname);
@@ -178,6 +191,8 @@ export async function startSizhiServe(opts = {}) {
             // rejected 也是正常核验结论（HTTP 200 + overall=rejected），格式错误才 400
             sendJson(res, 200, report);
           } catch (e) {
+            const pending = pendingDownload(e);
+            if (pending) return sendJson(res, 428, pending.toJSON());
             if (!(e instanceof SelfCheckFailure)) throw e;
             sendJson(res, e.stage === 'input' ? 400 : 503, e.toJSON());
           }
@@ -248,11 +263,7 @@ export async function startSizhiServe(opts = {}) {
       }
       const tryCandidates = [];
       const distFull = path.resolve(distDir, rel);
-      if (!(resourceRoute && resourcesDir) && (distFull === distDir || distFull.startsWith(distDir + path.sep))) tryCandidates.push(distFull);
-      if (resourcesDir && resourceRoute) {
-        const resFull = path.resolve(resourcesDir, rel);
-        if (resFull.startsWith(resourcesDir + path.sep)) tryCandidates.unshift(resFull);
-      }
+      if (!resourceRoute && distFull.startsWith(distDir + path.sep)) tryCandidates.push(distFull);
       let filePath = tryCandidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
       if (!filePath && !path.extname(rel) && hasWebIndex) {
         const idx = path.join(distDir, 'index.html');
@@ -270,6 +281,8 @@ export async function startSizhiServe(opts = {}) {
           res.writeHead(200, { 'Content-Type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
           res.end(Buffer.from(bytes));
         } catch (e) {
+          const pending = pendingDownload(e) ?? accessFailure();
+          if (pending) return sendJson(res, 428, pending.toJSON(), { 'Cache-Control': 'no-store' });
           res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end(`模型运行资源暂不可得（未缓存且无法从资源源读取）：${rel}（${e instanceof Error ? e.message : String(e)}）`);
         }
@@ -285,12 +298,14 @@ export async function startSizhiServe(opts = {}) {
       return;
     } catch (e) {
       if (!res.headersSent) {
+        const pending = pendingDownload(e) ?? accessFailure();
+        if (pending) return sendJson(res, 428, pending.toJSON(), { 'Cache-Control': 'no-store' });
         sendJson(res, e instanceof RequestInputError || e instanceof ModelInputError || e instanceof UnknownModelError ? 400 : 500, { ok: false, error: e instanceof Error ? e.message : String(e) });
       } else {
         try { res.end(); } catch { /* ignore */ }
       }
     }
-  });
+  };
 
   await new Promise((resolve, reject) => {
     const onErr = (e) => reject(e);
@@ -339,8 +354,7 @@ export async function runServeCli(argv) {
     else if (a === '--dist-dir') opts.distDir = argv[++i];
     else if (a === '--resources-dir') {
       resourcesDir = argv[++i];
-      const { LocalFsSource } = await import('../adapters/node-resource-sources.ts');
-      opts.bridgeOpts = { resources: new LocalFsSource(path.resolve(resourcesDir)) };
+      opts.bridgeOpts = { ...opts.bridgeOpts, resourcesDir: path.resolve(resourcesDir) };
     } else if (a === '--base-url') {
       opts.bridgeOpts = { ...opts.bridgeOpts, baseUrl: argv[++i] };
     } else if (a === '--offline') {

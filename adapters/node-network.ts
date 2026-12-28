@@ -1,0 +1,115 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { createInterface } from 'node:readline/promises';
+import { stdin, stderr } from 'node:process';
+import { describeDownload, DownloadPending, type DownloadPrompt, type DownloadRequest, type NetworkMode } from '../lib/resources/network.ts';
+import { type Extension, extensions } from '../lib/resources/manifest.ts';
+
+export interface Preferences {
+  network: NetworkMode;
+}
+export function preferenceFile() {
+  const dir = process.env.SIZHI_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME ||
+    (process.platform === 'win32' ? process.env.APPDATA : undefined) || path.join(os.homedir(), '.config'), 'sizhi');
+  return path.resolve(dir, 'preferences.json');
+}
+
+export function readPreferences(): Preferences {
+  const file = preferenceFile();
+  if (!fs.existsSync(file)) return { network: 'online' };
+  try {
+    const preferences = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!['online', 'offline'].includes(preferences?.network)) throw new Error();
+    return preferences;
+  } catch { throw new Error('无法确认本机联网策略，请检查 sizhi 配置。未联网。'); }
+}
+
+export function setNetworkMode(network: NetworkMode) {
+  if (!['online', 'offline'].includes(network)) throw new Error('network 只支持 online 和 offline。');
+  const file = preferenceFile();
+  const next = { ...readPreferences(), network };
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${randomUUID()}`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(next) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+  } finally { fs.rmSync(temp, { force: true }); }
+  return next;
+}
+
+export function isOffline(once?: boolean) {
+  return Boolean(once || process.env.SIZHI_OFFLINE === '1' || readPreferences().network === 'offline');
+}
+
+interface Access {
+  grant?: string;
+  prompt?: DownloadPrompt;
+  extensions?: readonly Extension[];
+  pending?: DownloadPending;
+  taskGrant?: string;
+  waiting?: Promise<void>;
+  decisions: Map<string, Promise<boolean>>;
+}
+const context = new AsyncLocalStorage<Access>();
+
+export function withAccess<T>(options: Pick<Access, 'grant' | 'prompt' | 'extensions'>, action: () => T): T {
+  return context.run({ ...options, decisions: new Map() }, action);
+}
+
+export function accessFailure() { return context.getStore()?.pending; }
+
+export async function authorizeResource(req: DownloadRequest, offline: boolean, prompt?: DownloadPrompt) {
+  const scope = context.getStore();
+  if (extensions.includes(req.component as Extension) && !scope?.extensions?.includes(req.component as Extension)) {
+    throw new Error(`未安装 ${req.component} 组件，请先明确选择并安装。`);
+  }
+  if (!offline) return;
+  if (scope?.pending) throw scope.pending;
+  const allowed = () => scope?.grant === req.grant || Boolean(req.taskGrant && (req.taskGrant === scope?.grant || req.taskGrant === scope?.taskGrant));
+  if (allowed()) return;
+  const ask = prompt ?? scope?.prompt;
+  const request = async () => {
+    await scope?.waiting;
+    if (scope?.pending) throw scope.pending;
+    if (allowed()) return true;
+    const result = await ask?.(req);
+    if (result === 'task' && req.taskGrant && scope) scope.taskGrant = req.taskGrant;
+    if (result === true || (result === 'task' && req.taskGrant)) return true;
+    const pending = new DownloadPending(req, Boolean(ask));
+    if (scope) scope.pending = pending;
+    throw pending;
+  };
+  let answer = scope?.decisions.get(req.grant);
+  if (!answer) {
+    answer = request();
+    if (scope) {
+      scope.decisions.set(req.grant, answer);
+      scope.waiting = answer.then(() => undefined, () => undefined);
+    }
+  }
+  await answer;
+}
+
+export function terminalPrompt(): DownloadPrompt | undefined {
+  if (!stdin.isTTY || !stderr.isTTY) return undefined;
+  return async (req) => {
+    const rl = createInterface({ input: stdin, output: stderr });
+    try {
+      const choice = req.taskGrant ? 'a 本次任务所需的同源基础资源（总量按需，不含扩展） ' : '';
+      const answer = (await rl.question(`${describeDownload(req)}\ny 仅此文件 ${choice}N 取消 [N] `)).trim();
+      if (req.taskGrant && /^a$/i.test(answer)) return 'task';
+      return /^(?:y|yes|是|同意)$/i.test(answer);
+    } catch { return false; } finally { rl.close(); }
+  };
+}
+
+export function parseGrant(args: string[]) {
+  const i = args.indexOf('--allow-resource');
+  if (i === -1) return { args };
+  const grant = args[i + 1];
+  if (!/^[0-9a-f]{64}$/.test(grant) || i !== args.lastIndexOf('--allow-resource')) throw new Error('需要一份有效的单次资源授权。');
+  return { args: [...args.slice(0, i), ...args.slice(i + 2)], grant };
+}

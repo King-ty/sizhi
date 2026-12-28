@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Unified `sizhi` entry: --version | mcp | install | uninstall | search | gaps | search-engine | serve | selfcheck(list/spec/run...).
 
+import { accessFailure, parseGrant, readPreferences, setNetworkMode, terminalPrompt, withAccess } from '../adapters/node-network.ts';
+import { pendingDownload } from '../lib/resources/network.ts';
 import { buildInfo, currentRelease } from './build-info.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -36,6 +38,33 @@ export async function runSizhiMain(argv = process.argv.slice(2)) {
     return 0;
   }
 
+  const { args, grant } = parseGrant(argv);
+  if (args[0] === '--offline' && args.length > 1) args.push(args.shift());
+  if (args[0] === 'config') {
+    if (args.length === 1 || (args.length === 2 && args[1] === 'get')) {
+      process.stdout.write(JSON.stringify(readPreferences()) + '\n');
+    } else if (args.length === 4 && args[1] === 'set' && args[2] === 'network') {
+      process.stdout.write(JSON.stringify(setNetworkMode(args[3])) + '\n');
+    } else throw new Error('请使用 sizhi config get 或 sizhi config set network online|offline。');
+    return 0;
+  }
+  if (args[0] === 'mcp' || args[0] === 'serve') {
+    if (grant) throw new Error('长驻服务只接受单次工具调用或单个 HTTP 请求的授权。');
+    return dispatch(args);
+  }
+  const extensions = args[0] === 'search-engine' && args[1] === 'install' ? ['sqlite'] : [];
+  return withAccess({ grant, extensions, prompt: args.includes('--stdin') ? undefined : terminalPrompt() }, async () => {
+    try { return await dispatch(args); }
+    catch (e) {
+      const pending = pendingDownload(e) ?? accessFailure();
+      if (!pending) throw e;
+      process.stderr.write(JSON.stringify(pending.toJSON()) + '\n');
+      return 2;
+    }
+  });
+}
+
+async function dispatch(argv) {
   const cmd = argv[0];
   const sub = argv.slice(1);
   if (cmd === 'mcp') {
