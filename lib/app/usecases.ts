@@ -1,10 +1,11 @@
 // L3 use-case orchestration layer (pure TypeScript: depends only on L2 ports and pure functions).
 // No node:*, no fetch, no DOM, no web/ imports.
 
-import type { JsonValue, ModelBridge, ModelSpec, ModelSummary, RunResult } from '../bridge/types.ts';
+import type { ModelBridge, ModelSpec, ModelSummary, RunResult } from '../bridge/types.ts';
 import type { LogicEvalFn } from '../bridge/logic-eval.ts';
 import type { CorpusBundle, QuoteInput } from '../verify/types.ts';
 import type { CorpusPackResolver } from '../verify/citation.ts';
+import { positionalArgs } from '../bridge/model-arguments.ts';
 import { checkModelArgs } from '../bridge/schema-validate.ts';
 import { runQuoteChecks } from '../verify/quote-check.ts';
 import { runSelfCheck } from '../selfcheck/engine.ts';
@@ -39,11 +40,12 @@ export function getModelSpecUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: 
 }
 
 export async function runModelUseCase(
-  deps: Pick<RuntimeDeps, 'bridge'>, modelId: string, args: JsonValue[],
+  deps: Pick<RuntimeDeps, 'bridge'>, modelId: string, input: unknown,
 ): Promise<RunResult & { sourceVerification: 'not-checked'; sourceNote: string }> {
   if (!modelId || typeof modelId !== 'string') throw new Error('modelId 必须为非空字符串');
-  if (!Array.isArray(args)) throw new Error('args 必须为 JSON 数组');
-  checkModelArgs((await deps.bridge.getModelSpec(modelId)).params, args);
+  const { params } = await deps.bridge.getModelSpec(modelId);
+  const args = positionalArgs(params, input);
+  checkModelArgs(params, args);
   return {
     ...await deps.bridge.run(modelId, args),
     sourceVerification: 'not-checked',

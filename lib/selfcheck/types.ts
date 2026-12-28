@@ -41,6 +41,8 @@ export interface KeyFactItem {
   article?: string;
   argIndex: number;
   paramName: string;
+  originalName?: string;
+  originalType?: string;
   value: JsonValue;
   unknownValue: JsonValue;
   variantConclusion?: string | null;

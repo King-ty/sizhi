@@ -90,7 +90,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
 
   server.registerTool('legal_get_model_spec', {
     title: '读取模型参数签名与法源详情',
-    description: `返回单个模型的完整参数列表（参数位置 index、name（通常为 p0/p1）、类型 kind、typeLabel/leanType、单位 unit、结构体字段 fields（含字段名）与 Option/List/Tuple 子项）、返回类型 result（含 triField 提示）、quote 与 quoteVerbatim（false 表示模型自带引文非逐字原文，给用户展示原文时应以全语料核对器查到的原文为准），以及上游模型原文说明：conclusion 结论口径、externalFacts/externalFactsArr 需外部认定的事实（数组与拼接文本）、assumptions 建模约定数组、scopeNote 适用范围。理解参数含义时结合这些完整原文、参数类型/单位与字段名判断，不做逐参数片段硬贴。${PARAM_FORMAT_HINT}`,
+    description: `返回单个模型的完整参数列表（参数位置 index、兼容名 name（p0/p1）、Lean 原名 originalName、原类型 originalType、原名状态 nameStatus、类型 kind、typeLabel/leanType、单位 unit、结构体字段 fields（含字段名）与 Option/List/Tuple 子项）、返回类型 result（含 triField 提示）、quote 与 quoteVerbatim（false 表示模型自带引文非逐字原文，给用户展示原文时应以全语料核对器查到的原文为准），以及上游模型原文说明：conclusion 结论口径、externalFacts/externalFactsArr 需外部认定的事实（数组与拼接文本）、assumptions 建模约定数组、scopeNote 适用范围。理解参数含义时结合这些完整原文、参数类型/单位与字段名判断，不做逐参数片段硬贴。${PARAM_FORMAT_HINT}`,
     inputSchema: specSchema,
     annotations: READ_ONLY_ANNOTATIONS,
   }, async ({ modelId }) => {

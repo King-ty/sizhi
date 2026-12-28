@@ -22,7 +22,8 @@ export const specSchema = exact({ modelId: nonempty.describe('模型完整 ID，
 
 export const runSchema = exact({
   modelId: nonempty,
-  args: z.array(z.unknown()).describe('参数 JSON 数组，顺序与 legal_get_model_spec 的 params 一致'),
+  args: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
+    .describe('按 params 顺序的位置数组，或仅在全部 nameStatus 为 original 时按 originalName 填写的对象'),
 });
 
 export const selfcheckSchema = exact({

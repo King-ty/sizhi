@@ -2,6 +2,8 @@
 // Agent-friendly CLI for model lookup, model execution and selfcheck (论据自证).
 // Exit codes: 0 = pass (验证通过); 1 = rejected (打回重写); 2 = bad request / runtime error.
 
+import { parseExactJson } from '../lib/bridge/model-arguments.ts';
+import { ModelInputError } from '../lib/bridge/schema-validate.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
 import { unknownField } from '../lib/bridge/field-names.ts';
@@ -20,7 +22,7 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   --stdin                                                               从标准输入读取论据包 JSON
   list [关键词] [--all] [--compact]                                     列出可算上游模型（--all 含暂不可算目录项）
   spec <modelId> [--compact]                                            查看模型参数签名、引文核验标记与口径说明
-  run <modelId> <argsJson数组> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
+  run <modelId> <argsJson数组或具名对象> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
   --offline                                                             仅使用本地缓存（配合 CachedHttpSource 缓存目录，不访问网络）
   --base-url <url>                                                      从指定公网/静态资源基地址按需拉取 WASM/参数分包并缓存（默认 https://king-ty.github.io/sizhi/）
   --cache-dir <dir>                                                     指定 HTTP 资源缓存目录
@@ -120,9 +122,8 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
   }
 
   if (cmd === 'run') {
-    if (!rest[0] || rest[1] === undefined) throw new Error('run 命令需要 <modelId> <argsJson数组>');
-    const args = JSON.parse(rest[1]);
-    if (!Array.isArray(args)) throw new Error('run 的第二个参数必须是 JSON 数组');
+    if (!rest[0] || rest[1] === undefined) throw new Error('run 命令需要 <modelId> <argsJson数组或具名对象>');
+    const args = parseExactJson(rest[1]);
     const bridge = await getNodeBridge(flags.engine, ROOT, flags.engine === 'wasm' ? bridgeOpts : {});
     const r = await runModelUseCase({ bridge }, rest[0], args);
     outStream.write(compactJson(r) + '\n');
@@ -136,9 +137,9 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
 
   let parsed;
   try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    const issue = new SelfCheckFailure('input', 'request', [], new Error('自证输入不是合法 JSON'));
+    parsed = parseExactJson(rawText);
+  } catch (err) {
+    const issue = new SelfCheckFailure('input', 'request', [], err instanceof ModelInputError ? err : new Error('自证输入不是合法 JSON'));
     (opts.stderr || process.stderr).write(JSON.stringify(issue) + '\n');
     return 2;
   }

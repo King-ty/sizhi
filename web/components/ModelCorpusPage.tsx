@@ -1,3 +1,4 @@
+import { namingIssue, parseExactJson, positionalArgs } from '../../lib/bridge/model-arguments.ts';
 import { useRunGuard } from '../useRunGuard.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ModelSummary } from '../../lib/bridge/types.ts';
@@ -23,25 +24,25 @@ interface LockedFileInfo {
   canonicalTitle: string;
 }
 
-function ArgsJsonPanel({ args, onApply, onInvalid }: {
+function ArgsJsonPanel({ args, params, onApply, onInvalid }: {
   args: JsonValue[];
+  params: ModelSpec['params'];
   onApply: (next: JsonValue[]) => void;
   onInvalid: () => void;
 }) {
   const [errText, setErrText] = useState('');
   return (
     <details className="no-print" data-testid="trial-json-details" style={{ marginTop: 8 }}>
-      <summary className="small muted">JSON 模式查看 / 编辑整组参数（点开后可直接改 JSON 数组）</summary>
+      <summary className="small muted">JSON 模式查看 / 编辑整组参数</summary>
+      <p className="muted small" data-testid="trial-names-help">{namingIssue(params) ||
+        `可使用数组或具名对象。请使用原名 ${params.map(p => p.originalName).join('、')}。`}</p>
       <textarea className="code-area" rows={4} defaultValue={JSON.stringify(args)}
         data-testid="trial-args-json"
         onChange={(e) => {
           try {
-            const parsed: unknown = JSON.parse(e.target.value);
-            if (!Array.isArray(parsed) || parsed.length !== args.length) {
-              throw new Error(`需要恰好 ${args.length} 个参数组成的数组`);
-            }
+            const values = positionalArgs(params, parseExactJson(e.target.value));
             setErrText('');
-            onApply(parsed as JsonValue[]);
+            onApply(values);
           } catch (err) {
             onInvalid();
             setErrText(`参数 JSON 错误：${err instanceof Error ? err.message : String(err)}`);
@@ -228,6 +229,8 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       assumptions: selected.assumptions || [],
       params: selected.params.map((p, i) => ({
         name: p.name,
+        originalName: p.originalName,
+        originalType: p.originalType,
         typeLabel: p.typeLabel,
         kind: p.kind,
         unit: p.unit,
@@ -439,7 +442,12 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
               {selected.params.map((p, i) => (
                 <div className="form-param-row" key={i} data-testid={`param-row-${i}`}>
                   <label style={{ minWidth: 260 }}>
-                    参数 {i + 1}（<code>{p.name}</code>）：<code>{p.typeLabel}</code>
+                    参数 {i + 1}（<code>{p.name}</code>）<code>{p.typeLabel}</code>
+                    {(p.originalName || p.originalType) && (
+                      <div className="small" data-testid={`original-param-${i}`}>
+                        Lean 原始签名 <code>{p.originalName || '_'} : {p.originalType ?? p.leanType ?? p.typeLabel}</code>
+                      </div>
+                    )}
                     <span className="muted small">（{p.kind}{p.unit && p.unit !== 'none' ? `，单位 ${unitToZh(p.unit)}` : ''}）</span>
                     {p.kind === 'enum' && p.values && (
                       <div className="muted small" data-testid={`param-enum-hint-${i}`}>可选枚举字符串：{p.values.join(' / ')}</div>
@@ -463,7 +471,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                   </div>
                 </div>
               ))}
-              <ArgsJsonPanel key={formRevision} args={paramValues}
+              <ArgsJsonPanel key={formRevision} args={paramValues} params={selected.params}
                 onInvalid={() => setJsonInvalid(true)}
                 onApply={(next) => {
                   setJsonInvalid(false);

@@ -51,6 +51,10 @@ export interface ParamFieldSpec {
 
 export interface ParamSpec extends ParamFieldSpec {
   index: number;
+  /** Verbatim Lean binder metadata when the source signature maps one-to-one. */
+  originalName?: string;
+  originalType?: string;
+  nameStatus?: 'original' | 'duplicate' | 'unavailable' | 'anonymous';
 }
 
 export type ResultKind =

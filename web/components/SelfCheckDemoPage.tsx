@@ -1,6 +1,7 @@
 import { useRunGuard } from '../useRunGuard.ts';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
+import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { SelfCheckFailure } from '../../lib/selfcheck/failure.ts';
 import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
@@ -188,7 +189,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
     }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(manualJson);
+      parsed = parseExactJson(manualJson);
     } catch (e) {
       setManualErr(`JSON 格式错误：${e instanceof Error ? e.message : String(e)}`);
       return;
