@@ -52,14 +52,29 @@ export interface KeyFactItem {
   value: JsonValue;
   unknownValue: JsonValue;
   variantConclusion?: string | null;
-  label: '无需核对' | '关键前提';
+  label: '单独缺失不影响结论' | '关键前提' | '无需核对';
+  factId?: string;
   evidence: VerifiedEvidence[];
   reason: string;
   excerpt: string;
   materialId?: string;
 }
 
+export interface FactPosition { claimId: string; argIndex: number }
+export interface JointElimination {
+  groups: { id: string; refs: FactPosition[] }[];
+  excluded: (FactPosition & { reason: 'already-unknown' | 'unsupported' })[];
+  attempts: { unknown: string[]; conclusion: string; unchanged: boolean }[];
+  alternatives: { retain: string[]; omit: string[] }[];
+  requireOneOf: string[][];
+  jointBudget: number;
+  totalSets: number | null;
+  untestedSets: number | null;
+  stop: 'complete' | 'budget' | 'no-eligible';
+}
+
 export interface SelfCheckKeyFacts {
+  joint?: JointElimination;
   irrelevant: KeyFactItem[];
   critical: KeyFactItem[];
 }
@@ -119,6 +134,8 @@ export interface SelfCheckReport {
 export interface SelfCheckDeps {
   bridge: ModelBridge;
   logicEval: LogicEvalFn;
+  /** Additional joint probes after all eligible single facts. */
+  jointBudget?: number;
   corpus: CorpusBundle;
   corpusResolver?: CorpusPackResolver;
   upstreamCommit?: string;

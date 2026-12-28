@@ -5,6 +5,7 @@ import { validateParamValues } from '../bridge/schema-validate.ts';
 import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
+import { eliminateFacts } from './elimination.ts';
 import { checkEvidence } from './evidence.ts';
 import { checkLegalSources } from './sources.ts';
 import type { QuoteInput } from '../verify/types.ts';
@@ -119,12 +120,6 @@ export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
     quotes,
     caseMaterials,
   };
-}
-
-function unknownValueForKind(kind: string | undefined): { can: boolean; value: JsonValue } {
-  if (kind === 'tri') return { can: true, value: 'undetermined' };
-  if (kind === 'option-int' || kind === 'option') return { can: true, value: null };
-  return { can: false, value: null };
 }
 
 const corpusHashCache = new WeakMap<object, string>();
@@ -297,57 +292,10 @@ export async function runSelfCheck(
   const failedCount = checks.filter((c) => !c.ok).length;
   const passedCount = checks.length - failedCount;
   const overall: SelfCheckReport['overall'] = failedCount === 0 ? 'pass' : 'rejected';
-  const keyFacts: SelfCheckReport['keyFacts'] = { irrelevant: [], critical: [] };
-
-  // 通过后自动消元：逐个可把玩的参数改为未知，重跑原版模型与 Lean 连接公式。
-  if (overall === 'pass' && computedConclusion !== null) {
-    for (const c of req.claims) {
-      const spec = specs.get(c.modelId)!;
-      for (let argIndex = 0; argIndex < c.args.length; argIndex += 1) {
-        const pSpec = spec?.params[argIndex];
-        const origVal = c.args[argIndex];
-        if (origVal === null || origVal === 'undetermined') continue;
-        const unk = unknownValueForKind(pSpec?.kind || (isTriStr(origVal) ? 'tri' : origVal === null ? 'option-int' : undefined));
-        if (!unk.can) continue;
-
-        const newArgs = c.args.map((v, i) => (i === argIndex ? unk.value : v));
-        const result = await runs.model(c.modelId, newArgs, 'model', 'elimination');
-        const variantC = await runs.logic(req.logic, { ...actualResults, [c.id]: result }, 'elimination');
-
-        const unchanged = variantC === computedConclusion;
-        const evidence = verified.get(c.id)![argIndex];
-        const [ev] = evidence;
-        const base = {
-          claimId: c.id,
-          modelId: c.modelId,
-          lawTitle: spec?.lawTitle,
-          article: spec?.article,
-          argIndex,
-          paramName: pSpec?.name || `参数${argIndex + 1}`,
-          ...(pSpec?.originalName ? { originalName: pSpec.originalName, originalType: pSpec.originalType } : {}),
-          value: origVal,
-          unknownValue: unk.value,
-          evidence,
-          excerpt: ev?.excerpt || '',
-          ...(ev?.materialId ? { materialId: ev.materialId } : {}),
-        };
-        if (unchanged) {
-          keyFacts.irrelevant.push({
-            ...base,
-            label: '无需核对',
-            reason: `把该参数改为未知（${JSON.stringify(unk.value)}）后，原版模型真值代入连接公式结论仍为 ${computedConclusion}，不影响结论成立`,
-          });
-        } else {
-          keyFacts.critical.push({
-            ...base,
-            label: '关键前提',
-            variantConclusion: variantC,
-            reason: `把该参数改为未知后，结论由 ${computedConclusion} 变为 ${variantC}；该事实是结论成立的关键前提，须人工核对原话`,
-          });
-        }
-      }
-    }
-  }
+  const keyFacts: SelfCheckReport['keyFacts'] = overall === 'pass' && computedConclusion !== null && plan.ok
+    ? await eliminateFacts({ req, specs, verified, actualResults, computedConclusion, runs,
+      orGroups: plan.alternativeGroups, jointBudget: deps.jointBudget })
+    : { irrelevant: [], critical: [] };
 
   const upstreamCommit = deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown';
   const corpusContentHash = computeCorpusContentHash(deps.corpus);
@@ -363,6 +311,7 @@ export async function runSelfCheck(
       caseMaterials: req.caseMaterials,
     },
     sourceChecks: sourceChecks.map(({ origin, quoteIndex, modelIds, actual }) => ({ origin, quoteIndex, modelIds, actual })),
+    jointElimination: keyFacts.joint,
     modelOutputs: reproducibility.modelOutputs,
     overall,
     computedConclusion,

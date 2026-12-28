@@ -216,7 +216,7 @@ async function main() {
       cand.claims[0].expectedResult = rr.result;
       const rep = await runSelfCheck(cand, deps);
       if (rep.overall === 'pass' && rep.keyFacts.irrelevant.length >= 1 && rep.keyFacts.critical.length >= 1) {
-        // Build step-4 bundle: try turning ALL irrelevant params unknown; fallback to just the first one.
+        // Demonstrate only one jointly tested omission, then verify the edited request independently.
         const tryMakeB4 = async (irrelevantItems) => {
           const b = structuredClone(cand);
           const touchedClaims = new Set();
@@ -234,12 +234,10 @@ async function main() {
           const rep4 = await runSelfCheck(b, deps);
           return rep4.overall === 'pass' ? b : null;
         };
-        let b4 = await tryMakeB4(rep.keyFacts.irrelevant);
-        let modeLabel = '全部「无需核对」参数';
-        if (!b4) {
-          b4 = await tryMakeB4([rep.keyFacts.irrelevant[0]]);
-          modeLabel = '其中一个「无需核对」参数';
-        }
+        const choice = rep.keyFacts.joint?.alternatives[0];
+        if (!choice) continue;
+        const b4 = await tryMakeB4(rep.keyFacts.irrelevant.filter(f => choice.omit.includes(f.factId)));
+        const modeLabel = '已联合核验的组合';
         if (b4) {
           foundB = m;
           foundBundle1 = cand;
@@ -252,19 +250,19 @@ async function main() {
     }
   }
 
-  if (!foundB) throw new Error('未能在候选池中找到同时具有「无需核对」与「关键前提」且改未知后仍通过的模型组合');
+  if (!foundB) throw new Error('未能在候选池中找到同时具有「单项缺失不影响结论」与「关键前提」且改未知后仍通过的模型组合');
 
   const criticalLinesB = foundReport1.keyFacts.critical.map((f) => `${f.paramName}（参数#${f.argIndex + 1}）当前值 ${JSON.stringify(f.value)}，卷宗原话「${f.excerpt}」`);
   const storyB = {
     id: 'story-elimination',
-    title: '故事二：消元分辨「无需核对」与「关键前提」',
-    summary: `用上游模型 ${foundB.lawTitle} 第 ${foundB.article} 条（${foundB.id.split('.').pop()}）演示：模型算通过后，把每个参数逐个改成未知再真跑模型与公式，自动分出不用人核的事实和必须核实原话的关键前提。`,
+    title: '故事二：消元分辨「单项缺失不影响结论」与「关键前提」',
+    summary: `用上游模型 ${foundB.lawTitle} 第 ${foundB.article} 条（${foundB.id.split('.').pop()}）演示：模型算通过后，把每个参数逐个改成未知再真跑模型与公式，再对多项共同缺失的情况进行重算，找出关键前提和可替代组合。`,
     kind: 'elimination',
     caseMaterials: foundBundle1.caseMaterials,
     agentInitialAnswer: `我想引用《${foundB.lawTitle}》第 ${foundB.article} 条的模型规则下结论，但不确定每个参数是不是都必须让人逐一核实——总不能把所有事实一股脑丢给当事人核对。`,
     fixNotes: [],
-    finalAnswer: `在 ${foundB.id.split('.').pop()} 模型适用范围内，当前已核实的参数下结论「${foundBundle1.conclusion}」成立。已经通过消元确认：标为「无需核对」的参数即使改为未知也不会改变这一结论；真正需要当事人或办案人员核对原始材料的是下方列出的「关键前提」。`,
-    keyPremiseNote: `请重点核对以下 ${foundReport1.keyFacts.critical.length} 项关键前提及其卷宗原话：${criticalLinesB.join('；')}。其余标为「无需核对」的参数改未知后结论仍不变，不必要求当事人额外举证。`,
+    finalAnswer: `在 ${foundB.id.split('.').pop()} 模型适用范围内，按当前核实的参数得到「${foundBundle1.conclusion}」。把演示中选定的组合改为未知后，模型和公式重算仍得到同一结论。请核对下列关键前提。`,
+    keyPremiseNote: `请重点核对以下 ${foundReport1.keyFacts.critical.length} 项关键前提及其卷宗原话：${criticalLinesB.join('；')}。单项缺失不影响结论时，其他输入保持原值。请按已实算的组合判断能否共同省略。`,
     storyBundle1: foundBundle1,
     storyBundle4: foundBundle4,
     manualPassBundle: foundBundle1,
@@ -288,7 +286,7 @@ async function main() {
   fs.writeFileSync(path.join(exDir, 'selfcheck.elimination.example.json'), JSON.stringify(storyB.storyBundle1, null, 2) + '\n', 'utf8');
   fs.rmSync(path.join(exDir, 'claim.example.json'), { force: true });
 
-  console.log(`[gen-stories] 已生成并实跑验证两个故事与示例文件。故事 B 模型：${foundB.id}，无需核对 ${checkB1.keyFacts.irrelevant.length} 项，关键前提 ${checkB1.keyFacts.critical.length} 项；第 4 步改未知方案：${foundB._modeLabel}。`);
+  console.log(`[gen-stories] 已生成并实跑验证两个故事与示例文件。故事 B 模型：${foundB.id}，单项缺失不影响结论 ${checkB1.keyFacts.irrelevant.length} 项，关键前提 ${checkB1.keyFacts.critical.length} 项；第 4 步改未知方案：${foundB._modeLabel}。`);
 }
 
 main().catch((e) => {
