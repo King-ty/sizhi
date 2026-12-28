@@ -20,6 +20,7 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
    - `irrelevant`（无需核对）：这些参数改成未知后结论不变，不必再要求用户额外举证。
    - `critical`（关键前提）：改成未知后结论会变化，是结论成立的关键前提。给用户的回复里**必须**说明这些前提及其原话出处（`excerpt` / `materialId`），不得隐去前提打包票。
 5. **重试归你，解释归你**：核验器不调外部大模型、不自动循环。把 `textDiagnostic` 展示给人看很直观（编译器诊断风格），`JSON` 报告供你机器读取。
+6. **上位法核对义务（强流程义务，允许如实声明例外）**：当你的答复依据包含行政法规、部门规章、地方性规定等非全国人大法律层模型时，**必须先**用 `legal_search` 查看返回的 `guidance`（优先 `[statutory-basis]` 明文制定依据原句指引，其次 `[scenario]` 场景通用建议）补查相关上位法，并把查到的相关上位法模型与下位法模型**放进同一个 `legal_selfcheck` 论据包**一起自证。若确实查不到相关上位法模型，或你判断本案不适用该上位法，**允许不纳入**，但你必须在给用户的最终答复里**明确声明「未核验适用上位法」**（并说明原因），严禁硬凑模型或硬写公式刷 `pass`。注意：`selfcheck` 的 `pass` 只代表包内论据自洽为真；`guidance` 只是核对线索，不代表上位法必然适用，也不改变 `pass`/`rejected` 判定与 `reportHash`。
 
 ## 二、论据包格式（输入 `request`）
 
@@ -91,7 +92,7 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 - 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。
 - 手动配置 stdio MCP 时命令就是 `<sizhi可执行绝对路径>`，参数 `["mcp"]`（在源码仓库内也可 `npm run mcp` 或 `node --experimental-strip-types cli/mcp-server.mjs`）。
 - 6 个只读工具：
-  1. `legal_search` `{ query, scope?, engine?, lawTitle?, limit?, offset? }`：全文检索找法条正文与候选模型（案情口语/概念第一步线索来源，不判结论对错）。`engine` 默认 `"scan"`（原文内存精确子串扫描、中文条号数字归一化如「第四十二条」↔「第42条」、空格分词 AND、透明打分与 `matchReason`，零安装开箱即用）；`scope` 默认 `"all"`（可 `"articles"` 仅法条或 `"models"` 仅模型说明）。`engine: "sqlite-fts5"` 为可选 BM25 索引，须先用 `sizhi search-engine install sqlite` 一键安装（或网页一键安装按钮）；若报未安装错误，按错误提示运行安装命令或改用 `scan`，不要反复盲试。
+  1. `legal_search` `{ query, scope?, engine?, lawTitle?, exactLawTitle?, includeGuidance?, limit?, offset? }`：全文检索找法条正文与候选模型（案情口语/概念第一步线索来源，不判结论对错）。`engine` 默认 `"scan"`（原文内存精确子串扫描、中文条号数字归一化如「第四十二条」↔「第42条」、空格分词 AND、透明打分与 `matchReason`，零安装开箱即用）；`scope` 默认 `"all"`（可 `"articles"` 仅法条或 `"models"` 仅模型说明）。`lawTitle` 默认子串匹配（传 `"档案法"` 会同时匹配「档案法实施条例」）；要只查母法本身须同时传 `lawTitle: "中华人民共和国档案法"` 和 `exactLawTitle: true`（规范化后全称精确匹配）。`engine: "sqlite-fts5"` 为可选 BM25 索引，须先用 `sizhi search-engine install sqlite` 一键安装（或网页一键安装按钮）；若报未安装错误，按错误提示运行安装命令或改用 `scan`，不要反复盲试。默认返回 `guidance` 上位法核对提示数组（传 `includeGuidance: false` 关闭，关闭时响应不含 `guidance` 键）：`kind: "statutory-basis"` 为上游行政法规库锁表登记的本法第一条明文制定依据（附 `clause` 原句与 `sourceLawTitle`），`kind: "scenario"` 为处罚/许可/强制场景通用建议，`kind: "non-law-level"` 为来源规范层级非法律提醒；带 `suggestedCall` 的项可直接 `legal_search({ ...item.suggestedCall })` 再查一次目标母法范围内的候选条文与模型。
   2. `legal_list_models` `{ query?, limit?, includeUnsupported? }`：按模型名/法名子串列出模型（保留原行为）。设 `includeUnsupported: true` 可检索全库目录（含暂不可算项及 `skipReason`）。
   3. `legal_get_model_spec` `{ modelId }`：读取 `params`（`index`、`name`（通常为 `p0/p1`）、`kind`、`typeLabel`、`leanType`、`unit`、结构体 `fields` / `item` / `element` / `items`）、`result`（`triField` 提示等）、完整上游说明原文 `conclusion`、`scopeNote`、`externalFacts` / `externalFactsArr`（需外部认定的事实数组）、`assumptions`（建模约定数组）、`quote` 与 `quoteVerbatim`。
   4. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。

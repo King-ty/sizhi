@@ -228,6 +228,8 @@ export async function startSizhiServe(opts = {}) {
               engine: urlObj.searchParams.get('engine') || undefined,
               scope: urlObj.searchParams.get('scope') || undefined,
               lawTitle: urlObj.searchParams.get('lawTitle') || undefined,
+              exactLawTitle: urlObj.searchParams.get('exactLawTitle') === 'true' ? true : undefined,
+              includeGuidance: urlObj.searchParams.get('includeGuidance') === 'false' ? false : undefined,
               limit: urlObj.searchParams.get('limit') ? Number(urlObj.searchParams.get('limit')) : undefined,
               offset: urlObj.searchParams.get('offset') ? Number(urlObj.searchParams.get('offset')) : undefined,
             };
@@ -242,6 +244,8 @@ export async function startSizhiServe(opts = {}) {
               query: String(params.query ?? ''),
               scope,
               ...(params.lawTitle ? { lawTitle: String(params.lawTitle) } : {}),
+              ...(params.exactLawTitle !== undefined ? { exactLawTitle: Boolean(params.exactLawTitle) } : {}),
+              ...(params.includeGuidance !== undefined ? { includeGuidance: Boolean(params.includeGuidance) } : {}),
               limit: params.limit !== undefined ? Number(params.limit) : 20,
               offset: params.offset !== undefined ? Number(params.offset) : 0,
             }, engineKind);

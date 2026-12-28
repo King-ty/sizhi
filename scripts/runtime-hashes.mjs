@@ -20,6 +20,7 @@ export function computeResourceHashes(publicDir) {
     'model-data/corpus-bundle.json',
     'model-data/corpus-registry.json',
     'model-data/graph-pack-index.json',
+    'model-data/law-basis.json',
     'wasm/wasm-packs.json',
   ]) {
     addIfFile(rel);

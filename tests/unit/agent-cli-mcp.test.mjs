@@ -134,6 +134,17 @@ test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正�
     const sData = JSON.parse(sRes.content[0].text);
     assert.equal(sData.engine, 'scan');
     assert.ok(sData.articleHits.length > 0);
+    assert.ok(Array.isArray(sData.guidance), 'legal_search 默认应返回 guidance 数组');
+
+    const sGuided = JSON.parse((await client.callTool({ name: 'legal_search', arguments: { query: '道路交通安全法实施条例', limit: 10 } })).content[0].text);
+    assert.ok(sGuided.guidance.some((g) => g.kind === 'statutory-basis' && g.targetLawTitle === '中华人民共和国道路交通安全法'), 'MCP 应返回明文制定依据提示');
+    const sc0 = sGuided.guidance.find((g) => g.suggestedCall && g.kind === 'statutory-basis');
+    if (sc0) {
+      const followed = JSON.parse((await client.callTool({ name: 'legal_search', arguments: sc0.suggestedCall })).content[0].text);
+      assert.ok(followed.articleHits.length + followed.modelHits.length > 0, 'MCP 展开 suggestedCall 再检索须非空');
+    }
+    const sNoGuidance = JSON.parse((await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', scope: 'articles', limit: 3, includeGuidance: false } })).content[0].text);
+    assert.equal(Object.prototype.hasOwnProperty.call(sNoGuidance, 'guidance'), false, 'includeGuidance=false 时 MCP 响应不含 guidance 键');
 
     const s42 = JSON.parse((await client.callTool({ name: 'legal_search', arguments: { query: '第42条', lawTitle: '行政许可', limit: 5 } })).content[0].text);
     assert.ok(s42.articleHits.some((h) => h.lawTitle.includes('行政许可') && h.article === '42'));

@@ -19,6 +19,7 @@ import { exportRuntimeModelData, stripFactHintDeep, SPEC_PACK_SIZE } from './run
 import { writeResourceHashes } from './runtime-hashes.mjs';
 import { buildSearchTextPacks, buildSqliteFts5Packs, buildModelTextRows, collectCorpusArticleRows } from './build-search-packs.mjs';
 import { buildLawGraphPacks } from './build-law-graph.mjs';
+import { buildLawBasisPack } from './build-law-basis.mjs';
 
 export { SPEC_PACK_SIZE, exportRuntimeModelData };
 import { generateInputCombinations, generateSchemaSamples, cartesian, domainForParam } from './schema-samples.mjs';
@@ -843,6 +844,8 @@ export async function buildModelData(opts = {}) {
   const ftsInfo = await buildSqliteFts5Packs({ publicDir, upstreamCommit: cfg.commit, articleRows, modelRows: modelTextRows });
   console.log(`[search-packs] SQLite FTS5 可选索引包完成：法条 ${(ftsInfo.index.articles.gzipBytes / 1024 / 1024).toFixed(2)} MB gz，模型 ${(ftsInfo.index.models.gzipBytes / 1024 / 1024).toFixed(2)} MB gz，sqlite3.wasm ${(ftsInfo.index.sqliteWasm.bytes / 1024 / 1024).toFixed(2)} MB`);
   buildLawGraphPacks({ publicDir, subRoot, upstreamCommit: cfg.commit, models: cleanCatalogModels, corpusRegistry, registries: lawRegistries, overrideTitles: cfg.lawTitles || {} });
+  const lawBasisInfo = buildLawBasisPack({ publicDir, subRoot, upstreamCommit: cfg.commit, models: cleanCatalogModels, articleRows });
+  console.log(`[law-basis] 上位法制定依据映射包完成：${(lawBasisInfo.byteLength / 1024).toFixed(1)} KB（精确对齐法规法名 ${lawBasisInfo.stats.matchedLawTitles}，含明文制定依据 ${lawBasisInfo.stats.lawTitlesWithStatutoryBasis} 个法名 / ${lawBasisInfo.stats.modelsCoveredByStatutoryBasis} 个模型 / ${lawBasisInfo.stats.statutoryBasisLinks} 条依据，已生成非空补查参数 ${lawBasisInfo.stats.followupResolvedLinks} 条）`);
   writeResourceHashes(publicDir);
 
   fs.writeFileSync(path.join(cacheDir, 'supported-models.json'), JSON.stringify(supportedModels, null, 2), 'utf8');
