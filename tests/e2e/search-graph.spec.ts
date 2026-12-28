@@ -116,3 +116,61 @@ test.describe('双引擎全文检索与内存图关系查漏（本地真实分�
     await expect(page.locator('[data-testid="ft-model-item"]').first()).toBeVisible();
   });
 });
+
+test('查漏跟随所选模型，手动列表不被覆盖，可恢复自动跟随', async ({ page }) => {
+  await page.goto('/#library');
+  const field = page.getByTestId('gaps-model-input');
+  const current = page.getByTestId('lib-model-id');
+  await expect(current).not.toBeEmpty();
+  await expect(field).toHaveValue((await current.innerText()).trim());
+  const pick = async (name: string) => {
+    await page.getByTestId('lib-search').fill(name);
+    await page.locator('[data-testid="lib-model-item"][data-model-id$=".' + name + '"]').first().click();
+    await expect(current).toContainText(name);
+  };
+  await pick('firstHireRule');
+  await expect(field).toHaveValue(GAPS_SEED_MODEL);
+  await page.getByTestId('run-gaps-btn').click();
+  await expect(page.getByTestId('gaps-checked-models')).toContainText(GAPS_SEED_MODEL);
+
+  const manual = GAPS_SEED_MODEL + ', ' + GAPS_SEED_MODEL + 'X';
+  await field.fill(manual);
+  await expect(page.getByTestId('gaps-status')).toHaveCount(0);
+  await pick('art42GeneralTimeLimit');
+  await expect(field).toHaveValue(manual);
+  await page.getByTestId('gaps-strict-checkbox').check();
+  await page.getByTestId('run-gaps-btn').click();
+  await expect(page.getByTestId('gaps-invalid')).toContainText(GAPS_SEED_MODEL + 'X');
+  await field.clear();
+  await page.getByTestId('run-gaps-btn').click();
+  await expect(page.getByTestId('gaps-error')).toBeVisible();
+  await page.getByTestId('gaps-follow').click();
+  await expect(field).toHaveValue((await current.innerText()).trim());
+  await expect(page.getByTestId('gaps-invalid')).toHaveCount(0);
+  await pick('firstHireRule');
+  await expect(field).toHaveValue(GAPS_SEED_MODEL);
+});
+
+test('旧查漏请求晚到也不能恢复先前结果或覆盖新判据', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/graph-pack-index.json', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/#library');
+  const field = page.getByTestId('gaps-model-input');
+  await field.fill(GAPS_SEED_MODEL);
+  const request = page.waitForRequest('**/graph-pack-index.json');
+  await page.getByTestId('run-gaps-btn').click();
+  await request;
+  await field.fill(GAPS_SEED_MODEL + 'X');
+  await page.getByTestId('gaps-strict-checkbox').check();
+  await expect(page.getByTestId('run-gaps-btn')).toBeEnabled();
+  await page.getByTestId('run-gaps-btn').click();
+  release();
+  await expect(page.getByTestId('gaps-invalid')).toContainText(GAPS_SEED_MODEL + 'X');
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('gaps-checked-models')).toHaveText('实际检查的模型：无');
+  await expect(page.getByTestId('gaps-status')).toContainText('strictOk = false');
+});
