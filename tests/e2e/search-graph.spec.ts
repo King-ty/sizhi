@@ -79,11 +79,17 @@ test.describe('双引擎全文检索与内存图关系查漏（本地真实分�
 
   test('关联查漏：默认非严格仅提示 strictOk=null，开启 strict 后显示严格判定与未覆盖缺口/候选模型', async ({ page }) => {
     await page.goto('/#library');
-    await page.getByTestId('gaps-model-input').fill(GAPS_SEED_MODEL);
+    const field = page.getByTestId('gaps-model-input');
+    await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
+    await expect(field).toHaveValue((await page.getByTestId('lib-model-id').innerText()).trim());
+    await field.fill(GAPS_SEED_MODEL);
+    await expect(field).toHaveValue(GAPS_SEED_MODEL);
     await expect(page.getByTestId('gaps-strict-checkbox')).not.toBeChecked();
     await page.getByTestId('run-gaps-btn').click();
 
     await expect(page.getByTestId('gaps-status')).toContainText('仅作关联缺漏提示（未启用严格判定）');
+    await expect(page.getByTestId('gaps-checked-models')).toContainText(GAPS_SEED_MODEL);
+    await expect(page.getByTestId('gaps-invalid')).toHaveCount(0);
     await expect(page.locator('[data-testid="gap-item"]').first()).toBeVisible();
     expect(await page.locator('[data-testid="gap-candidate"]').count()).toBeGreaterThan(0);
 
