@@ -8,7 +8,7 @@ export async function describeModels(bridge: ModelBridge, rows: readonly ModelSu
   const describe = async (m: ModelSummary) => {
     const { id, lawId, lawTitle, article, paragraph, edition, supported, skipReason, paramCount,
       quoteVerbatim, sourceStatus = 'unverified', quoteLocation, precomputeMode } = m;
-    const basic = { id, lawId, lawTitle, article, paragraph, edition, supported, skipReason, paramCount,
+    const basic = { id, matchedFields: m.matchedFields, lawId, lawTitle, article, paragraph, edition, supported, skipReason, paramCount,
       quoteVerbatim, sourceStatus, quoteLocation, precomputeMode };
     if (detail === 'basic') return basic;
     if (detail === 'summary') {

@@ -1,3 +1,4 @@
+import { catalogFor } from './catalog.ts';
 import { parseArticleNumber } from '../verify/citation.ts';
 import { sharedLoad } from './shared-load.ts';
 import type { ResourceSource } from './resource-source.ts';
@@ -31,13 +32,6 @@ export function modelIndexEntryToSummary(e: ModelsIndexEntry): ModelSummary {
         edition: e.sourceEdition ?? e.edition, article: parseArticleNumber(e.article) } } : {}),
     ...(e.skipReason ? { skipReason: e.skipReason } : {}),
   };
-}
-
-export function matchesModelSummary(m: { id: string; lawId?: string; lawTitle?: string; article?: string; paragraph?: string }, filter?: { lawId?: string; text?: string }): boolean {
-  if (filter?.lawId && m.lawId !== filter.lawId) return false;
-  const q = filter?.text?.trim().toLowerCase() ?? '';
-  if (!q) return true;
-  return [m.id, m.lawId ?? '', m.lawTitle ?? '', String(m.article ?? ''), String(m.paragraph ?? '')].join(' ').toLowerCase().includes(q);
 }
 
 export interface IndexModelBridgeOptions {
@@ -83,11 +77,15 @@ export class IndexModelBridge implements ModelBridge {
   });
 
   async listModels(filter?: { lawId?: string; text?: string; includeUnsupported?: boolean }): Promise<ModelSummary[]> {
+    if (filter?.text?.trim()) {
+      const catalog = await catalogFor(this);
+      return catalog.page({ query: filter.text, lawId: filter.lawId, includeUnsupported: filter.includeUnsupported, all: true }).models;
+    }
     const idx = await this.ensureIndex();
     const out: ModelSummary[] = [];
     for (const e of idx.models) {
       if (!filter?.includeUnsupported && e.supported === false) continue;
-      if (!matchesModelSummary(e, filter)) continue;
+      if (filter?.lawId && e.lawId !== filter.lawId) continue;
       out.push(modelIndexEntryToSummary(e));
     }
     return out;

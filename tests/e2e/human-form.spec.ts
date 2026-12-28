@@ -210,3 +210,21 @@ test('旧版模型的相同文字可单独查阅，不代替主条原文', async
   await expect(page.getByTestId('locked-article-text')).toContainText('二十日');
   await expect(other).toHaveCount(0);
 });
+
+test('模型库补查结论时标明来源，切回直接查询后清除提示，不因检索加载更多详情', async ({ page }) => {
+  const packs: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/spec-packs/')) packs.push(request.url());
+  });
+  await page.goto('/#library');
+  await expect(page.getByTestId('model-note-conclusion')).not.toBeEmpty();
+  const previous = packs.length;
+  await page.getByTestId('lib-search').fill('联合办理');
+  await expect(page.getByTestId('lib-match-reason')).toContainText('上游结论');
+  await expect(page.getByTestId('lib-model-item')).toHaveCount(1);
+  await expect(page.getByTestId('lib-model-item')).toContainText('art42JointTimeLimit');
+  await page.getByTestId('lib-search').fill('民法典');
+  await expect(page.getByTestId('lib-count')).toContainText('509');
+  await expect(page.getByTestId('lib-match-reason')).toHaveCount(0);
+  expect(packs.length).toBe(previous);
+});

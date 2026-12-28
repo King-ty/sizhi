@@ -1,11 +1,9 @@
 import { parseArticleNumber, parseParagraph } from '../verify/citation.ts';
+import { findModels, type CatalogFilters } from './catalog-match.ts';
 import { sharedLoad } from './shared-load.ts';
 import type { ModelBridge, ModelSummary } from './types.ts';
 
-export interface CatalogQuery {
-  query?: string;
-  lawId?: string;
-  includeUnsupported?: boolean;
+export interface CatalogQuery extends CatalogFilters {
   limit?: number;
   offset?: number;
   all?: boolean;
@@ -25,8 +23,7 @@ function position(model: ModelSummary) {
   const articleKey = natural(number, article);
   const paragraphKey = natural(parseParagraph(paragraph), paragraph);
   const group = JSON.stringify([lawTitle, lawId, edition, number ?? id]);
-  const text = [id, lawId, lawTitle, article, paragraph].join(' ').toLowerCase();
-  return { model, group, articleKey, paragraphKey, text };
+  return { model, group, articleKey, paragraphKey };
 }
 type Position = ReturnType<typeof position>;
 
@@ -69,13 +66,10 @@ export class ModelCatalog {
   }
 
   page(query: CatalogQuery) {
-    const q = query.query?.trim().toLowerCase() ?? '';
-    const selected = this.ranked.filter(({ model, text }) =>
-      (query.includeUnsupported || model.supported) && (!query.lawId || model.lawId === query.lawId)
-      && (!q || text.includes(q)));
+    const { results: selected, hit, matchMode, fallbackReason } = findModels(this.ranked, query);
     const { items, ...page } = pageByArticle(selected, query.all ? 0 : query.offset ?? 0,
       query.all ? selected.length : query.limit ?? 50);
-    return { ...page, models: items.map(item => item.model) };
+    return { ...page, matchMode, fallbackReason, models: items.map(item => hit(item.model)) };
   }
 }
 

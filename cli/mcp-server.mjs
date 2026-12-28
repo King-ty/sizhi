@@ -14,7 +14,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   listSchema, specSchema, runSchema, selfcheckSchema, searchSchema, gapsSchema, searchInput, gapsInput,
 } from '../adapters/request-schema.ts';
-import { describeModels } from '../lib/app/model-list.ts';
+import { modelPage } from '../lib/app/model-list.ts';
 import { runModelUseCase, selfCheckUseCase } from '../lib/app/usecases.ts';
 import { createNodeRuntime, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
 import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
@@ -74,17 +74,13 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
 
   register('legal_list_models', {
     title: '列出可算的上游法律模型',
-    description: '查询上游 Lean 模型目录。basic 返回 ID、条号、版次及参数数等定位信息。默认 summary 再给上游结论。前两档仅读目录。full 另取模型引文及来源，只有 sourceStatus=verified 才表示版次与条号也一致。includeUnsupported=true 可查暂不支持项及原因。执行前用 legal_get_model_spec 取得准确参数。',
+    description: '查询上游 Lean 模型目录。先按定位字段匹配，范围内无直接命中才补查结论。以 matchedFields 区分命中来源，按 nextCall 继续翻页。basic 返回 ID、条号、版次及参数数等定位信息。默认 summary 再给上游结论。前两档仅读目录。full 另取模型引文及来源，只有 sourceStatus=verified 才表示版次与条号也一致。includeUnsupported=true 可查暂不支持项及原因。执行前用 legal_get_model_spec 取得准确参数。',
     inputSchema: listSchema,
     annotations: READ_ONLY_ANNOTATIONS,
-  }, async ({ query, limit, includeUnsupported, detail = 'summary' }) => {
+  }, async args => {
     try {
-      const deps = await ensureModels();
-      const all = await deps.bridge.listModels({ text: query, includeUnsupported: Boolean(includeUnsupported) });
-      const cap = limit || 50;
-      const slice = all.slice(0, cap);
-      const items = await describeModels(deps.bridge, slice, detail);
-      return textResult({ total: all.length, returned: items.length, detail, models: items });
+      const { bridge } = await ensureModels();
+      return textResult(await modelPage(bridge, args));
     } catch (e) {
       return textResult({ ok: false, error: errText(e) }, true);
     }
