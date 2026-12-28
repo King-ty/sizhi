@@ -238,6 +238,8 @@ export async function runSelfCheck(
 
     actualResults[c.id] = result;
 
+    const { lawTitle, article, edition, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 } = spec;
+    const modelSource = { lawTitle, article, edition, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 };
     const hasExpect = c.expectedResult !== undefined || c.expectedConclusion !== undefined;
     const problems: string[] = [];
     if (c.expectedResult !== undefined && canonicalKey(result) !== canonicalKey(c.expectedResult)) {
@@ -251,7 +253,7 @@ export async function runSelfCheck(
     }
     if (!hasExpect) {
       checks.push({
-        code: 'model-truth',
+        code: 'model-truth', modelSource,
         title: '论据模型真值核对',
         target: label,
         actual: result,
@@ -262,7 +264,7 @@ export async function runSelfCheck(
       });
     } else if (problems.length > 0) {
       checks.push({
-        code: 'model-truth',
+        code: 'model-truth', modelSource,
         title: '论据模型真值核对',
         target: label,
         actual: result,
@@ -273,7 +275,7 @@ export async function runSelfCheck(
       });
     } else {
       checks.push({
-        code: 'model-truth',
+        code: 'model-truth', modelSource,
         title: '论据模型真值核对',
         target: label,
         actual: result,

@@ -191,3 +191,22 @@ test('原始签名与具名 JSON 同步到位置表单；错误名字清除原�
   await run.click();
   await expect(page.getByTestId('trial-result')).toContainText('negated');
 });
+
+test('旧版模型的相同文字可单独查阅，不代替主条原文', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('nav-library').click();
+  await page.getByTestId('lib-search').fill('oldArt21Topic');
+  const item = page.getByTestId('lib-model-item').filter({ hasText: 'oldArt21Topic' });
+  await expect(item).toContainText('第 23 条');
+  await item.click();
+  await expect(page.getByTestId('lib-source-status')).toContainText('该版该条原文尚未核实');
+  const other = page.getByTestId('lib-other-source');
+  await other.locator('summary').click();
+  await expect(other.locator('pre')).toContainText('不执行行政拘留处罚');
+  await expect(page.getByTestId('locked-article-text')).toHaveCount(0);
+  await expect(page.getByTestId('locked-article-missing')).toContainText('该版该条原文尚未核实');
+  await page.getByTestId('lib-search').fill('art42GeneralTimeLimit');
+  await page.getByTestId('lib-model-item').filter({ hasText: 'art42GeneralTimeLimit' }).first().click();
+  await expect(page.getByTestId('locked-article-text')).toContainText('二十日');
+  await expect(other).toHaveCount(0);
+});

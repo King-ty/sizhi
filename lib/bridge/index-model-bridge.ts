@@ -1,9 +1,10 @@
+import { parseArticleNumber } from '../verify/citation.ts';
 import { sharedLoad } from './shared-load.ts';
 import type { ResourceSource } from './resource-source.ts';
 import { joinRelPath } from './resource-source.ts';
-import type { JsonValue, ModelBridge, ModelSpec, ModelSummary, ParamSpec, ResultSpec, RunResult } from './types.ts';
+import type { JsonValue, ModelBridge, ModelSpec, ModelSource, ModelSummary, ParamSpec, ResultSpec, RunResult } from './types.ts';
 
-export interface ModelsIndexEntry {
+export interface ModelsIndexEntry extends ModelSource {
   id: string;
   lawId: string;
   lawTitle?: string;
@@ -13,6 +14,7 @@ export interface ModelsIndexEntry {
   supported: boolean;
   paramCount: number;
   specPackIndex: number;
+  sourceEdition?: string;
   quoteVerbatim?: boolean;
   skipReason?: string;
 }
@@ -51,6 +53,10 @@ export function modelIndexEntryToSummary(e: ModelsIndexEntry): ModelSummary {
     supported: e.supported !== false,
     paramCount: e.paramCount ?? 0,
     quoteVerbatim: Boolean(e.quoteVerbatim),
+    sourceStatus: e.sourceStatus ?? 'unverified',
+    ...(e.quoteLocation ? { quoteLocation: e.quoteLocation }
+      : e.sourceStatus === 'verified' ? { quoteLocation: { lawKey: e.lawId, lawTitle: e.lawTitle ?? e.lawId,
+        edition: e.sourceEdition ?? e.edition, article: parseArticleNumber(e.article) } } : {}),
     ...(e.skipReason ? { skipReason: e.skipReason } : {}),
   };
 }

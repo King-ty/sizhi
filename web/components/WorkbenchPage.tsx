@@ -208,7 +208,10 @@ export function WorkbenchPage(props: Props) {
         draftTitle: draft.title,
         draftSummaryLines: ruleToZhLines(draft),
         modelId: spec.id,
-        modelTitle: `${spec.lawTitle || spec.lawId} 第 ${spec.article} 条`,
+        modelTitle: `${spec.lawTitle || spec.lawId} 第 ${spec.article} 条（${spec.edition}）`,
+        sourceStatus: spec.sourceStatus,
+        quoteLocation: spec.quoteLocation,
+        quoteVerbatim: spec.quoteVerbatim,
         modelQuote: spec.quote,
         quoteSourceFile: spec.quoteSourceFile,
         quoteFileSha256: spec.quoteFileSha256,
@@ -276,7 +279,9 @@ export function WorkbenchPage(props: Props) {
             <>
               <div className="row-between">
                 <span className="mono small">{spec.id}</span>
-                <span className="tag tag-ok" data-testid="workbench-quote-status">{spec.quoteVerified ? '引文已逐字核对 ✓' : '未核对'}</span>
+                <span className={spec.sourceStatus === 'verified' ? 'tag tag-ok' : 'tag tag-warn'} data-testid="workbench-quote-status">
+                  {spec.sourceStatus === 'verified' ? '引文已逐字核对 ✓' : spec.quoteVerbatim ? '引文逐字 · 该版该条原文尚未核实' : '引文非逐字'}
+                </span>
               </div>
               <blockquote className="law-quote" id="workbench-law-quote" data-testid="workbench-model-quote">{spec.quote}</blockquote>
               <details>

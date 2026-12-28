@@ -89,7 +89,20 @@ export interface ResultSpec {
   fromProp?: boolean;
 }
 
-export interface ModelSummary {
+export interface QuoteLocation {
+  lawKey: string;
+  lawTitle: string;
+  edition?: string;
+  article?: string;
+}
+
+export interface ModelSource {
+  /** Text equality is independent of the source claimed by the model. */
+  sourceStatus?: 'verified' | 'different-source' | 'unverified';
+  quoteLocation?: QuoteLocation;
+}
+
+export interface ModelSummary extends ModelSource {
   id: string;
   module?: string;
   name: string;

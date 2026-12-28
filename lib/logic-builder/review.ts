@@ -1,3 +1,4 @@
+import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
 import { canonicalJson, sha256Hex } from '../selfcheck/sha256.ts';
 import { triToZhLabel } from '../selfcheck/review-export.ts';
@@ -84,6 +85,7 @@ export function buildBuilderReviewMarkdown(input: BuilderReviewInput): string {
       `  - 填入参数：\`${JSON.stringify(node.args)}\`${node.extract ? `；三值提取 extract：\`${JSON.stringify(node.extract)}\`` : ''}`,
       `  - 原版模型实算输出：\`${run && run.status === 'ok' ? JSON.stringify(run.result) : `未算出（${run?.message || run?.status || '未运行'}）`}\` ｜ ${leanStr}`,
       `  - 上游结论口径：${spec?.conclusion || '—'}；适用范围：${spec?.scopeNote || '—'}`,
+      ...(spec?.quoteVerbatim ? [`  - ${sourceDescription(spec)}`] : []),
       `  - 模型引文逐字标记 quoteVerbatim：\`${String(Boolean(spec?.quoteVerbatim))}\`${spec?.quoteVerbatim ? `；逐字命中来源文件 \`${spec.quoteSourceFile || ''}\`` : '（非逐字 quote 不在此冒充法条原文；如需核对原文请到「法条与模型库」页查看锁定原文）'}`,
     ].join('\n');
   };

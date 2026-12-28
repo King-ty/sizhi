@@ -54,7 +54,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
 
   server.registerTool('legal_list_models', {
     title: '列出可算的上游法律模型',
-    description: '列出已接入并可在本地用原版 Lean WASM 真算的上游 LegalModel 模型（默认只列可算项，含模型 ID、法律名称、条号、版次、原文及 quoteVerbatim 是否逐字）。查不到时可设 includeUnsupported=true 搜索全库目录（含类型暂不支持或样本未通过的项及 skipReason）。凡需模型自证，先调它或 legal_get_model_spec 获取准确 modelId 与参数类型，不要凭记忆猜 modelId。',
+    description: '列出已接入并可在本地用原版 Lean WASM 真算的上游 LegalModel 模型（默认只列可算项，含模型 ID、法律名称、条号、版次、原文、quoteVerbatim 是否逐字、sourceStatus 出处状态和 quoteLocation 实际命中位置，只有 verified 表示版次与条号也一致）。查不到时可设 includeUnsupported=true 搜索全库目录（含类型暂不支持或样本未通过的项及 skipReason）。凡需模型自证，先调它或 legal_get_model_spec 获取准确 modelId 与参数类型，不要凭记忆猜 modelId。',
     inputSchema: listSchema,
     annotations: READ_ONLY_ANNOTATIONS,
   }, async ({ query, limit, includeUnsupported }) => {
@@ -76,6 +76,10 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
           supported: m.supported,
           ...(m.skipReason ? { skipReason: m.skipReason } : {}),
           quoteVerbatim: Boolean(m.quoteVerbatim),
+          sourceStatus: spec?.sourceStatus ?? m.sourceStatus ?? 'unverified',
+          quoteLocation: spec?.quoteLocation ?? m.quoteLocation,
+          quoteSourceFile: spec?.quoteSourceFile,
+          quoteFileSha256: spec?.quoteFileSha256,
           paramCount: m.paramCount,
           precomputeMode: spec?.precomputeMode || m.precomputeMode || (m.supported ? 'sample' : 'unsupported'),
           conclusion: spec?.conclusion || '',
@@ -115,7 +119,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
       let specInfo;
       try {
         const spec = await deps.bridge.getModelSpec(modelId);
-        specInfo = { lawTitle: spec.lawTitle, article: spec.article, quote: spec.quote, quoteVerbatim: spec.quoteVerbatim, result: spec.result };
+        specInfo = { sourceStatus: spec.sourceStatus, quoteLocation: spec.quoteLocation, edition: spec.edition, lawTitle: spec.lawTitle, article: spec.article, quote: spec.quote, quoteVerbatim: spec.quoteVerbatim, result: spec.result };
       } catch { specInfo = undefined; }
       return textResult({ run: r, spec: specInfo });
     } catch (e) {

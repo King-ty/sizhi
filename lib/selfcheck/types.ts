@@ -1,5 +1,5 @@
 import type { NumberMatch } from '../verify/numbers.ts';
-import type { JsonValue, ModelBridge } from '../bridge/types.ts';
+import type { JsonValue, ModelBridge, ModelSource } from '../bridge/types.ts';
 import type { LogicEvalFn } from '../bridge/logic-eval.ts';
 import type { CorpusBundle, QuoteInput } from '../verify/types.ts';
 import type { CorpusPackResolver } from '../verify/citation.ts';
@@ -14,6 +14,8 @@ export type SelfCheckCheckCode =
 
 export interface SelfCheckItem {
   code: SelfCheckCheckCode;
+  modelSource?: ModelSource & { lawTitle?: string; article: string; edition: string; quoteVerbatim?: boolean;
+    quoteSourceFile?: string; quoteFileSha256?: string };
   title: string;
   target: string;
   actual: JsonValue;

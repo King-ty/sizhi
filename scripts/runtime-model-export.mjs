@@ -25,6 +25,8 @@ export function modelToSpecExtra(m) {
     precomputeMode: m.precomputeMode || (m.supported === false ? 'unsupported' : 'sample'),
     quoteVerified: Boolean(m.quoteVerified),
   };
+  if (m.sourceStatus) out.sourceStatus = m.sourceStatus;
+  if (m.quoteLocation) out.quoteLocation = m.quoteLocation;
   if (m.skipReason) out.skipReason = m.skipReason;
   if (m.quoteSourceFile) {
     out.quoteSourceFile = m.quoteSourceFile;
@@ -47,6 +49,11 @@ export function modelToIndexEntry(m, specPackIndex) {
     specPackIndex,
     quoteVerbatim: Boolean(m.quoteVerbatim),
   };
+  if (m.sourceStatus) entry.sourceStatus = m.sourceStatus;
+  // The declaration already identifies an exact hit. Keep alternative locations visible in list results.
+  if (m.quoteLocation && (m.sourceStatus !== 'verified' || m.quoteLocation.lawKey !== m.lawId
+    || m.quoteLocation.lawTitle !== m.lawTitle)) entry.quoteLocation = m.quoteLocation;
+  else if (m.quoteLocation && m.quoteLocation.edition !== m.edition) entry.sourceEdition = m.quoteLocation.edition;
   if (m.skipReason) entry.skipReason = m.skipReason;
   return entry;
 }

@@ -13,6 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { locateModelSource } from '../lib/verify/model-source.ts';
 import { buildCorpusRegistry } from './build-corpus-packs.mjs';
 import { loadUpstreamLawRegistries, resolveLawTitlesOrThrow, quoteVerbatimCorpusCandidates } from './law-source-titles.mjs';
 import { exportRuntimeModelData, stripFactHintDeep, SPEC_PACK_SIZE } from './runtime-model-export.mjs';
@@ -776,6 +777,18 @@ export async function buildModelData(opts = {}) {
     return copy;
   });
 
+  const corpusRegistry = buildCorpusRegistry(subRoot, cfg, outDir);
+  const sourceFiles = new Map();
+  for (const law of corpusRegistry.laws) {
+    const { files } = JSON.parse(fs.readFileSync(path.join(outDir, law.pack), 'utf8'));
+    for (const file of files) sourceFiles.set(file.file, { law, file });
+  }
+  for (const model of catalogModels) {
+    const source = sourceFiles.get(model.quoteSourceFile);
+    Object.assign(model, locateModelSource(model, source));
+  }
+  sourceFiles.clear();
+
   const manifestPayload = {
     format: 'rule-sandbox-manifest',
     upstreamCommit: cfg.commit,
@@ -835,7 +848,6 @@ export async function buildModelData(opts = {}) {
     files: corpusFiles,
   }), 'utf8');
 
-  const corpusRegistry = buildCorpusRegistry(subRoot, cfg, outDir);
   const publicDir = path.join(ROOT, 'public');
   const articleRows = collectCorpusArticleRows(publicDir, corpusRegistry);
   const modelTextRows = buildModelTextRows(cleanCatalogModels);
