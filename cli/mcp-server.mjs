@@ -45,7 +45,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
   const bridgeOpts = opts.bridgeOpts || {};
   const ensureSearchGraphRt = opts.getSearchGraphRuntime || sharedLoad(() => createSearchGraphRuntime({
     root,
-    bridgeOpts: opts.searchBridgeOpts || bridgeOpts,
+    bridgeOpts: opts.searchBridgeOpts || bridgeOpts, searchIdleMs: opts.searchIdleMs,
     installDir: opts.installDir,
     resources: opts.resources,
   }));

@@ -7,7 +7,7 @@ import type { SearchRequest, SearchResponse, SearchSuggestedCall } from '../../l
 import { GUIDANCE_KIND_LABELS } from '../../lib/search/guidance.ts';
 import { formatArticleDisplay, type CheckGapsResponse, type GapKind } from '../../lib/graph/types.ts';
 import {
-  getWebSqliteReadyFlag,
+  getWebSqliteReadyFlag, getWebSearchIdleMs, setWebSearchIdleMs,
   installOrGetWebSqliteEngine,
   runWebCheckGaps,
   searchWithWebEngine,
@@ -30,6 +30,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
   const [ftScope, setFtScope] = useState<'all' | 'models' | 'articles'>('all');
   const [ftEngine, setFtEngine] = useState<'scan' | 'sqlite-fts5'>('scan');
   const [ftLawFilter, setFtLawFilter] = useState('');
+  const [idleMs, setIdleMs] = useState(getWebSearchIdleMs);
   const [ftGuidance, setFtGuidance] = useState(true);
   const [ftLoading, setFtLoading] = useState(false);
   const [ftResult, setFtResult] = useState<SearchResponse | null>(null);
@@ -79,10 +80,6 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
     const id = ++searchRun.current;
     setFtError('');
     setFallbackModels(null);
-    if (ftEngine === 'sqlite-fts5' && !sqliteReady) {
-      const ok = await installSqlite();
-      if (!ok || searchRun.current !== id) return;
-    }
     setFtLoading(true);
     try {
       const out = await searchWithWebEngine(request, ftEngine, bridge);
@@ -203,6 +200,20 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             {ftLoading ? '检索中…' : '搜索'}
           </button>
         </div>
+        <details className="small" style={{ marginTop: 8 }}>
+          <summary>检索内存设置</summary>
+          <label>连续空闲后释放检索内存
+            <select data-testid="ft-idle-ms" value={idleMs} onChange={e => {
+              const ms = Number(e.target.value);
+              setWebSearchIdleMs(ms);
+              setIdleMs(ms);
+            }}>
+              {[...new Set([60_000, 300_000, 900_000, 1_800_000, 0, idleMs])].map(ms =>
+                <option key={ms} value={ms}>{ms ? `${ms / 60_000} 分钟` : '不自动释放'}</option>)}
+            </select>
+          </label>
+          <span className="muted">保留已下载文件，下次查询时重新载入。</span>
+        </details>
         {ftLawFilter && (
           <div className="row-between" data-testid="ft-law-filter-chip" style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="tag">精确限定法名：《{ftLawFilter}》（不含实施条例等子串）</span>
@@ -214,7 +225,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
           <div className="preset-panel" data-testid="sqlite-install-panel" style={{ marginTop: 8 }}>
             {sqliteReady || getWebSqliteReadyFlag() ? null : (
               <div className="small" style={{ marginBottom: 6 }}>
-                SQLite FTS5 为可选专业索引引擎：首次一键安装将在浏览器本地拉取 <code>sqlite3.wasm</code> 与法条/模型索引分包，逐文件核对 SHA-256 后在内存中只读加载，之后可在本机缓存复用。司直只记录「引擎已就绪」布尔标记，绝不记录任何搜索词或案情内容。
+                普通查询仅按所选范围加载。一次性完整安装会校验 <code>sqlite3.wasm</code> 与法条/模型索引分包，逐文件核对 SHA-256 后在内存中只读加载，之后可在本机缓存复用。司直只记录「引擎已就绪」布尔标记，绝不记录任何搜索词或案情内容。
               </div>
             )}
             <div className="toolbar" style={{ gap: 8, alignItems: 'center' }}>

@@ -1,10 +1,10 @@
 import { webResources } from './versioned-resources.ts';
 import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
 import type { ModelBridge } from '../lib/bridge/types.ts';
-import { loadSearchTextPacks, SearchPackUnavailableError } from '../adapters/search-text-packs.ts';
+import { SearchPackUnavailableError } from '../adapters/search-text-packs.ts';
 import { loadLawBasisPack } from '../adapters/law-basis-pack.ts';
-import { getSharedSqliteFts5Runtime, type SqliteFts5RuntimeHandle } from '../adapters/sqlite-fts5-runtime.ts';
-import { ScanSearchEngine } from '../lib/search/scan-engine.ts';
+import { createSearchSession } from '../adapters/search-session.ts';
+import { searchIdleMs } from '../adapters/search-lifetime.ts';
 import { applySearchGuidance } from '../lib/search/guidance.ts';
 import type { LawBasisIndex } from '../lib/search/guidance.ts';
 import type { SearchRequest, SearchResponse } from '../lib/search/types.ts';
@@ -17,9 +17,23 @@ export { SearchPackUnavailableError };
 
 export const WEB_SQLITE_READY_STORAGE_KEY = 'sizhi.webSqliteEngineReady';
 
-let scanEnginePromise: Promise<ScanSearchEngine> | null = null;
+let session: ReturnType<typeof createSearchSession> | undefined;
+const idleSetting = 'sizhi.searchIdleMs';
+export function getWebSearchIdleMs() {
+  try { return searchIdleMs(localStorage.getItem(idleSetting)); } catch { return searchIdleMs(); }
+}
+
+function webSearch() {
+  if (session) return session;
+  session = createSearchSession({ resources: webResources(), idleMs: getWebSearchIdleMs() });
+  return session;
+}
+
+export function setWebSearchIdleMs(ms: number) {
+  webSearch().setIdleMs(ms);
+  try { localStorage.setItem(idleSetting, String(ms)); } catch { /* this tab only */ }
+}
 let graphEnginePromise: Promise<ShardedLawGraphEngine> | null = null;
-let sqliteHandlePromise: Promise<SqliteFts5RuntimeHandle> | null = null;
 let lawBasisIndexPromise: Promise<LawBasisIndex | null> | null = null;
 
 function getWebLawBasisIndex(): Promise<LawBasisIndex | null> {
@@ -29,30 +43,12 @@ function getWebLawBasisIndex(): Promise<LawBasisIndex | null> {
   return lawBasisIndexPromise;
 }
 
-export function getWebScanEngine(): Promise<ScanSearchEngine> {
-  if (!scanEnginePromise) {
-    scanEnginePromise = (async () => {
-      const packs = await loadSearchTextPacks({ resources: webResources() });
-      return new ScanSearchEngine(packs);
-    })();
-    scanEnginePromise.catch(() => { scanEnginePromise = null; });
-  }
-  return scanEnginePromise;
-}
-
 export function getWebLawGraph(): Promise<ShardedLawGraphEngine> {
   if (!graphEnginePromise) {
     graphEnginePromise = createShardedLawGraphEngine({ resources: webResources(), sha256HexFn: sha256Hex });
     graphEnginePromise.catch(() => { graphEnginePromise = null; });
   }
   return graphEnginePromise;
-}
-
-function getWebSqliteRuntime(): Promise<SqliteFts5RuntimeHandle> {
-  if (!sqliteHandlePromise) {
-    sqliteHandlePromise = getSharedSqliteFts5Runtime({ resources: webResources() });
-  }
-  return sqliteHandlePromise;
 }
 
 export function getWebSqliteReadyFlag(): boolean {
@@ -64,13 +60,10 @@ export function setWebSqliteReadyFlag(): void {
 }
 
 export async function installOrGetWebSqliteEngine(onProgress?: (stage: string) => void) {
-  onProgress?.('正在下载并校验 SQLite WASM 与 FTS5 索引分包（首次约 22.8MB，已缓存则秒级完成）…');
-  const handle = await getWebSqliteRuntime();
-  onProgress?.('正在浏览器本地完成只读反序列化与索引初始化…');
-  const engine = await handle.warmup();
+  onProgress?.('正在校验 SQLite WASM 与法条、模型索引分包…');
+  await webSearch().verifySqlite();
   setWebSqliteReadyFlag();
   onProgress?.('SQLite FTS5 引擎已就绪');
-  return engine;
 }
 
 export async function searchWithWebEngine(
@@ -79,15 +72,8 @@ export async function searchWithWebEngine(
   bridge: ModelBridge,
 ): Promise<{ response: SearchResponse | null; fallbackUsed: boolean; fallbackModels: Array<{ modelId: string; lawTitle: string; article: string }> }> {
   const packPromise = req.includeGuidance === false ? Promise.resolve(null) : getWebLawBasisIndex();
-  if (engineKind === 'sqlite-fts5') {
-    const handle = await getWebSqliteRuntime();
-    const engine = await handle.warmup();
-    const rawRes = await engine.search(req);
-    return { response: applySearchGuidance(req, rawRes, await packPromise), fallbackUsed: false, fallbackModels: [] };
-  }
   try {
-    const engine = await getWebScanEngine();
-    const rawRes = await engine.search(req);
+    const rawRes = await webSearch().search(req, engineKind);
     return { response: applySearchGuidance(req, rawRes, await packPromise), fallbackUsed: false, fallbackModels: [] };
   } catch (e) {
     if (e instanceof SearchPackUnavailableError || (e && typeof e === 'object' && (e as { code?: string }).code === 'SEARCH_PACK_UNAVAILABLE')) {

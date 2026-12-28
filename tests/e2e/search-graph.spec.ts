@@ -248,3 +248,32 @@ test('SQLite 只显示已确认下界，可选择完整计数并按有效命中�
   await expect(nav).toContainText('第 1 页');
   expect(await hits.allTextContents()).toEqual(first);
 });
+
+for (const engine of ['scan', 'sqlite-fts5']) {
+  test(`${engine} 网页只查模型不碰法条包，缓存可在空闲释放后断网复用`, async ({ page, context }) => {
+    test.setTimeout(120_000);
+    const seen: string[] = [];
+    page.on('request', req => {
+      if (/search-(packs|sqlite)\//.test(req.url())) seen.push(req.url());
+    });
+    await page.clock.install();
+    await page.goto('/#library');
+    await page.getByTestId('ft-search-engine').selectOption(engine);
+    await page.getByTestId('ft-search-scope').selectOption('models');
+    await page.getByTestId('ft-search-input').fill('行政处罚法第32条');
+    await page.getByTestId('ft-search-btn').click();
+    await expect(page.getByTestId('ft-model-item')).toContainText('.mitigationRequired', { timeout: 60_000 });
+    expect(seen.filter(name => name.includes('models-'))).toHaveLength(1);
+    expect(seen.filter(name => name.includes('articles-'))).toHaveLength(0);
+    await page.locator('summary', { hasText: '检索内存设置' }).click();
+    const idle = page.getByTestId('ft-idle-ms');
+    await expect(idle).toHaveValue('900000');
+    await idle.selectOption('60000');
+    await page.clock.fastForward(65_000);
+    await context.setOffline(true);
+    await page.getByTestId('ft-search-input').fill('行政处罚法第33条');
+    await page.getByTestId('ft-search-btn').click();
+    await expect(page.getByTestId('ft-model-item').filter({ hasText: '.disposition' })).toBeVisible();
+    expect(seen.filter(name => name.includes('models-'))).toHaveLength(1);
+  });
+}
