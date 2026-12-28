@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { CatalogSource } from '../adapters/node-catalog-source.ts';
 import { DEFAULT_PUBLIC_BASE_URL } from '../lib/bridge/defaults.ts';
+import { installedRuntime } from './runtime-binding.mjs';
 import { resourceCacheDir } from './node-runtime.mjs';
 
 export function resourceOptions(args, allowed) {
@@ -20,12 +21,14 @@ export async function runResourcesCli(args) {
   if (args[0] !== 'update') throw new Error('请使用 sizhi resources update 更新已用资源。');
   const flags = resourceOptions(args.slice(1), ['--from-dir', '--base-url', '--cache-dir', '--identity']);
   const localDir = flags['from-dir'] && path.resolve(flags['from-dir']);
-  const identity = flags.identity;
+  const runtime = installedRuntime();
+  const identity = flags.identity ?? runtime?.target.identity;
+  if (runtime && identity !== runtime.target.identity) throw new Error('该资源清单不属于当前程序版本。');
   if ((localDir || identity) && !/^[a-f0-9]{64}$/.test(identity || '')) {
     throw new Error('导入请用 --identity 指定可信的目标清单摘要。');
   }
   const source = new CatalogSource({
-    cacheDir: resourceCacheDir(flags['cache-dir']), localDir, identity,
+    cacheDir: resourceCacheDir(flags['cache-dir']), localDir, identity, target: localDir ? undefined : runtime?.target,
     offline: Boolean(flags.offline), importOnly: Boolean(localDir), refresh: !localDir,
     baseUrl: flags['base-url'] || process.env.SIZHI_BASE_URL || DEFAULT_PUBLIC_BASE_URL,
   });

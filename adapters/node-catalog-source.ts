@@ -117,7 +117,7 @@ export class CatalogSource implements ResourceSource {
     return null;
   }
 
-  async updateUsed() {
+  async updateUsed(onProgress?: Parameters<typeof updateUsed>[4]) {
     const target = await this.inventory();
     const result = await updateUsed(target, this.usage.list(), async file => {
       let outcome: 'reused' | 'updated' = 'reused';
@@ -129,7 +129,7 @@ export class CatalogSource implements ResourceSource {
       }
       this.usage.record(target, file);
       return outcome;
-    });
+    }, undefined, onProgress);
     if (this.importOnly && !result.failed.length) await this.cache.save(inventoryPath, new TextEncoder().encode(JSON.stringify(target)));
     return result;
   }

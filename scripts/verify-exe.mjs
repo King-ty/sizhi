@@ -6,6 +6,7 @@
 
 import fs from 'node:fs';
 import { localInventory, checkResources } from '../adapters/node-resource-inventory.ts';
+import { verifyInstall } from './verify-runtime.mjs';
 import { inventoryPath } from '../lib/resources/manifest.ts';
 import { currentRelease } from './runtime-hashes.mjs';
 import http from 'node:http';
@@ -166,6 +167,7 @@ export async function verifyPackagedExecutables(opts = {}) {
   try {
     if (!selected || selected === 'small') await verifySmall(context);
     if (!selected || selected === summary.profile) await verifyOffline(context);
+    if (!selected) report.checks.installUpgrade = await verifyInstall(summary);
     report.ok = true;
     report.summaryMeta = { seaBytes: summary.seaBytes, smallTarBytes: summary.smallTarBytes, offlineTarBytes: summary.offlineTarBytes };
     return report;

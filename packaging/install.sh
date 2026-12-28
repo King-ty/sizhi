@@ -9,10 +9,13 @@ PREFIX="${HOME}/.local"
 FROM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETUP_AGENT=0
 SETUP_EXTRA=()
+RUNTIME_EXTRA=()
 HAS_TARGET=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --offline) RUNTIME_EXTRA+=(--offline); shift ;;
+    --base-url|--cache-dir) RUNTIME_EXTRA+=("$1" "$2"); shift 2 ;;
     --prefix) PREFIX="$2"; shift 2 ;;
     --from) FROM_DIR="$(cd "$2" && pwd)"; shift 2 ;;
     --setup-agent) SETUP_AGENT=1; shift ;;
@@ -27,34 +30,19 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-SRC_BIN="${FROM_DIR}/bin/sizhi"
-if [[ ! -f "${SRC_BIN}" ]]; then SRC_BIN="${FROM_DIR}/sizhi"; fi
-if [[ ! -f "${SRC_BIN}" ]]; then
-  echo "未找到 sizhi 可执行文件（查找 ${FROM_DIR}/bin/sizhi 或 ${FROM_DIR}/sizhi）" >&2
-  exit 1
+SRC_BIN="${FROM_DIR}/sizhi"
+[[ -f "$SRC_BIN" && ! -L "$SRC_BIN" && -f "$FROM_DIR/SHA256SUMS" ]] || {
+  echo "缺少发行包程序或 SHA256SUMS" >&2; exit 1
+}
+expected="$(awk '$2 == "sizhi" {print $1}' "$FROM_DIR/SHA256SUMS")"
+if command -v shasum >/dev/null 2>&1; then
+  actual="$(shasum -a 256 < "$SRC_BIN" | awk '{print $1}')"
+else
+  actual="$(sha256sum < "$SRC_BIN" | awk '{print $1}')"
 fi
-
-if [[ -f "${FROM_DIR}/SHA256SUMS" ]] && command -v shasum >/dev/null 2>&1; then
-  (cd "${FROM_DIR}" && shasum -a 256 -c SHA256SUMS --ignore-missing >/dev/null) || {
-    echo "SHA-256 校验失败，拒绝安装" >&2
-    exit 1
-  }
-fi
-
+[[ "$expected" == "$actual" ]] || { echo "程序 SHA-256 校验失败" >&2; exit 1; }
 DEST_BIN_DIR="${PREFIX}/bin"
-DEST_SHARE_RES="${PREFIX}/share/sizhi/resources"
-mkdir -p "${DEST_BIN_DIR}" "${DEST_SHARE_RES}"
-
-cp "${SRC_BIN}" "${DEST_BIN_DIR}/sizhi"
-chmod +x "${DEST_BIN_DIR}/sizhi"
-
-if [[ -d "${FROM_DIR}/resources" ]]; then
-  TMP_RES="${DEST_SHARE_RES}.tmp.$$"
-  rm -rf "${TMP_RES}"
-  cp -R "${FROM_DIR}/resources" "${TMP_RES}"
-  rm -rf "${DEST_SHARE_RES}"
-  mv "${TMP_RES}" "${DEST_SHARE_RES}"
-fi
+"$SRC_BIN" runtime install --prefix "$PREFIX" --from "$FROM_DIR" ${RUNTIME_EXTRA[@]+"${RUNTIME_EXTRA[@]}"}
 
 echo "已安装二进制：${DEST_BIN_DIR}/sizhi"
 echo "如未将 ${DEST_BIN_DIR} 加入 PATH，请手动加入（或直接使用绝对路径调用）。"

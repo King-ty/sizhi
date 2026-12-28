@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { replenish } from '../../cli/runtime-install.mjs';
 import { CatalogSource } from '../../adapters/node-catalog-source.ts';
 import { contentKey } from '../../adapters/node-resource-usage.ts';
 import { localInventory, saveInventory } from '../../adapters/node-resource-inventory.ts';
@@ -116,4 +117,36 @@ test('离线目录导入不联网，可信摘要、来源版本和组件范围�
   const extension = 'wasm-z3/z3_bridge.wasm';
   const plan = planUpdates(next.target, [{ file: extension, digest: '0'.repeat(64), upstreamCommit: 'old', schema: 1 }]);
   assert.deepEqual(plan.skipped, [extension]);
+});
+
+test('第八个分包失败后有 7/8 持久进度，只补缺少的一包，重试与网络授权互不干扰', async t => {
+  const { root, opts, requests, change } = environment(t);
+  const old = new CatalogSource(opts);
+  for (let i = 0; i < 8; i++) await old.readBytes(file(i));
+  const next = corpus(1);
+  change(next);
+  const source = new CatalogSource({ ...opts, target: next.target, fetchFn: url => {
+    if (requests.length === 7) { requests.push(new URL(url).pathname.slice(8)); throw new Error('offline'); }
+    return opts.fetchFn(url);
+  } });
+  const result = await replenish(root, source);
+  assert.equal(result.completed, 7);
+  assert.equal(result.total, 8);
+  assert.equal(requests.length, 8);
+  assert.deepEqual(result.remaining, [requests[7]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, '.updates.json'), 'utf8')), result);
+  requests.length = 0;
+  const offline = new CatalogSource({ ...opts, target: next.target, offline: true });
+  const needsApproval = await replenish(root, offline);
+  assert.ok(needsApproval.authorization);
+  assert.deepEqual(needsApproval.remaining, result.remaining);
+  assert.equal(requests.length, 0);
+  const available = new CatalogSource({ ...opts, target: next.target });
+  assert.equal((await available.readJson(result.remaining[0])).revision, 1);
+  assert.deepEqual(requests, result.remaining);
+  const final = await replenish(root, available);
+  assert.equal(final.completed, 8);
+  assert.deepEqual(final.remaining, []);
+  assert.equal(requests.length, 1);
+  assert.equal((await old.readJson(file(0))).revision, 0);
 });

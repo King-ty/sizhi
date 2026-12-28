@@ -23,10 +23,10 @@ function sha256File(p) {
   return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
-function sealPackage(dir, profile, inventory) {
+function sealPackage(dir, profile, inventory, release) {
   const metadata = {
-    format: 'sizhi-package', version: 1, ...currentRelease, profile,
-    resourceIdentity: inventory?.identity, components: inventory?.components ?? {},
+    format: 'sizhi-package', version: 1, ...currentRelease, ...release, profile,
+    components: profile === 'small' ? {} : inventory.components,
     stats: inventory?.stats,
   };
   fs.writeFileSync(path.join(dir, 'package-info.json'), JSON.stringify(metadata, null, 2) + '\n');
@@ -86,7 +86,8 @@ export async function buildLocalPackages(opts = {}) {
   const source = path.join(ROOT, 'public');
   const profile = profileName(opts.profile || 'standard');
   if (!['standard', 'full'].includes(profile)) throw new Error('离线包请选择 standard 或 full。');
-  const inventory = selectInventory(checkResources(source, profile, currentRelease), profile);
+  const offered = checkResources(source, profile, currentRelease);
+  const inventory = selectInventory(offered, profile);
   const platformTarget = opts.platformTarget || `${process.platform}-${process.arch}`;
   if (!/^[\w.-]+$/.test(platformTarget)) throw new Error('非法平台标识。');
   const binName = platformTarget.startsWith('windows') || process.platform === 'win32' ? 'sizhi.exe' : 'sizhi';
@@ -96,10 +97,16 @@ export async function buildLocalPackages(opts = {}) {
   fs.mkdirSync(outDir, { recursive: true });
 
   const bundleWork = path.join(ROOT, '.cache/sizhi-pack');
-  const { bundleFile, sizeBytes: bundleBytes } = await buildJsBundle({ workDir: bundleWork });
-  const seaOut = path.join(ROOT, 'release-dist', platformTarget.startsWith('darwin') || process.platform === 'darwin' ? binName : binName);
-  const sea = buildWithNodeSea(bundleFile, seaOut);
-  console.log(`[package:local] Node SEA 二进制就绪：${seaOut}（${(sea.sizeBytes / 1048576).toFixed(2)} MB，JS bundle ${(bundleBytes / 1048576).toFixed(2)} MB）`);
+  const seaOut = path.join(ROOT, 'release-dist', binName);
+  async function buildEntry(kind, catalog, dest) {
+    const release = { releaseId: crypto.randomUUID(), profile: kind, resourceIdentity: catalog.identity };
+    const { bundleFile, sizeBytes } = await buildJsBundle({ workDir: bundleWork, release });
+    const sea = buildWithNodeSea(bundleFile, dest);
+    console.log(`[package:local] ${kind} 独立入口 ${release.releaseId}（${(sea.sizeBytes / 1048576).toFixed(2)} MB）`);
+    return { sea, bundleBytes: sizeBytes, release };
+  }
+  const { sea, bundleBytes, release: light } = await buildEntry('small', offered, seaOut);
+  const { sea: offlineSea, release: complete } = await buildEntry(profile, inventory, path.join(bundleWork, binName));
 
   const smallName = `sizhi-${platformTarget}-small`;
   const offlineName = `sizhi-${platformTarget}-${profile === 'standard' ? 'offline' : 'full'}`;
@@ -109,7 +116,8 @@ export async function buildLocalPackages(opts = {}) {
   fs.rmSync(offlineStage, { recursive: true, force: true });
 
   copyCommonFiles(smallStage, sea.file, binName);
-  copyCommonFiles(offlineStage, sea.file, binName);
+  copyCommonFiles(offlineStage, offlineSea.file, binName);
+  fs.writeFileSync(path.join(smallStage, 'runtime-index.json'), JSON.stringify(offered) + '\n');
   await buildLightweightWebUiToStage(smallStage);
   fs.cpSync(path.join(smallStage, 'web-ui'), path.join(offlineStage, 'web-ui'), { recursive: true });
   fs.writeFileSync(path.join(smallStage, 'README-PACKAGE.txt'), [
@@ -121,7 +129,7 @@ export async function buildLocalPackages(opts = {}) {
     '接入 Agent MCP 与 Skill：./' + binName + ' install（支持 --agent 与 --config 指定目标配置）',
     '本地网页 + API + Streamable HTTP MCP 一体化服务：./' + binName + ' serve（内置 web-ui 页面，仅监听本机回环，API/MCP 需 token）',
   ].join('\n') + '\n', 'utf8');
-  sealPackage(smallStage, 'small');
+  sealPackage(smallStage, 'small', offered, light);
 
   const resources = path.join(offlineStage, 'resources');
   copyResources(source, resources, inventory);
@@ -132,7 +140,7 @@ export async function buildLocalPackages(opts = {}) {
     '强制离线自证：./' + binName + ' selfcheck <bundle.json> --offline；离线网页+API+MCP：./' + binName + ' serve --offline',
     '注意：包内 resources/ 只含运行时资源（索引、参数分包、锁定语料与 WASM），不含任何测试向量或预计算表（qa-data）。',
   ].join('\n') + '\n', 'utf8');
-  sealPackage(offlineStage, profile, inventory);
+  sealPackage(offlineStage, profile, inventory, complete);
 
   // 目录布局防呆：两个运行包内都不允许出现 qa-data / manifest.json / catalog.json / precompute-* / verification-vectors.json
   for (const base of [smallStage, offlineStage]) {

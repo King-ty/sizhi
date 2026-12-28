@@ -1,3 +1,4 @@
+import { installedRuntime } from './runtime-binding.mjs';
 import { sharedLoad } from '../lib/bridge/shared-load.ts';
 // Shared Node runtime for CLI, MCP server and local HTTP server.
 // Default model runs use shared WasmModelBridge over ResourceSource; metadata uses IndexModelBridge
@@ -170,7 +171,8 @@ export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
   if (opts.resources) return opts.resources;
   const offline = isOffline(opts.offline);
   const explicitDir = opts.resourcesDir || process.env.SIZHI_RESOURCES_DIR;
-  const candidates = explicitDir ? [explicitDir] : [
+  const runtime = installedRuntime();
+  const candidates = explicitDir ? [explicitDir] : runtime ? [path.join(runtime.dir, 'resources')] : [
     path.join(path.dirname(process.execPath), 'resources'),
     path.join(path.dirname(process.execPath), '..', 'resources'),
     path.join(path.dirname(process.execPath), '..', 'share', 'sizhi', 'resources'),
@@ -183,15 +185,16 @@ export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
       const dir = path.resolve(candidate);
       if (fs.existsSync(path.join(dir, inventoryPath))) { localDir = dir; break; }
       // An unversioned developer directory must never be mixed with a different release.
-      if (fs.existsSync(path.join(dir, 'model-data/models-index.json'))) return getLocalFsSource(dir);
+      if (!runtime && fs.existsSync(path.join(dir, 'model-data/models-index.json'))) return getLocalFsSource(dir);
     }
   }
   const baseUrl = opts.baseUrl || process.env.SIZHI_BASE_URL || DEFAULT_PUBLIC_BASE_URL;
   const cacheDir = resourceCacheDir(opts.cacheDir);
-  const source = { localDir, baseUrl, cacheDir, offline, identity: opts.identity,
+  const source = { localDir, baseUrl, cacheDir, offline, identity: opts.identity ?? runtime?.target.identity,
     trackUsage: localDir !== path.join(root, 'public') || Boolean(opts.cacheDir || process.env.SIZHI_CACHE_DIR) };
-  if (opts.prompt || opts.fetchFn || opts.bypassCache) return new CatalogSource({ ...source, prompt: opts.prompt, fetchFn: opts.fetchFn });
   const key = JSON.stringify(source);
+  if (runtime) source.target = runtime.target;
+  if (opts.prompt || opts.fetchFn || opts.bypassCache) return new CatalogSource({ ...source, prompt: opts.prompt, fetchFn: opts.fetchFn });
   if (!httpSourceCache.has(key)) httpSourceCache.set(key, new CatalogSource(source));
   return httpSourceCache.get(key);
 }

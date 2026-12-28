@@ -3,6 +3,10 @@
 param(
   [string]$Prefix = "$env:LOCALAPPDATA\sizhi",
   [string]$FromDir = $PSScriptRoot,
+  [switch]$Offline,
+  [switch]$NoPath,
+  [string]$BaseUrl,
+  [string]$CacheDir,
   [switch]$SetupAgent,
   [string]$Scope = "",
   [string]$ProjectDir = "",
@@ -14,40 +18,21 @@ param(
 
 $ErrorActionPreference = "Stop"
 $srcBin = Join-Path $FromDir "sizhi.exe"
-if (-not (Test-Path $srcBin)) { $srcBin = Join-Path $FromDir "bin\sizhi.exe" }
-if (-not (Test-Path $srcBin)) { throw "未找到 sizhi.exe（查找 $FromDir）" }
-
 $sums = Join-Path $FromDir "SHA256SUMS"
-if (Test-Path $sums) {
-  Get-Content $sums | ForEach-Object {
-    $parts = $_ -split '\s+', 2
-    if ($parts.Count -eq 2) {
-      $rel = $parts[1].Trim().TrimStart('*')
-      $target = Join-Path $FromDir $rel
-      if (Test-Path $target) {
-        $actual = (Get-FileHash -Algorithm SHA256 $target).Hash.ToLower()
-        if ($actual -ne $parts[0].ToLower()) { throw "SHA-256 校验失败：$rel" }
-      }
-    }
-  }
-}
-
+$entry = @(Get-Content -LiteralPath $sums | Where-Object { $_ -cmatch '^[a-f0-9]{64}  sizhi\.exe$' })
+$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $srcBin).Hash.ToLowerInvariant()
+if ($entry.Count -ne 1 -or $entry[0] -cne "$actual  sizhi.exe") { throw "程序 SHA-256 校验失败" }
 $binDir = Join-Path $Prefix "bin"
-$shareDir = Join-Path $Prefix "share\sizhi"
-$resDir = Join-Path $shareDir "resources"
-New-Item -ItemType Directory -Force -Path $binDir, $shareDir | Out-Null
 $destExe = Join-Path $binDir "sizhi.exe"
-Copy-Item $srcBin $destExe -Force
+$runtimeArgs = @("runtime", "install", "--prefix", $Prefix, "--from", $FromDir)
+if ($Offline) { $runtimeArgs += "--offline" }
+if ($BaseUrl) { $runtimeArgs += @("--base-url", $BaseUrl) }
+if ($CacheDir) { $runtimeArgs += @("--cache-dir", $CacheDir) }
+& $srcBin @runtimeArgs
+if ($LASTEXITCODE -ne 0) { throw "安装未完成，请检查发行包完整性和安装目录写权限。" }
 
-$fromRes = Join-Path $FromDir "resources"
-if (Test-Path $fromRes) {
-  if (Test-Path $resDir) { Remove-Item $resDir -Recurse -Force }
-  Copy-Item $fromRes $resDir -Recurse -Force
-}
-
-# 二进制自动查找同级 ../resources 与 ../share/sizhi/resources（Windows 下 ../share/sizhi/resources 与 Unix 布局一致）
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if ($userPath -notlike "*$binDir*") {
+if (-not $NoPath -and $userPath -notlike "*$binDir*") {
   [Environment]::SetEnvironmentVariable("Path", "$userPath;$binDir", "User")
   Write-Host "已把 $binDir 加入用户 PATH（新开终端生效）。"
 }
