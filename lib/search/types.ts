@@ -74,6 +74,8 @@ export interface ArticleHit {
 }
 
 export interface ModelHit {
+  edition?: string;
+  canonicalEdition?: string;
   modelId: string;
   lawTitle: string;
   article: string;
@@ -106,6 +108,8 @@ export interface ArticleTextRecord {
 }
 
 export interface ModelTextRecord {
+  edition?: string;
+  canonicalEdition?: string;
   modelId: string;
   lawTitle: string;
   article: string;
@@ -121,7 +125,7 @@ export interface ScanTextPack {
   records: unknown[];
 }
 
-export const SEARCH_INDEX_SQL_VERSION = 1;
+export const SEARCH_INDEX_SQL_VERSION = 2;
 export const SEARCH_TEXT_PACK_VERSION = 1;
 export const LAW_BASIS_PACK_FORMAT = 'sizhi-law-basis-pack' as const;
 export const LAW_BASIS_PACK_VERSION = 1;

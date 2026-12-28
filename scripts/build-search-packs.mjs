@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import sqlite3Init from '@sqlite.org/sqlite-wasm';
+import { canonicalEdition } from '../lib/bridge/catalog-editions.ts';
 import { bigramTokens } from '../lib/search/bigram.ts';
 import { FTS5_DDL_SQL, FTS5_DDL_VERSION } from '../lib/search/sqlite-fts5-engine.ts';
 import { SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
@@ -56,6 +57,7 @@ export function collectCorpusArticleRows(publicDir, corpusRegistry) {
 export function buildModelTextRows(models) {
   return models.map((m) => ({
     modelId: m.id,
+    edition: m.edition, canonicalEdition: canonicalEdition(m),
     lawTitle: m.lawTitle || m.lawOfficialTitle || '',
     article: m.article !== undefined && m.article !== null ? String(m.article) : '',
     text: [m.lawTitle || m.lawOfficialTitle || '', m.conclusion || '', m.scopeNote || '', m.externalFacts || ''].filter(Boolean).join('\n'),
@@ -96,7 +98,7 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
     db.exec('PRAGMA temp_store = MEMORY;');
     db.exec(FTS5_DDL_SQL);
     const stFts = db.prepare('INSERT INTO fts(rowid, lawTitle, body) VALUES (?, ?, ?)');
-    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, content) VALUES (?, ?, ?, ?, ?, ?)');
+    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content) VALUES (?, ?, ?, ?, ?, ?, ?)');
     const stInfo = db.prepare('INSERT OR REPLACE INTO pack_info(k, v) VALUES (?, ?)');
     try {
       db.exec('BEGIN');
@@ -105,7 +107,7 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
         const title = String(r.lawTitle || '');
         stFts.bind([rowid, bigramTokens(title).join(' '), bigramTokens(r.text).join(' ')]).step();
         stFts.reset();
-        stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.text || '')]).step();
+        stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.canonicalEdition ?? r.edition ?? ''), String(r.text || '')]).step();
         stMeta.reset();
       });
       stInfo.bind(['upstreamCommit', upstreamCommit]).step(); stInfo.reset();
@@ -155,7 +157,7 @@ export async function buildSqliteFts5Packs({ publicDir, upstreamCommit, articleR
     locateFile: () => 'sqlite3.wasm',
   });
 
-  const modelInputRows = modelRows.map((r) => ({ ref: r.modelId, lawTitle: r.lawTitle, article: r.article, edition: '', text: r.text }));
+  const modelInputRows = modelRows.map((r) => ({ ...r, ref: r.modelId }));
 
   const buildOne = async (name, rows, kindTag) => {
     const rawBuf = await buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit);

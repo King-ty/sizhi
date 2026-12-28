@@ -125,6 +125,8 @@ export class WasmModelBridge implements ModelBridge {
     return this.meta.getModelSpec(modelId);
   }
 
+  async getCatalogVersion() { return this.meta.getCatalogVersion?.(); }
+
   async getUpstreamCommit(): Promise<string> {
     if (this.metadata) return this.metadata.getUpstreamCommit();
     const idx = await this.loadPackIndex();

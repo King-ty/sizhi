@@ -1,6 +1,7 @@
 // Pure build-time exporter for runtime model index (models-index.json) + lazy spec-packs.
 // Runtime spec-packs hold full params/result plus verbatim model reading fields (never test vectors).
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { encodeModelsIndex } from '../lib/bridge/model-index.ts';
@@ -26,6 +27,7 @@ export function modelToSpecExtra(m) {
     precomputeMode: m.precomputeMode || (m.supported === false ? 'unsupported' : 'sample'),
     quoteVerified: Boolean(m.quoteVerified),
   };
+  if (m.editionLink) out.editionLink = m.editionLink;
   if (m.sourceStatus) out.sourceStatus = m.sourceStatus;
   if (m.quoteLocation) out.quoteLocation = m.quoteLocation;
   if (m.skipReason) out.skipReason = m.skipReason;
@@ -52,6 +54,7 @@ export function modelToIndexEntry(m, specPackIndex) {
     precomputeMode: m.precomputeMode || (m.supported === false ? 'unsupported' : 'sample'),
     quoteVerbatim: Boolean(m.quoteVerbatim),
   };
+  if (m.editionLink) entry.editionLink = m.editionLink;
   if (m.sourceStatus) entry.sourceStatus = m.sourceStatus;
   // The declaration already identifies an exact hit. Keep alternative locations visible in list results.
   if (m.quoteLocation && (m.sourceStatus !== 'verified' || m.quoteLocation.lawKey !== m.lawId
@@ -81,7 +84,8 @@ export function exportRuntimeModelData(runtimeDataDir, upstreamCommit, catalogMo
   }
 
   const indexObj = encodeModelsIndex(upstreamCommit, specPacks, indexModels);
-  const text = JSON.stringify(indexObj);
+  const versionId = createHash('sha256').update(JSON.stringify(indexObj)).digest('hex');
+  const text = JSON.stringify({ ...indexObj, versionId });
   const bytes = Buffer.byteLength(text, 'utf8');
   if (bytes > MAX_MODELS_INDEX_BYTES) {
     throw new Error(`models-index.json 体积超限（${(bytes / 1024 / 1024).toFixed(2)}MB > 8MB），拒绝写出超标索引`);

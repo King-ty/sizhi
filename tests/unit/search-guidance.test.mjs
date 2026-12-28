@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ScanSearchEngine } from '../../lib/search/scan-engine.ts';
-import { SqliteFts5Engine } from '../../lib/search/sqlite-fts5-engine.ts';
+import { FTS5_DDL_VERSION, SqliteFts5Engine } from '../../lib/search/sqlite-fts5-engine.ts';
 import { computeSearchGuidance, applySearchGuidance, parseLawBasisPack } from '../../lib/search/guidance.ts';
 import { loadLawBasisPack, clearLawBasisPackCache, LawBasisPackUnavailableError } from '../../adapters/law-basis-pack.ts';
 import { LocalFsSource } from '../../adapters/node-resource-sources.ts';
@@ -171,7 +171,7 @@ test('exactLawTitle 过滤：scan 与 sqlite-fts5 引擎都只保留精确法名
   await assert.rejects(() => scan.search({ query: '道路', exactLawTitle: true }), /lawTitle/);
 
   const mockExec = async (sql, params) => {
-    if (sql.includes('pack_info')) return params[0] === 'schemaVersion' ? [{ v: '1' }] : [{ v: 'c1' }];
+    if (sql.includes('pack_info')) return params[0] === 'schemaVersion' ? [{ v: String(FTS5_DDL_VERSION) }] : [{ v: 'c1' }];
     return [
       { ref: 'r1', lawTitle: '虚构道路交通安全法', article: '1', edition: '', content: '第一条 道路通行规定', rank: -1 },
       { ref: 'r2', lawTitle: '虚构道路交通安全法实施条例', article: '1', edition: '', content: '第一条 道路通行实施细则', rank: -1.5 },

@@ -1,3 +1,4 @@
+import { editionLabel } from '../../lib/verify/edition.ts';
 import { sourceDescription } from '../../lib/verify/model-source.ts';
 import { displayCheckValue, jointSummary } from '../../lib/selfcheck/diagnostic.ts';
 import { useState } from 'react';
@@ -61,7 +62,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
                 <pre className="law-quote pre-wrap">{c.actual.text}</pre>
                 {typeof c.actual.matchedSha256 === 'string' && <code>SHA-256 {c.actual.matchedSha256}</code>}
               </details>}
-              {c.modelSource?.quoteVerbatim && <div className="small">模型引文（{c.modelSource.edition}） {sourceDescription(c.modelSource)}</div>}
+              {c.modelSource?.quoteVerbatim && <div className="small">模型引文（{editionLabel(c.modelSource)}） {sourceDescription(c.modelSource)}</div>}
               {!c.ok && (
                 <>
                   <div className="caret-line mono">^</div>

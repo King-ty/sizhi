@@ -228,3 +228,13 @@ test('模型库补查结论时标明来源，切回直接查询后清除提示�
   await expect(page.getByTestId('lib-match-reason')).toHaveCount(0);
   expect(packs.length).toBe(previous);
 });
+
+test('同一锁定条文保留模型日期，并展示可核实的标准版次', async ({ page }) => {
+  await page.goto('/#library');
+  await page.getByTestId('lib-search').fill('DomesticViolence.Handling.policeResponse');
+  const hit = page.locator('[data-testid="lib-model-item"][data-model-id$=".Handling.policeResponse"]');
+  await expect(hit).toContainText('2015-12-27（模型日期 2016-03-01）');
+  await hit.click();
+  await expect(page.getByTestId('lib-model-id')).toContainText('Handling.policeResponse');
+  await expect(page.getByRole('heading', { name: /模型声明条文.*2015-12-27.*2016-03-01/ })).toBeVisible();
+});

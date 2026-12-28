@@ -1,3 +1,4 @@
+import type { EditionLink } from '../verify/edition.ts';
 import type { Tri, UnitTag } from '../ir/types.ts';
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -99,6 +100,7 @@ export interface QuoteLocation {
 }
 
 export interface ModelSource {
+  editionLink?: EditionLink;
   /** Text equality is independent of the source claimed by the model. */
   sourceStatus?: 'verified' | 'different-source' | 'unverified';
   quoteLocation?: QuoteLocation;
@@ -165,6 +167,7 @@ export interface RunResult {
 
 export interface ModelBridge {
   getUpstreamCommit?(): Promise<string>;
+  getCatalogVersion?(): Promise<string | undefined>;
   listModels(filter?: { lawId?: string; text?: string; includeUnsupported?: boolean }): Promise<ModelSummary[]>;
   getModelSpec(modelId: string): Promise<ModelSpec>;
   run(modelId: string, args: JsonValue[]): Promise<RunResult>;

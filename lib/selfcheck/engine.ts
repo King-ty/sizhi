@@ -179,8 +179,8 @@ export async function runSelfCheck(
 
     actualResults[c.id] = result;
 
-    const { lawTitle, article, edition, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 } = spec;
-    const modelSource = { lawTitle, article, edition, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 };
+    const { lawTitle, article, edition, editionLink, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 } = spec;
+    const modelSource = { lawTitle, article, edition, editionLink, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 };
     const hasExpect = c.expectedResult !== undefined || c.expectedConclusion !== undefined;
     const problems: string[] = [];
     if (c.expectedResult !== undefined && canonicalKey(result) !== canonicalKey(c.expectedResult)) {

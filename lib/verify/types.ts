@@ -48,6 +48,8 @@ export interface QuoteReportItem {
   matchedLawTitle?: string;
   matchedArticle?: string;
   matchedEdition?: string;
+  suppliedEdition?: string;
+  citationEdition?: string;
   matchedParagraph?: string;
   matchedSha256?: string;
   matchedRange?: { start: number; end: number };

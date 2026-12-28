@@ -9,6 +9,7 @@ export interface CorpusLawEntry {
   canonicalTitle: string;
   edition?: string;
   effective?: string;
+  currentEdition?: { asOf: string; edition: string; source: string };
   pack: string;
   fileCount: number;
 }

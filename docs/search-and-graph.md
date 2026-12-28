@@ -43,7 +43,7 @@
     - `model-data/search-sqlite/sqlite3.wasm`（约 0.87MB）；
     - `model-data/search-sqlite/articles-fts.sqlite.gz`、`models-fts.sqlite.gz`（分别约 10.86MB / 11.05MB gzip，合计下载约 22.8MB）；
     - `model-data/search-sqlite/pack-index.json`：记录 `upstreamCommit`、`schemaVersion`、各文件相对 `model-data/` 路径、`sha256`、压缩/解压后字节数。
-  - **FTS5 表结构**：`fts USING fts5(lawTitle, body, content='', tokenize='unicode61')`（contentless 无内容表，避免与 `meta` 重复存原文）；`meta(rowid, ref, lawTitle, article, edition, content)` 存展示用原文与元数据；`pack_info(k, v)` 存 `schemaVersion='1'`、`upstreamCommit`。
+  - **FTS5 表结构**：`fts USING fts5(lawTitle, body, content='', tokenize='unicode61')`（contentless 无内容表，避免与 `meta` 重复存原文）；`meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content)` 存展示用原文与元数据；`pack_info(k, v)` 存 `schemaVersion='2'`、`upstreamCommit`。
   - **中文分词**（`lib/search/bigram.ts`）：纯 TS 确定性的「去重中文相邻二字 bigram + ASCII/数字词」分词，构建期写入 `fts` 前与运行期查询时**调用同一个函数**，不受不同操作系统 ICU/分词库差异影响。
   - **查询构造**（`lib/search/sqlite-fts5-engine.ts`）：
     - `ftsMatchExpressionFromQuery` 把长度 ≥2 的词元用双引号包裹（内部 `"` 替换为 `""`）以 `AND` 连接为 `"t1" AND "t2"`，通过 `?` 参数绑定传给 `fts MATCH ?`——用户输入永远只是绑定参数，不可能拼接进 SQL 语法（防注入）；
@@ -140,3 +140,15 @@
 
 - `SearchEngine` 接口允许未来新增向量/混合检索后端（如向量 cosine 召回 + scan 复核），届时只需实现同接口并在宿主显式选择；本期货架**不打包向量模型、不接推理**。
 - `LawGraphEngine` 窄接口（`getModelLinks`/`getArticleNodes`/`findArticlePaths`）屏蔽底层存储：将来若数据规模大到内存分桶不够用，可另写持久化图后端适配同一接口，而不改动 `checkGraphGaps` 纯函数逻辑或 MCP 工具契约。
+
+## 目录与版次
+
+`legal_list_models` 和本地 `GET /api/models` 接受 `lawTitle`、`lawId`、`edition`、`article`、`paragraph`、`modelId` 和 `query`。日期用 `YYYY-MM-DD`，`edition=all` 查看所有版次。条款可用“第九条之一”“第2款”或规范数字。目录按法名、法源、版次、自然条款号和模型 ID 排序。`limit` 默认为 50，上限 200。`offset` 从 0 开始。普通页尽量保持同条完整，超大组会带 `splitGroup` 和 `remainingInGroup`。
+
+- 按 `nextCall` 翻主列表。`total` 指直接查询的全部结果，`returned` 是本页条数。应使用 `hasMore` 和 `nextOffset` 判断，不能按固定页长推进。
+- 按 `relatedNextCall` 翻本页的 `relatedModels`，默认 20 条，可传 `relatedLimit` 和 `relatedOffset`。同法、同版、同条，先同款。所有主列表直接结果均排除在关联列表外，包括当前页尚未展示的结果。`sameArticleTotal` 含直接与关联项目。
+- 两种续查均带 `catalogVersion`，保留排序版本、目录与时效依据。目标变化后 HTTP 返回 409，MCP 返回工具错误，客户端应重查首屏。主列表翻页后从头展示新一页的关联项。
+
+锁定语料把登记日期和生效日期列为候选别名。只有法源、条号、路径和文件摘要经核对一致时才在模型目录归一，`edition` 保留原值。Scan 和 SQLite 结果附 `canonicalEdition`。SQLite 需要重建或安装适配当前结构的索引。自证的引文条目同时返回 `suppliedEdition`、`citationEdition`（如有）、`matchedEdition` 与实际依据摘要。
+
+当前锁定包没有当日现行证明。不能根据日期最大值、收录状态或生效日期推断当日效力。若以后上游锁定元数据提供 `current_edition`，须有 `status=current`、与登记版次一致的 `edition`、可引用的 `source` 与当日 `as_of`，并经过已锁定条文校验，才可用于优先显示。按中国标准时间核对日期，过期、缺失或相互矛盾时保留所有候选。可通过 `editionPolicy` 查看依据与隐藏量，`allEditionsCall` 恢复所有候选。

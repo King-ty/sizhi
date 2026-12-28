@@ -1,3 +1,4 @@
+import { validEditionLink, type EditionLink } from '../verify/edition.ts';
 import type { ModelSource, ModelSummary, QuoteLocation } from './types.ts';
 
 export interface ModelsIndexEntry extends ModelSource {
@@ -20,6 +21,7 @@ export interface ModelsIndexEntry extends ModelSource {
 export interface ModelsIndexFile {
   format: 'sizhi-models-index';
   version: 1 | 2;
+  versionId?: string;
   upstreamCommit: string;
   specPacks: string[];
   models: ModelsIndexEntry[];
@@ -27,7 +29,7 @@ export interface ModelsIndexFile {
 
 type Law = [id: string, title: string, edition: string];
 type Attributes = [supported: boolean, verbatim: boolean, status: ModelsIndexEntry['sourceStatus'] | null,
-  sourceEdition: string | null, skipReason: string | null, precomputeMode: ModelSummary['precomputeMode'] | null];
+  sourceEdition: string | null, skipReason: string | null, precomputeMode: ModelSummary['precomputeMode'] | null, link?: EditionLink];
 type Row = [prefix: number, name: string, law: number, article: string, paragraph: string,
   attributes: number, paramCount: number, specPackIndex: number, alternateLocation?: QuoteLocation];
 
@@ -51,8 +53,10 @@ export function encodeModelsIndex(upstreamCommit: string, specPacks: string[], m
   const rows = models.map(m => {
     const dot = m.id.lastIndexOf('.') + 1;
     const law = laws.code([m.lawId, m.lawTitle ?? '', m.edition]);
-    const details = attrs.code([m.supported, Boolean(m.quoteVerbatim), m.sourceStatus ?? null,
-      m.sourceEdition ?? null, m.skipReason ?? null, m.precomputeMode ?? null]);
+    const values: Attributes = [m.supported, Boolean(m.quoteVerbatim), m.sourceStatus ?? null,
+      m.sourceEdition ?? null, m.skipReason ?? null, m.precomputeMode ?? null];
+    if (m.editionLink) values.push(m.editionLink);
+    const details = attrs.code(values);
     const row: Row = [prefixes.code(m.id.slice(0, dot)), m.id.slice(dot), law, m.article, m.paragraph ?? '',
       details, m.paramCount, m.specPackIndex];
     if (m.quoteLocation) row.push(m.quoteLocation);
@@ -78,7 +82,7 @@ export function parseModelsIndex(raw: unknown): ModelsIndexFile {
       || !data.prefixes.every(string)) invalid();
   for (const law of data.laws) if (!Array.isArray(law) || law.length !== 3 || !law.every(string)) invalid();
   for (const tuple of data.attributes) {
-    if (!Array.isArray(tuple) || tuple.length !== 6 || typeof tuple[0] !== 'boolean' || typeof tuple[1] !== 'boolean'
+    if (!Array.isArray(tuple) || (tuple.length !== 6 && (tuple.length !== 7 || !validEditionLink(tuple[6]))) || typeof tuple[0] !== 'boolean' || typeof tuple[1] !== 'boolean'
         || ![null, 'verified', 'different-source', 'unverified'].includes(tuple[2] ?? null)
         || !(tuple[3] === null || string(tuple[3])) || !(tuple[4] === null || string(tuple[4]))
         || ![null, 'exhaustive', 'sample', 'unsupported'].includes(tuple[5] ?? null)) invalid();
@@ -98,6 +102,11 @@ export function parseModelsIndex(raw: unknown): ModelsIndexFile {
     const [supported, quoteVerbatim, sourceStatus, sourceEdition, skipReason, precomputeMode] = data.attributes[attr];
     const entry: ModelsIndexEntry = { id, lawId, lawTitle, article, paragraph, edition, supported, paramCount,
       specPackIndex, quoteVerbatim, conclusion };
+    const link = data.attributes[attr][6];
+    if (link) {
+      if (sourceStatus !== 'verified' || !link.dates.includes(edition)) invalid();
+      entry.editionLink = link;
+    }
     if (sourceStatus) entry.sourceStatus = sourceStatus;
     if (sourceEdition !== null) entry.sourceEdition = sourceEdition;
     if (skipReason !== null) entry.skipReason = skipReason;
@@ -111,5 +120,7 @@ export function parseModelsIndex(raw: unknown): ModelsIndexFile {
     return entry;
   });
   const { format, version, upstreamCommit, specPacks } = data;
-  return { format, version, upstreamCommit, specPacks, models };
+  const id = 'versionId' in data ? data.versionId : undefined;
+  if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))) invalid();
+  return { format, version, versionId: id, upstreamCommit, specPacks, models };
 }

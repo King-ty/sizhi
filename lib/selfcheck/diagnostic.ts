@@ -1,3 +1,4 @@
+import { editionLabel } from '../verify/edition.ts';
 import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue } from '../bridge/types.ts';
 import type { KeyFactItem, SelfCheckReport, JointElimination } from './types.ts';
@@ -64,7 +65,7 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
     lines.push(`  ↳ 期望：${fmtVal(c.expected)}`);
     lines.push(`  ↳ ${c.reason}`);
     if (c.modelIds?.length) lines.push(`  对应模型 ${c.modelIds.join('、')}`);
-    if (c.modelSource?.quoteVerbatim) lines.push(`  模型引文（${c.modelSource.edition}） ${sourceDescription(c.modelSource)}`);
+    if (c.modelSource?.quoteVerbatim) lines.push(`  模型引文（${editionLabel(c.modelSource)}） ${sourceDescription(c.modelSource)}`);
     if (!c.ok) {
       lines.push('  ^');
       lines.push(`  help: ${c.help}`);

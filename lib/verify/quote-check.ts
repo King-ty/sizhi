@@ -196,7 +196,13 @@ async function checkOne(q: QuoteInput, deps: QuoteCheckDeps): Promise<QuoteRepor
 
 export async function runQuoteChecks(quotes: readonly QuoteInput[], deps: QuoteCheckDeps) {
   const items: QuoteReportItem[] = [];
-  for (const q of quotes) items.push(await checkOne(q, deps));
+  for (const q of quotes) {
+    const item = await checkOne(q, deps);
+    const citation = q.citation && parseCitationText(q.citation);
+    if (q.edition) item.suppliedEdition = q.edition;
+    if (citation && citation.edition) item.citationEdition = citation.edition;
+    items.push(item);
+  }
   const feedback = items.filter(i => i.status === 'fail').map(i => i.message);
   return { items, feedback, passCount: items.length - feedback.length, failCount: feedback.length };
 }

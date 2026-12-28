@@ -1,3 +1,4 @@
+import { editionLabel } from '../../lib/verify/edition.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
 import type { SearchRequest, SearchResponse, SearchSuggestedCall } from '../../lib/search/types.ts';
@@ -318,6 +319,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
                   <div key={m.modelId} className="model-item" data-testid="ft-model-item" data-model-id={m.modelId}>
                     <div className="row-between">
                       <strong>{m.lawTitle}{m.article ? ` · 第 ${m.article} 条` : ''}</strong>
+                      {m.edition && <span className="muted small">版次 {editionLabel(m)}</span>}
                       <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={() => onLoadModel(m.modelId)}>载入下方表单试算</button>
                     </div>
                     <div className="mono small">{m.modelId}</div>

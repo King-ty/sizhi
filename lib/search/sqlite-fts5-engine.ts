@@ -17,7 +17,7 @@ export { bigramTokens, ftsMatchExpressionFromQuery };
 export const FTS5_DDL_SQL = `
 CREATE TABLE IF NOT EXISTS pack_info (k TEXT PRIMARY KEY, v TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(lawTitle, body, content='', tokenize='unicode61');
-CREATE TABLE IF NOT EXISTS meta (rowid INTEGER PRIMARY KEY, ref TEXT, lawTitle TEXT, article TEXT, edition TEXT, content TEXT);
+CREATE TABLE IF NOT EXISTS meta (rowid INTEGER PRIMARY KEY, ref TEXT, lawTitle TEXT, article TEXT, edition TEXT, canonicalEdition TEXT, content TEXT);
 CREATE INDEX IF NOT EXISTS idx_meta_law_title ON meta(lawTitle);
 `;
 
@@ -91,7 +91,7 @@ export class SqliteFts5Engine implements SearchEngine {
         params.push(lawFilter);
       }
       params.push(overfetch);
-      const sql = `SELECT m.ref, m.lawTitle, m.article, m.edition, m.content, ${matchExpr ? 'bm25(fts, 4.0, 1.0)' : '0'} AS rank FROM ${fromWhere} ORDER BY rank LIMIT ?`;
+      const sql = `SELECT m.ref, m.lawTitle, m.article, m.edition, m.canonicalEdition, m.content, ${matchExpr ? 'bm25(fts, 4.0, 1.0)' : '0'} AS rank FROM ${fromWhere} ORDER BY rank LIMIT ?`;
       const rows = await executor(sql, params);
       const filtered = rows.filter((r) => {
         const text = normalizeSearchText(r.content);
@@ -120,6 +120,7 @@ export class SqliteFts5Engine implements SearchEngine {
 
     const modelHits: ModelHit[] = modelGroup.items.slice(offset, offset + limit).map((it) => ({
       modelId: String(it.row.ref ?? ''),
+      edition: String(it.row.edition ?? ''), canonicalEdition: String(it.row.canonicalEdition ?? ''),
       lawTitle: it.title,
       article: String(it.row.article ?? ''),
       snippet: findBestRawSnippet(it.content, rawTerms, normalizeSearchText(req.query)),
