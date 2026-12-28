@@ -303,3 +303,12 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
   :root { background: white; --code-bg: white; --code-text: black; }
   .code-viewer, .diag-text-pre { max-height: none; overflow: visible; overflow-wrap: anywhere; }
 }
+
+.collision-report { overflow-wrap: anywhere; }
+.collision-report .law-quote { white-space: pre-wrap; }
+.report-print { display: none; }
+@media print {
+  .workbench:has(+ div .collision-report), .collision-report textarea { display: none !important; }
+  .report-print { display: block; }
+  .collision-report .law-quote { max-height: none; overflow: visible; }
+}

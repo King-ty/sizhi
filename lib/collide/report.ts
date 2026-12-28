@@ -2,10 +2,11 @@ import type { ResultExtract } from './result-conversion.ts';
 import { triToZh } from '../ir/print.ts';
 import type { Tri } from '../ir/types.ts';
 import type { CollisionSummary } from './engine.ts';
-import { sourceDescription } from '../verify/model-source.ts';
+import { articleOrigin, type ReportSources } from './report-sources.ts';
 import type { JsonValue, ModelSource } from '../bridge/types.ts';
 
 export interface CollisionReportInput extends ModelSource {
+  sources?: ReportSources;
   quoteVerbatim?: boolean;
   generatedAt: string;
   upstreamCommit: string;
@@ -27,6 +28,7 @@ export interface CollisionReportInput extends ModelSource {
 }
 
 export interface CollisionReport extends ModelSource, CollisionSummary {
+  sources?: ReportSources;
   quoteVerbatim?: boolean;
   format: 'rule-sandbox-report';
   generatedAt: string;
@@ -63,6 +65,7 @@ export function buildReport(input: CollisionReportInput): CollisionReport {
     modelId: input.modelId,
     modelTitle: input.modelTitle,
     modelQuote: input.modelQuote,
+    sources: input.sources,
     quoteSourceFile: input.quoteSourceFile,
     sourceStatus: input.sourceStatus,
     quoteLocation: input.quoteLocation,
@@ -90,8 +93,6 @@ export function renderMarkdownReport(r: CollisionReport): string {
   lines.push(`- 生成时间：${r.generatedAt}`);
   lines.push(`- 上游 lean-cn-law 固定版本：\`${r.upstreamCommit}\``);
   lines.push(`- 对照模型清单：\`${r.modelId}\`（${r.modelTitle}）`);
-  if (r.quoteSourceFile) lines.push(`- 引文语料文件：\`${r.quoteSourceFile}\``);
-  if (r.quoteFileSha256) lines.push(`- 语料文件 SHA-256：\`${r.quoteFileSha256}\``);
   lines.push(`- 对撞方法：${r.methodLabel}${r.z3Used ? '（含 Z3 辅助出题）' : ''}`);
   if (r.cancelled) lines.push('- **已取消，分析未完成**');
   lines.push(`- ${countLine(r)}`);
@@ -102,10 +103,19 @@ export function renderMarkdownReport(r: CollisionReport): string {
   if (r.conversion) lines.push(`- 结果转换 \`${JSON.stringify(r.conversion)}\``);
   for (const f of r.failures) lines.push(`- 输入 #${f.index} · ${f.reason}`);
   lines.push('');
-  lines.push('## 上游模型自带引文');
-  lines.push(r.quoteVerbatim ? `文字逐字命中。${sourceDescription(r)}` : '未确认逐字命中，仅供参考。');
-  lines.push('');
-  lines.push(`> ${r.modelQuote}`);
+  const article = r.sources?.lockedArticle;
+  const note = r.sources?.modelNote;
+  lines.push('## 声明条款的锁定原文', '', article ? articleOrigin(article) : '本报告未核对原文。');
+  if (article?.status === 'verified') {
+    lines.push(`- 锁定文件 SHA-256 ${article.fileSha256}`, `- 所列原文 SHA-256 ${article.textSha256}`, '');
+    lines.push(...article.text.split(/\r?\n/).map(line => `> ${line}`));
+  }
+  lines.push('', note?.kind === 'quotation' ? '## 模型自带引文' : '## 模型说明', '',
+    note?.status ?? '未核对出处，仅供参考。');
+  if (note?.textSha256) lines.push(`- 模型文字 SHA-256 ${note.textSha256}`);
+  if (r.quoteSourceFile) lines.push(`- 文字命中文件 ${r.quoteSourceFile}`);
+  if (r.quoteFileSha256) lines.push(`- 命中文件 SHA-256 ${r.quoteFileSha256}`);
+  if (r.modelQuote) lines.push('', ...r.modelQuote.split(/\r?\n/).map(line => `> ${line}`));
   lines.push('');
   lines.push('## 草案规则');
   lines.push('');
