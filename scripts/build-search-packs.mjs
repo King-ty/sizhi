@@ -11,25 +11,12 @@ import { canonicalEdition } from '../lib/bridge/catalog-editions.ts';
 import { bigramTokens } from '../lib/search/bigram.ts';
 import { FTS5_DDL_SQL, FTS5_DDL_VERSION } from '../lib/search/sqlite-fts5-engine.ts';
 import { SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
-import { chineseNumeralToInt } from '../lib/search/normalize.ts';
+import { articleRecords } from '../lib/search/article-records.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export function sha256HexOfBytes(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
-}
-
-export function articleNumberFromRef(ref, fallback = '') {
-  const m = /第0*(\d+)条(?:之([一二三四五六七八九十百]+))?/.exec(path.basename(String(ref || '')));
-  if (m) {
-    const base = String(Number(m[1]));
-    if (m[2]) {
-      const sv = chineseNumeralToInt(m[2]);
-      if (sv !== null) return `${base}_${sv}`;
-    }
-    return base;
-  }
-  return String(fallback || '').replace(/^第|条$/g, '');
 }
 
 export function collectCorpusArticleRows(publicDir, corpusRegistry) {
@@ -42,13 +29,8 @@ export function collectCorpusArticleRows(publicDir, corpusRegistry) {
     for (const f of pack.files || []) {
       if (seen.has(f.file)) continue;
       seen.add(f.file);
-      rows.push({
-        ref: f.file,
-        lawTitle: law.canonicalTitle,
-        article: articleNumberFromRef(f.file, f.article || ''),
-        edition: law.edition || '',
-        text: f.text,
-      });
+      if (sha256HexOfBytes(f.text) !== f.sha256) throw new Error(`语料原件摘要不同 ${f.file}`);
+      rows.push(...articleRecords(f, law));
     }
   }
   return rows;
@@ -98,7 +80,7 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
     db.exec('PRAGMA temp_store = MEMORY;');
     db.exec(FTS5_DDL_SQL);
     const stFts = db.prepare('INSERT INTO fts(rowid, lawTitle, body) VALUES (?, ?, ?)');
-    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const stInfo = db.prepare('INSERT OR REPLACE INTO pack_info(k, v) VALUES (?, ?)');
     try {
       db.exec('BEGIN');
@@ -107,7 +89,7 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
         const title = String(r.lawTitle || '');
         stFts.bind([rowid, bigramTokens(title).join(' '), bigramTokens(r.text).join(' ')]).step();
         stFts.reset();
-        stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.canonicalEdition ?? r.edition ?? ''), String(r.text || '')]).step();
+        stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.canonicalEdition ?? r.edition ?? ''), String(r.text || ''), r.source ? JSON.stringify(r.source) : null]).step();
         stMeta.reset();
       });
       stInfo.bind(['upstreamCommit', upstreamCommit]).step(); stInfo.reset();

@@ -180,3 +180,22 @@ test('旧查漏请求晚到也不能恢复先前结果或覆盖新判据', async
   await expect(page.getByTestId('gaps-checked-models')).toHaveText('实际检查的模型：无');
   await expect(page.getByTestId('gaps-status')).toContainText('strictOk = false');
 });
+
+test('精确限定劳动合同法后分列跨条出处，移除限定后全库同条优先', async ({ page }) => {
+  await page.goto('/#library');
+  await page.getByTestId('ft-search-scope').selectOption('articles');
+  await page.getByTestId('ft-law-title').fill('中华人民共和国劳动合同法');
+  await page.getByTestId('ft-search-input').fill('试用期 竞业限制');
+  await page.getByTestId('ft-search-btn').click();
+  const hints = page.getByTestId('ft-cross-article');
+  await expect(hints).toContainText('共 8 条');
+  await expect(hints).toContainText('共 3 条');
+  await expect(page.getByTestId('ft-article-item')).toHaveCount(0);
+  await page.getByTestId('ft-clear-law-filter').click();
+  await page.getByTestId('ft-search-btn').click();
+  const direct = page.getByTestId('ft-article-item').filter({ hasText: '劳动人事争议仲裁办案规则' }).first();
+  await expect(direct).toContainText('第50条');
+  await expect(hints).toHaveCount(0);
+  await direct.locator('summary').click();
+  await expect(direct.locator('details')).toContainText(/SHA-256 [0-9a-f]{64}/);
+});

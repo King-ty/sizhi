@@ -1,4 +1,5 @@
-import { SEARCH_INDEX_SQL_VERSION } from '../lib/search/types.ts';
+import { gunzipSync } from 'node:zlib';
+import { SEARCH_INDEX_SQL_VERSION, SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -114,10 +115,25 @@ export function buildInventory(root: string, options: Options, profile?: Profile
     }
     m.stats.linked = data.stats.mainLinkedModels;
   }
+  if (selected.has('scan')) {
+    for (const [i, kind] of ['articles', 'models'].entries()) {
+      const packed = fs.readFileSync(resourceFile(root, anchors.scan[i]));
+      const data = JSON.parse(gunzipSync(packed, { maxOutputLength: 256 * 1024 * 1024 }).toString('utf8'));
+      if (data.format !== 'sizhi-search-text-pack' || data.version !== SEARCH_TEXT_PACK_VERSION
+        || data.upstreamCommit !== upstreamCommit || data.kind !== kind || !Array.isArray(data.records)
+        || data.records.length !== data.count || !data.count) throw new Error('Scan 索引格式、记录数或上游版本不同。');
+      if (kind === 'articles') {
+        if (new Set(data.records.map((r: { ref: string }) => r.ref)).size !== m.stats.corpusFiles) {
+          throw new Error('Scan 索引与语料文件数不同。');
+        }
+        m.stats.articleRecords = data.count;
+      } else if (data.count !== m.stats.models) throw new Error('Scan 索引与模型数不同。');
+    }
+  }
   if (selected.has('sqlite')) {
     const data = index('sqlite', 'sizhi-sqlite-search-index');
     if (data.schemaVersion !== SEARCH_INDEX_SQL_VERSION || (m.stats.models && data.models.count !== m.stats.models)
-      || (m.stats.corpusFiles && data.articles.count !== m.stats.corpusFiles)) throw new Error('SQLite 索引格式或数据集不同。');
+      || (m.stats.articleRecords && data.articles.count !== m.stats.articleRecords)) throw new Error('SQLite 索引格式或数据集不同。');
     for (const row of [data.sqliteWasm, data.articles, data.models]) add('sqlite', `model-data/${row.file}`, row);
   }
   if (selected.has('proof')) {

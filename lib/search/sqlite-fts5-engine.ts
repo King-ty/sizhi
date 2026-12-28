@@ -1,5 +1,6 @@
+import { CrossArticleCollector } from './cross-article.ts';
 import type { ArticleHit, ModelHit, SearchEngine, SearchRequest, SearchResponse } from './types.ts';
-import { findBestRawSnippet, normalizeSearchText } from './normalize.ts';
+import { findBestRawSnippet, normalizeSearchText, splitQueryTerms } from './normalize.ts';
 import { bigramTokens, ftsMatchExpressionFromQuery } from './bigram.ts';
 import { SEARCH_INDEX_SQL_VERSION } from './types.ts';
 
@@ -17,7 +18,7 @@ export { bigramTokens, ftsMatchExpressionFromQuery };
 export const FTS5_DDL_SQL = `
 CREATE TABLE IF NOT EXISTS pack_info (k TEXT PRIMARY KEY, v TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(lawTitle, body, content='', tokenize='unicode61');
-CREATE TABLE IF NOT EXISTS meta (rowid INTEGER PRIMARY KEY, ref TEXT, lawTitle TEXT, article TEXT, edition TEXT, canonicalEdition TEXT, content TEXT);
+CREATE TABLE IF NOT EXISTS meta (rowid INTEGER PRIMARY KEY, ref TEXT, lawTitle TEXT, article TEXT, edition TEXT, canonicalEdition TEXT, content TEXT, source TEXT);
 CREATE INDEX IF NOT EXISTS idx_meta_law_title ON meta(lawTitle);
 `;
 
@@ -58,12 +59,34 @@ export class SqliteFts5Engine implements SearchEngine {
     this.verifiedExecs.add(key);
   }
 
+  private async crossArticleHints(req: SearchRequest, terms: string[]) {
+    const law = normalizeSearchText(req.lawTitle);
+    const cross = new CrossArticleCollector(terms);
+    let last = 0;
+    for (;;) {
+      const rows = await this.articlesExec(
+        "SELECT rowid, ref, lawTitle, edition, article, source, content FROM meta WHERE rowid > ? AND article <> '' ORDER BY rowid LIMIT ?",
+        [last, 1024]);
+      for (const r of rows) {
+        const title = normalizeSearchText(r.lawTitle);
+        if (law && (req.exactLawTitle ? law !== title : !title.includes(law))) continue;
+        cross.add({ ref: String(r.ref), lawTitle: String(r.lawTitle), edition: String(r.edition ?? ''),
+          article: String(r.article), source: r.source ? JSON.parse(String(r.source)) : undefined, text: String(r.content) });
+      }
+      if (rows.length < 1024) break;
+      const next = Number(rows.at(-1)?.rowid);
+      if (!(next > last)) throw new Error('跨条检索游标未前进。');
+      last = next;
+    }
+    return cross.finish();
+  }
+
   async search(req: SearchRequest): Promise<SearchResponse> {
     const scope = req.scope === 'models' || req.scope === 'articles' ? req.scope : 'all';
     const limit = Math.min(Math.max(1, Math.floor(req.limit ?? 20)), 200);
     const offset = Math.max(0, Math.floor(req.offset ?? 0));
     const rawParts = (String(req.query ?? '').split(/\s+/)).map((s) => s.trim()).filter(Boolean);
-    const rawTerms = rawParts.map((s) => normalizeSearchText(s)).filter(Boolean);
+    const rawTerms = splitQueryTerms(req.query);
     if (rawTerms.length === 0) throw new Error('搜索关键词不能为空');
     const matchExpr = ftsMatchExpressionFromQuery(req.query);
 
@@ -91,7 +114,7 @@ export class SqliteFts5Engine implements SearchEngine {
         params.push(lawFilter);
       }
       params.push(overfetch);
-      const sql = `SELECT m.ref, m.lawTitle, m.article, m.edition, m.canonicalEdition, m.content, ${matchExpr ? 'bm25(fts, 4.0, 1.0)' : '0'} AS rank FROM ${fromWhere} ORDER BY rank LIMIT ?`;
+      const sql = `SELECT m.ref, m.lawTitle, m.article, m.edition, m.canonicalEdition, m.content, m.source, ${matchExpr ? 'bm25(fts, 4.0, 1.0)' : '0'} AS rank FROM ${fromWhere} ORDER BY rank LIMIT ?`;
       const rows = await executor(sql, params);
       const filtered = rows.filter((r) => {
         const text = normalizeSearchText(r.content);
@@ -110,6 +133,7 @@ export class SqliteFts5Engine implements SearchEngine {
 
     const articleHits: ArticleHit[] = articleGroup.items.slice(offset, offset + limit).map((it) => ({
       ref: String(it.row.ref ?? ''),
+      ...(it.row.source ? { source: JSON.parse(String(it.row.source)) } : {}),
       lawTitle: it.title,
       article: String(it.row.article ?? ''),
       ...(it.row.edition !== undefined && it.row.edition !== '' ? { edition: String(it.row.edition) } : {}),
@@ -128,8 +152,11 @@ export class SqliteFts5Engine implements SearchEngine {
       matchReason: 'FTS5 bm25 模型说明排名命中（已复核精确包含关键词）',
     }));
 
+    const hints = scope !== 'models' && rawTerms.length > 1 && !articleGroup.items.some(it => it.row.article)
+      ? await this.crossArticleHints(req, rawTerms) : [];
     return {
       engine: 'sqlite-fts5',
+      ...(hints.length ? { crossArticleHints: hints } : {}),
       query: req.query,
       scope,
       articleHits,

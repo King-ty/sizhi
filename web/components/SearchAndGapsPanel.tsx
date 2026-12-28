@@ -105,7 +105,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
     await executeSearch({
       query: q,
       scope: ftScope,
-      ...(ftLawFilter ? { lawTitle: ftLawFilter, exactLawTitle: true } : {}),
+      ...(ftLawFilter.trim() ? { lawTitle: ftLawFilter.trim(), exactLawTitle: true } : {}),
       includeGuidance: ftGuidance,
       limit: 20,
     });
@@ -167,10 +167,13 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             data-testid="ft-search-input"
             placeholder="输入关键词（如 哺乳、第42条、不可抗力）"
             value={ftQuery}
-            onChange={(e) => { setFtQuery(e.target.value); if (ftLawFilter) setFtLawFilter(''); }}
+            onChange={(e) => setFtQuery(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void runSearch(); }}
             style={{ flex: '1 1 260px', minWidth: 220 }}
           />
+          <input type="search" data-testid="ft-law-title" aria-label="精确法名（可选）" placeholder="精确法名（可选）"
+            value={ftLawFilter} style={{ flex: '1 1 190px', minWidth: 0 }} onChange={e => setFtLawFilter(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') void runSearch(); }} />
           <select data-testid="ft-search-scope" value={ftScope} onChange={(e) => setFtScope(e.target.value as 'all' | 'models' | 'articles')}>
             <option value="all">范围：法条+模型</option>
             <option value="articles">范围：仅法条正文</option>
@@ -203,7 +206,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
           <div className="preset-panel" data-testid="sqlite-install-panel" style={{ marginTop: 8 }}>
             {sqliteReady || getWebSqliteReadyFlag() ? null : (
               <div className="small" style={{ marginBottom: 6 }}>
-                SQLite FTS5 为可选专业索引引擎：首次一键安装将在浏览器本地拉取 <code>sqlite3.wasm</code> 与法条/模型索引分包（合计约 22.8MB），逐文件核对 SHA-256 后在内存中只读加载，之后可在本机缓存复用。司直只记录「引擎已就绪」布尔标记，绝不记录任何搜索词或案情内容。
+                SQLite FTS5 为可选专业索引引擎：首次一键安装将在浏览器本地拉取 <code>sqlite3.wasm</code> 与法条/模型索引分包，逐文件核对 SHA-256 后在内存中只读加载，之后可在本机缓存复用。司直只记录「引擎已就绪」布尔标记，绝不记录任何搜索词或案情内容。
               </div>
             )}
             <div className="toolbar" style={{ gap: 8, alignItems: 'center' }}>
@@ -298,13 +301,16 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
               <h3 style={{ marginTop: 4 }}>法条正文命中</h3>
               <div className="model-list" style={{ maxHeight: 360 }}>
                 {ftResult.articleHits.map((h) => (
-                  <div key={h.ref} className="model-item" data-testid="ft-article-item" data-ref={h.ref} style={{ cursor: 'default' }}>
+                  <div key={`${h.ref}#${h.source?.start}`} className="model-item" data-testid="ft-article-item" data-ref={h.ref} style={{ cursor: 'default' }}>
                     <div className="row-between">
-                      <strong>{h.lawTitle}{h.article ? ` · 第 ${h.article} 条` : ''}</strong>
+                      <strong>{h.lawTitle}{h.article ? ` · ${formatArticleDisplay(h.article)}` : ' · 文档级来源'}</strong>
                       <span className="muted small">得分 {h.score}</span>
                     </div>
                     <div className="small" style={{ margin: '4px 0' }}>{h.snippet}</div>
                     <div className="muted small">{h.matchReason} · {h.ref}</div>
+                    {h.source && <details className="small"><summary>原件位置与摘要</summary>
+                      <div className="mono" style={{ overflowWrap: 'anywhere' }}>UTF-16 [{h.source.start}, {h.source.end}) · SHA-256 {h.source.sha256}</div>
+                    </details>}
                   </div>
                 ))}
               </div>
@@ -344,7 +350,17 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             </div>
           )}
 
-          {hasSearchOutput && ftResult && ftResult.articleHits.length === 0 && ftResult.modelHits.length === 0 && (
+          {!!ftResult?.crossArticleHints?.length && (
+            <section data-testid="ft-cross-article">
+              <h3>跨条线索</h3>
+              <p className="muted small">没有同条完整匹配。以下线索不计入命中或自证依据。</p>
+              {ftResult.crossArticleHints.map(h => <div className="model-item" key={h.lawKeys.join('|')}>
+                <strong>{h.lawTitle} {h.edition}</strong>
+                {h.terms.map(t => <div className="small" key={t.term}>{t.term} · {t.articles.map(formatArticleDisplay).join('、')}（共 {t.total} 条）</div>)}
+              </div>)}
+            </section>
+          )}
+          {hasSearchOutput && ftResult && !ftResult.crossArticleHints?.length && ftResult.articleHits.length === 0 && ftResult.modelHits.length === 0 && (
             <div className="muted small">未检索到匹配内容（可换关键词或调整范围）。</div>
           )}
         </div>

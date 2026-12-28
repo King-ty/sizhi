@@ -63,7 +63,25 @@ export interface LawBasisPack {
   stats: LawBasisPackStats;
 }
 
+export interface SearchOrigin {
+  lawKey: string;
+  lawId?: string;
+  level: 'article' | 'document';
+  sha256: string;
+  /** Zero-based UTF-16 offsets, end excluded. */
+  start: number;
+  end: number;
+}
+
+export interface CrossArticleHint {
+  lawKeys: string[];
+  lawTitle: string;
+  edition: string;
+  terms: { term: string; articles: string[]; total: number }[];
+}
+
 export interface ArticleHit {
+  source?: SearchOrigin;
   ref: string;
   lawTitle: string;
   article: string;
@@ -92,6 +110,7 @@ export interface SearchResponse {
   modelHits: ModelHit[];
   stats: { scannedRecords: number; matchedRecords: number };
   guidance?: SearchGuidanceItem[];
+  crossArticleHints?: CrossArticleHint[];
 }
 
 export interface SearchEngine {
@@ -100,6 +119,7 @@ export interface SearchEngine {
 }
 
 export interface ArticleTextRecord {
+  source?: SearchOrigin;
   ref: string;
   lawTitle: string;
   article: string;
@@ -118,14 +138,14 @@ export interface ModelTextRecord {
 
 export interface ScanTextPack {
   format: 'sizhi-search-text-pack';
-  version: 1;
+  version: typeof SEARCH_TEXT_PACK_VERSION;
   upstreamCommit: string;
   kind: 'articles' | 'models';
   count: number;
   records: unknown[];
 }
 
-export const SEARCH_INDEX_SQL_VERSION = 2;
-export const SEARCH_TEXT_PACK_VERSION = 1;
+export const SEARCH_INDEX_SQL_VERSION = 3;
+export const SEARCH_TEXT_PACK_VERSION = 2;
 export const LAW_BASIS_PACK_FORMAT = 'sizhi-law-basis-pack' as const;
 export const LAW_BASIS_PACK_VERSION = 1;
