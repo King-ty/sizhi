@@ -304,11 +304,14 @@ export async function verifyPackagedExecutables(opts = {}) {
     const skillDir = path.join(cfgDir, 'skills');
     const origCfg = { mcpServers: { other: { command: '/usr/bin/true', args: [] } } };
     fs.writeFileSync(cfgPath, JSON.stringify(origCfg, null, 2) + '\n');
-    const inst = await runBin(smallBin, ['install', '--config', cfgPath, '--skill-dir', skillDir, '--executable', smallBin, '--agent', 'auto'], { env: baseEnv, cwd: cleanCwd });
-    assertTrue(inst.code === 0, `二进制 install 失败：${inst.stderr}`);
+    const inst = await runBin(smallBin, ['install', '--config', cfgPath, '--skill-dir', skillDir, '--executable', smallBin, '--agent', 'auto', '--yes'], { env: baseEnv, cwd: cleanCwd });
+    assertTrue(inst.code === 0, `二进制 install 失败：${inst.stderr}\n${inst.stdout}`);
     const writtenCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     assertTrue(writtenCfg.mcpServers.sizhi.command === smallBin && path.isAbsolute(writtenCfg.mcpServers.sizhi.command), 'install 写入 command 非可执行绝对路径');
     assertTrue(fs.existsSync(path.join(skillDir, 'legal-verifier/SKILL.md')), 'install 未写入 SKILL.md');
+    for (const ex of ['selfcheck.example.json', 'selfcheck.reject.example.json', 'selfcheck.elimination.example.json']) {
+      assertTrue(fs.existsSync(path.join(skillDir, 'legal-verifier/examples', ex)), `二进制 install 未写入内置示例 ${ex}`);
+    }
 
     await withMcpClient({
       command: writtenCfg.mcpServers.sizhi.command,
@@ -321,9 +324,10 @@ export async function verifyPackagedExecutables(opts = {}) {
       assertTrue(parsed.run && parsed.run.status === 'ok', '通过 install 配置拉起的 MCP 模型真算失败');
     });
 
-    const uninst = await runBin(smallBin, ['uninstall', '--config', cfgPath, '--skill-dir', skillDir], { env: baseEnv, cwd: cleanCwd });
-    assertTrue(uninst.code === 0 && JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi === undefined, '二进制 uninstall 未移除条目');
+    const uninst = await runBin(smallBin, ['uninstall', '--config', cfgPath, '--skill-dir', skillDir, '--yes'], { env: baseEnv, cwd: cleanCwd });
+    assertTrue(uninst.code === 0 && JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi === undefined, `二进制 uninstall 未移除条目：${uninst.stderr}\n${uninst.stdout}`);
     assertTrue(fs.existsSync(path.join(skillDir, 'legal-verifier/SKILL.md')) === false, '二进制 uninstall 未清理 SKILL.md');
+    assertTrue(fs.existsSync(path.join(skillDir, 'legal-verifier/examples/selfcheck.elimination.example.json')) === false, '二进制 uninstall 未清理消元示例文件');
     report.checks.realBinaryInstallMcpUninstall = { ok: true, preservedOther: Boolean(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.other) };
     assertTrue(report.checks.realBinaryInstallMcpUninstall.preservedOther, 'uninstall 误删其他 MCP 条目');
 

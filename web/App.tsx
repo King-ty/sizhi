@@ -161,7 +161,7 @@ export function App() {
             <div className="toolbar no-print" style={{ marginTop: 10 }}>
               <a className="btn btn-primary" data-testid="releases-download-link" href="https://github.com/King-ty/sizhi/releases" target="_blank" rel="noreferrer">下载本地单文件版（GitHub Releases）</a>
               <button type="button" className="btn" data-testid="copy-install-cmd-btn" onClick={async () => {
-                const text = './sizhi install   # 本地配置 MCP + Skill\n./sizhi serve    # 启动本地网页+API+MCP HTTP 服务（仅本机回环，带 token）\n# 免装 exe 的 Node 沙箱直用静态站 WASM：node --experimental-strip-types client/index.mjs selfcheck <bundle.json> --base-url ' + window.location.origin + '/';
+                const text = './sizhi install --scope user --dry-run   # 先预览全局配置计划（确认后加 --yes 执行）\n./sizhi serve    # 启动本地网页+API+MCP HTTP 服务（仅本机回环，带 token）\n# 免装 exe 的 Node 沙箱直用静态站 WASM：node --experimental-strip-types client/index.mjs selfcheck <bundle.json> --base-url ' + window.location.origin + '/';
                 try { await navigator.clipboard.writeText(text); setInstallCopyHint('已复制安装与接入命令'); } catch { setInstallCopyHint('浏览器未授权剪贴板，请查看下方命令文本'); }
                 setInstallCmdOpen(true);
               }}>复制安装 / 接入命令</button>
@@ -171,7 +171,7 @@ export function App() {
             {installCopyHint && <div className="small muted" data-testid="copy-install-hint">{installCopyHint}</div>}
             <details open={installCmdOpen} onToggle={(e) => setInstallCmdOpen(e.currentTarget.open)} style={{ marginTop: 6 }}>
               <summary className="small muted">查看命令文本（安装、本地服务与免装 exe CDN 调用示例）</summary>
-              <pre className="code-viewer mono small" data-testid="install-cmd-text">{'./sizhi install                  # 自动写入本机 Agent 的 MCP 配置与 SKILL.md\n./sizhi serve                    # 本地一体化服务（网页 + HTTP API + MCP Streamable HTTP，带 token）\n./sizhi selfcheck bundle.json --offline --cache-dir ~/.cache/sizhi/http-cache  # 小首包离线缓存复跑\nnode --experimental-strip-types client/index.mjs selfcheck bundle.json --base-url <本页地址> --memory  # 免装 exe 沙箱直用 WASM'}</pre>
+              <pre className="code-viewer mono small" data-testid="install-cmd-text">{'./sizhi install --scope user --dry-run    # 先预览 Agent 的 MCP + Skill 配置计划（确认后加 --yes 执行；也可加 --scope project 装到当前项目）\n./sizhi serve                    # 本地一体化服务（网页 + HTTP API + MCP Streamable HTTP，带 token）\n./sizhi selfcheck bundle.json --offline --cache-dir ~/.cache/sizhi/http-cache  # 小首包离线缓存复跑\nnode --experimental-strip-types client/index.mjs selfcheck bundle.json --base-url <本页地址> --memory  # 免装 exe 沙箱直用 WASM'}</pre>
             </details>
           </section>
         )}

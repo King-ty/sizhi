@@ -3,86 +3,397 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { installAgentIntegration, uninstallAgentIntegration } from '../../cli/install.mjs';
+import {
+  installAgentIntegration,
+  uninstallAgentIntegration,
+  planInstall,
+  planUninstall,
+  runInstallCli,
+} from '../../cli/install.mjs';
 
-function setupTemp() {
+function setupTemp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-install-test-'));
-  const fakeExe = path.join(dir, 'bin', 'sizhi');
+  const fakeExe = path.join(dir, 'bin-v1', 'sizhi');
+  const fakeExe2 = path.join(dir, 'bin-v2', 'sizhi');
   fs.mkdirSync(path.dirname(fakeExe), { recursive: true });
-  fs.writeFileSync(fakeExe, '#!/bin/sh\necho fake-sizhi\n', 'utf8');
+  fs.mkdirSync(path.dirname(fakeExe2), { recursive: true });
+  fs.writeFileSync(fakeExe, '#!/bin/sh\necho fake-sizhi-v1\n', 'utf8');
+  fs.writeFileSync(fakeExe2, '#!/bin/sh\necho fake-sizhi-v2\n', 'utf8');
   fs.chmodSync(fakeExe, 0o755);
-  return { dir, fakeExe, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  fs.chmodSync(fakeExe2, 0o755);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, fakeExe, fakeExe2, fakeHome: path.join(dir, 'fake-home') };
 }
 
-test('install/uninstall：自动备份、保留他人 MCP 条目、幂等、卸载逐字还原、command 为绝对路径', () => {
-  const { dir, fakeExe, cleanup } = setupTemp();
-  try {
-    const configPath = path.join(dir, 'cfg', 'mcp.json');
-    const skillDir = path.join(dir, 'skills');
-    const originalObj = { mcpServers: { otherTool: { command: '/usr/bin/other', args: ['x'] } }, theme: 'dark' };
-    const originalRaw = JSON.stringify(originalObj, null, 2) + '\n';
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.writeFileSync(configPath, originalRaw);
+function collectIo(overrides = {}) {
+  let out = '';
+  let err = '';
+  const io = {
+    isTTY: false,
+    stdout: { write: (s) => { out += s; return true; } },
+    stderr: { write: (s) => { err += s; return true; } },
+    ...overrides,
+  };
+  return { io, getOut: () => out, getErr: () => err };
+}
 
-    const r1 = installAgentIntegration({ configPath, skillDir, executablePath: fakeExe });
-    assert.equal(r1.ok, true);
-    const after1 = fs.readFileSync(configPath, 'utf8');
-    const parsed1 = JSON.parse(after1);
-    assert.equal(parsed1.mcpServers.sizhi.command, fakeExe);
-    assert.ok(path.isAbsolute(parsed1.mcpServers.sizhi.command), 'command 必须为绝对路径');
-    assert.deepEqual(parsed1.mcpServers.sizhi.args, ['mcp']);
-    assert.deepEqual(parsed1.mcpServers.otherTool, { command: '/usr/bin/other', args: ['x'] });
-    assert.equal(parsed1.theme, 'dark');
-    assert.equal(fs.readFileSync(`${configPath}.sizhi-bak`, 'utf8'), originalRaw);
-    assert.ok(fs.existsSync(path.join(skillDir, 'legal-verifier/SKILL.md')));
+test('install/uninstall 基础闭环：3 个示例齐全、保留其他配置、幂等、安装记录正确', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const configPath = path.join(dir, 'cfg', 'mcp.json');
+  const skillDir = path.join(dir, 'skills');
+  const originalObj = { mcpServers: { otherTool: { command: '/usr/bin/other', args: ['x'] } }, theme: 'dark' };
+  const originalRaw = JSON.stringify(originalObj, null, 2) + '\n';
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, originalRaw);
 
-    // 幂等：第二次运行内容与备份均不变
-    installAgentIntegration({ configPath, skillDir, executablePath: fakeExe });
-    assert.equal(fs.readFileSync(configPath, 'utf8'), after1);
-    assert.equal(fs.readFileSync(`${configPath}.sizhi-bak`, 'utf8'), originalRaw);
-
-    // 卸载：精准移除并恢复原始备份字节
-    const u = uninstallAgentIntegration({ configPath, skillDir });
-    assert.equal(u.ok, true);
-    assert.equal(fs.readFileSync(configPath, 'utf8'), originalRaw, '无其他改动时卸载还原原始文件字节');
-    assert.equal(fs.existsSync(`${configPath}.sizhi-bak`), false);
-    assert.equal(fs.existsSync(path.join(skillDir, 'legal-verifier/SKILL.md')), false);
-  } finally {
-    cleanup();
+  const r1 = installAgentIntegration({ configPath, skillDir, executablePath: fakeExe });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.configChanged, true);
+  assert.equal(r1.createdConfigFile, undefined);
+  const after1 = fs.readFileSync(configPath, 'utf8');
+  const parsed1 = JSON.parse(after1);
+  assert.equal(parsed1.mcpServers.sizhi.command, fakeExe);
+  assert.equal(parsed1.mcpServers.sizhi.args[0], 'mcp');
+  assert.deepEqual(parsed1.mcpServers.otherTool, { command: '/usr/bin/other', args: ['x'] });
+  assert.equal(parsed1.theme, 'dark');
+  assert.ok(fs.existsSync(path.join(skillDir, 'legal-verifier', 'SKILL.md')));
+  for (const ex of ['selfcheck.example.json', 'selfcheck.reject.example.json', 'selfcheck.elimination.example.json']) {
+    assert.ok(fs.existsSync(path.join(skillDir, 'legal-verifier', 'examples', ex)), `缺少示例 ${ex}`);
   }
+
+  const receipt = JSON.parse(fs.readFileSync(`${configPath}.sizhi-install.json`, 'utf8'));
+  assert.equal(receipt.createdConfigFile, false);
+  assert.equal(receipt.configKey, 'mcpServers');
+  assert.ok(receipt.skillFiles['SKILL.md']);
+  assert.ok(receipt.skillFiles['examples/selfcheck.elimination.example.json']);
+  assert.equal(r1.backupPaths.length, 1);
+  assert.ok(r1.backupPaths[0].includes('.sizhi-bak-'));
+  assert.equal(fs.readFileSync(r1.backupPaths[0], 'utf8'), originalRaw);
+
+  const r2 = installAgentIntegration({ configPath, skillDir, executablePath: fakeExe });
+  assert.equal(r2.changed, false, '完全相同的二次安装应幂等无变化');
+  assert.equal(r2.configChanged, false, '幂等二次安装 configChanged 为 false，摘要应显示无变化');
+  assert.equal(fs.readFileSync(configPath, 'utf8'), after1);
+  assert.equal(r2.backupPaths.length, 0, '幂等无改动不写新备份');
+
+  const u = uninstallAgentIntegration({ configPath, skillDir });
+  assert.equal(u.ok, true);
+  assert.equal(u.removedEntry, true);
+  assert.equal(u.keptCount, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), originalObj);
+  assert.equal(fs.readFileSync(configPath, 'utf8'), originalRaw, '未改动场景恢复原格式字节');
+  assert.equal(fs.existsSync(`${configPath}.sizhi-install.json`), false, '全部清完后删除安装记录');
+  assert.equal(fs.existsSync(path.join(skillDir, 'legal-verifier', 'SKILL.md')), false);
+  assert.equal(fs.existsSync(path.join(skillDir, 'legal-verifier', 'examples')), false);
+  assert.ok(fs.existsSync(r1.backupPaths[0]), '时间戳备份在卸载后仍保留不删');
 });
 
-test('install/uninstall：文件原本不存在时卸载删除新建文件；安装后用户新增配置不被卸载误删；非法 JSON 拒绝写入', () => {
-  const { dir, fakeExe, cleanup } = setupTemp();
-  try {
-    const configPath = path.join(dir, 'new.json');
-    const skillDir = path.join(dir, 'sk');
-    installAgentIntegration({ configPath, skillDir, executablePath: fakeExe });
-    assert.ok(fs.existsSync(configPath));
+test('回执认领升级：换新版二进制路径重装无需 --force，createdConfigFile 沿用首次记录', (t) => {
+  const { dir, fakeExe, fakeExe2 } = setupTemp(t);
+  const configPath = path.join(dir, 'newcfg.json');
+  const skillDir = path.join(dir, 'sk');
+  const r1 = installAgentIntegration({ configPath, skillDir, executablePath: fakeExe });
+  assert.equal(r1.ok, true);
 
-    // 用户在安装后自行添加其他 MCP 条目
-    const edited = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    edited.mcpServers.userAddedLater = { command: '/bin/echo', args: [] };
-    fs.writeFileSync(configPath, JSON.stringify(edited, null, 2));
+  const r2 = installAgentIntegration({ configPath, skillDir, executablePath: fakeExe2 });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.configKey && JSON.parse(fs.readFileSync(configPath, 'utf8')).mcpServers.sizhi.command, fakeExe2);
+  assert.ok(r2.notes.some((n) => n.includes('更新已有安装记录')));
 
-    uninstallAgentIntegration({ configPath, skillDir });
-    assert.ok(fs.existsSync(configPath), '用户有新改动时不删除整个配置文件');
-    const cleaned = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    assert.equal(cleaned.mcpServers.sizhi, undefined);
-    assert.deepEqual(cleaned.mcpServers.userAddedLater, { command: '/bin/echo', args: [] });
+  const receipt = JSON.parse(fs.readFileSync(`${configPath}.sizhi-install.json`, 'utf8'));
+  assert.equal(receipt.createdConfigFile, true, '二次重装不得把 createdConfigFile 覆盖成 false');
 
-    // 全新由 install 创建且之后无其他改动 -> 卸载删除文件
-    const cfg2 = path.join(dir, 'created-only.json');
-    installAgentIntegration({ configPath: cfg2, skillDir: path.join(dir, 'sk2'), executablePath: fakeExe });
-    uninstallAgentIntegration({ configPath: cfg2, skillDir: path.join(dir, 'sk2') });
-    assert.equal(fs.existsSync(cfg2), false);
+  const u = uninstallAgentIntegration({ configPath, skillDir });
+  assert.equal(u.deletedConfigFile, true, '首次由 install 新建且卸载后已空的文件应删除');
+  assert.equal(fs.existsSync(configPath), false);
+});
 
-    // 非法 JSON 拒绝写入
-    const badPath = path.join(dir, 'bad.json');
-    fs.writeFileSync(badPath, '{ invalid json', 'utf8');
-    assert.throws(() => installAgentIntegration({ configPath: badPath, skillDir: path.join(dir, 'sk3'), executablePath: fakeExe }), /非法 JSON/);
-    assert.equal(fs.readFileSync(badPath, 'utf8'), '{ invalid json');
-  } finally {
-    cleanup();
-  }
+test('同名冲突保护：来历不明的 sizhi 条目或已有同名 Skill 默认拒绝覆盖，--force 才覆盖且先备份', (t) => {
+  const { dir, fakeExe, fakeExe2 } = setupTemp(t);
+  const configPath = path.join(dir, 'mcp.json');
+  const skillDir = path.join(dir, 'skills');
+  const preRaw = JSON.stringify({ mcpServers: { sizhi: { command: '/usr/bin/other-sizhi', args: ['serve'] } } }, null, 2) + '\n';
+  fs.writeFileSync(configPath, preRaw);
+  fs.mkdirSync(path.join(skillDir, 'legal-verifier'), { recursive: true });
+  fs.writeFileSync(path.join(skillDir, 'legal-verifier', 'SKILL.md'), '用户自己写的笔记', 'utf8');
+
+  assert.throws(
+    () => installAgentIntegration({ configPath, skillDir, executablePath: fakeExe }),
+    (e) => e.code === 'SIZHI_CONFLICT' && e.message.includes('拒绝'),
+  );
+  assert.equal(fs.readFileSync(configPath, 'utf8'), preRaw, '冲突拒绝时配置文件字节不动');
+  assert.equal(fs.readFileSync(path.join(skillDir, 'legal-verifier', 'SKILL.md'), 'utf8'), '用户自己写的笔记');
+  assert.equal(fs.existsSync(`${configPath}.sizhi-install.json`), false, '冲突拒绝时不得留下半截安装记录');
+
+  const rf = installAgentIntegration({ configPath, skillDir, executablePath: fakeExe2, force: true });
+  assert.equal(rf.ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).mcpServers.sizhi.command, fakeExe2);
+  assert.equal(rf.backupPaths.length, 2, '配置备份 + 被覆盖 Skill 备份各一份');
+  const bakContents = rf.backupPaths.map((p) => fs.readFileSync(p, 'utf8'));
+  assert.ok(bakContents.includes(preRaw));
+  assert.ok(bakContents.includes('用户自己写的笔记'));
+});
+
+test('卸载改动项两档：默认保留被改过的 Skill 和配置条目并输出信息，--force 走清除档但保留他人新加条目', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const configPath = path.join(dir, 'mcp.json');
+  const skillDir = path.join(dir, 'skills');
+  installAgentIntegration({ configPath, skillDir, executablePath: fakeExe });
+
+  const editedCfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  editedCfg.mcpServers.sizhi.args = ['mcp', '--offline'];
+  editedCfg.mcpServers.otherAddedLater = { command: '/bin/echo', args: [] };
+  fs.writeFileSync(configPath, JSON.stringify(editedCfg, null, 2) + '\n');
+  const skPath = path.join(skillDir, 'legal-verifier', 'SKILL.md');
+  fs.appendFileSync(skPath, '\n用户加了一行自己的笔记\n', 'utf8');
+
+  const u1 = uninstallAgentIntegration({ configPath, skillDir });
+  assert.equal(u1.ok, true);
+  assert.equal(u1.removedEntry, false, '被改过的配置条目默认保留');
+  assert.equal(u1.keptCount, 2, '改过的配置条目和改过的 SKILL.md 共 2 项保留');
+  assert.ok(u1.keptItems.some((k) => k.kind === 'config'));
+  assert.ok(u1.keptItems.some((k) => k.kind === 'skill' && k.label.includes('SKILL.md')));
+  assert.equal(u1.removedFiles.length, 3, '未改动的 3 个示例应正常删除');
+  assert.ok(fs.existsSync(skPath), '改过的 SKILL.md 保留');
+  const after1 = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  assert.deepEqual(after1.mcpServers.sizhi.args, ['mcp', '--offline']);
+  assert.deepEqual(after1.mcpServers.otherAddedLater, { command: '/bin/echo', args: [] });
+
+  const u2 = uninstallAgentIntegration({ configPath, skillDir, force: true });
+  assert.equal(u2.removedEntry, true);
+  assert.equal(u2.keptCount, 0);
+  assert.equal(u2.deletedConfigFile, false);
+  assert.equal(fs.existsSync(skPath), false);
+  const after2 = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  assert.equal(after2.mcpServers.sizhi, undefined);
+  assert.deepEqual(after2.mcpServers.otherAddedLater, { command: '/bin/echo', args: [] }, '其他配置永远保留');
+});
+
+test('配置文件删除规则：装前已有的文件即使清空也绝不删除；无回执时绝不硬删无记录 sizhi 项', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const cfgPre = path.join(dir, 'pre.json');
+  fs.writeFileSync(cfgPre, '{}');
+  installAgentIntegration({ configPath: cfgPre, skillDir: path.join(dir, 'sk1'), executablePath: fakeExe });
+  const u1 = uninstallAgentIntegration({ configPath: cfgPre, skillDir: path.join(dir, 'sk1') });
+  assert.equal(u1.deletedConfigFile, false);
+  assert.equal(fs.existsSync(cfgPre), true, '装前已存在的空文件卸载后仍保留');
+  assert.deepEqual(JSON.parse(fs.readFileSync(cfgPre, 'utf8')), {});
+
+  const cfgManual = path.join(dir, 'manual.json');
+  fs.writeFileSync(cfgManual, JSON.stringify({ mcpServers: { sizhi: { command: '/my/custom/tool' } } }, null, 2) + '\n');
+  const u2 = uninstallAgentIntegration({ configPath: cfgManual, skillDir: path.join(dir, 'sk2') });
+  assert.equal(u2.removedEntry, false, '无安装记录时默认不把陌生 sizhi 条目当自己的删掉');
+  assert.equal(u2.keptCount, 1);
+  const u2f = uninstallAgentIntegration({ configPath: cfgManual, skillDir: path.join(dir, 'sk2'), force: true });
+  assert.equal(u2f.removedEntry, true, '--force 后可清除无记录项');
+  assert.equal(fs.existsSync(cfgManual), true, '非本次创建的配置文件即使清空也不删');
+});
+
+test('范围与路径：user/project/显式 config 互斥校验、跨平台默认路径正确、Claude Desktop 拒绝 project', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const fakeHome = path.join(dir, 'home');
+  assert.throws(() => installAgentIntegration({ executablePath: fakeExe }), /未指定目标范围/);
+  assert.throws(() => installAgentIntegration({ configPath: path.join(dir, 'a.json'), scope: 'user', agent: 'cursor', executablePath: fakeExe }), /--config 与 --scope 不能同时指定/);
+  assert.throws(() => installAgentIntegration({ scope: 'project', agent: 'claude-desktop', executablePath: fakeExe }), /不支持 --scope project/);
+
+  const cur = installAgentIntegration({ scope: 'project', projectDir: path.join(dir, 'proj'), agent: 'cursor', executablePath: fakeExe });
+  assert.equal(cur.configPath, path.join(dir, 'proj', '.cursor', 'mcp.json'));
+  assert.equal(cur.configKey, 'mcpServers');
+  uninstallAgentIntegration({ scope: 'project', projectDir: path.join(dir, 'proj'), agent: 'cursor' });
+
+  const cc = installAgentIntegration({ scope: 'project', projectDir: path.join(dir, 'proj2'), agent: 'claude-code', executablePath: fakeExe });
+  assert.equal(cc.configPath, path.join(dir, 'proj2', '.mcp.json'), 'Claude Code 项目级配置应为 .mcp.json');
+  uninstallAgentIntegration({ scope: 'project', projectDir: path.join(dir, 'proj2'), agent: 'claude-code' });
+
+  const vsUser = planInstall({ scope: 'user', agent: 'vscode', homeDir: fakeHome, platform: 'win32', processEnv: { APPDATA: path.join(fakeHome, 'AppData', 'Roaming') }, executablePath: fakeExe });
+  assert.equal(vsUser.configPath, path.join(fakeHome, 'AppData', 'Roaming', 'Code', 'User', 'mcp.json'));
+  assert.equal(vsUser.configKey, 'servers');
+  assert.equal(vsUser.configPath.includes('Library'), false);
+
+  const vsLin = planInstall({ scope: 'user', agent: 'vscode', homeDir: fakeHome, platform: 'linux', processEnv: { XDG_CONFIG_HOME: path.join(fakeHome, 'xdg') }, executablePath: fakeExe });
+  assert.equal(vsLin.configPath, path.join(fakeHome, 'xdg', 'Code', 'User', 'mcp.json'));
+  assert.equal(vsLin.configPath.includes('Library'), false);
+
+  const cdWin = planInstall({ scope: 'user', agent: 'claude-desktop', homeDir: fakeHome, platform: 'win32', processEnv: { APPDATA: path.join(fakeHome, 'Roaming') }, executablePath: fakeExe });
+  assert.equal(cdWin.configPath, path.join(fakeHome, 'Roaming', 'Claude', 'claude_desktop_config.json'));
+  const cdLin = planInstall({ scope: 'user', agent: 'claude-desktop', homeDir: fakeHome, platform: 'linux', processEnv: {}, executablePath: fakeExe });
+  assert.equal(cdLin.configPath, path.join(fakeHome, '.config', 'Claude', 'claude_desktop_config.json'));
+});
+
+test('VS Code servers 键与格式保留：CRLF 与 4 空格缩进、servers.sizhi 只动该键', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const cfg = path.join(dir, 'vscode-mcp.json');
+  const skillDir = path.join(dir, 'sk');
+  const raw = '{\r\n    "servers": {\r\n        "other": { "command": "/usr/bin/other" }\r\n    },\r\n    "inputs": []\r\n}\r\n';
+  fs.writeFileSync(cfg, raw);
+  installAgentIntegration({ configPath: cfg, skillDir, configKey: 'servers', executablePath: fakeExe });
+  const afterInstall = fs.readFileSync(cfg, 'utf8');
+  assert.ok(afterInstall.includes('\r\n'), 'CRLF 行尾保留');
+  assert.ok(afterInstall.includes('\r\n    "servers"'), '4 空格缩进保留');
+  assert.ok(afterInstall.includes('\r\n        "sizhi"') || afterInstall.includes('"sizhi"'), 'servers.sizhi 已写入');
+  assert.ok(afterInstall.indexOf('"sizhi"') > afterInstall.indexOf('"servers"') && afterInstall.indexOf('"sizhi"') < afterInstall.indexOf('"inputs"'));
+  uninstallAgentIntegration({ configPath: cfg, skillDir, configKey: 'servers' });
+  const afterUninst = JSON.parse(fs.readFileSync(cfg, 'utf8'));
+  assert.deepEqual(afterUninst, JSON.parse(raw));
+});
+
+test('auto 模式防呆：多个候选时不擅自多选、0 个候选时不擅自新建；--no-skill 不动任何 Skill', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const proj = path.join(dir, 'proj');
+  fs.mkdirSync(path.join(proj, '.cursor'), { recursive: true });
+  fs.mkdirSync(path.join(proj, '.vscode'), { recursive: true });
+  fs.writeFileSync(path.join(proj, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { sizhi: { command: '/fake/cursor' } } }));
+  fs.writeFileSync(path.join(proj, '.vscode', 'mcp.json'), JSON.stringify({ servers: { sizhi: { command: '/fake/vscode' } } }));
+
+  assert.throws(() => planUninstall({ scope: 'project', projectDir: proj, agent: 'auto' }), (e) => e.code === 'SIZHI_AMBIGUOUS_AGENT');
+
+  const emptyProj = path.join(dir, 'empty-proj');
+  assert.throws(() => planInstall({ scope: 'project', projectDir: emptyProj, agent: 'auto', executablePath: fakeExe }), /auto 模式不擅自新建/);
+
+  const markerSkill = path.join(proj, 'custom-skill');
+  fs.mkdirSync(path.join(markerSkill, 'legal-verifier'), { recursive: true });
+  const skFile = path.join(markerSkill, 'legal-verifier', 'SKILL.md');
+  fs.writeFileSync(skFile, '不要动我');
+  const cfg = path.join(proj, 'explicit.json');
+  installAgentIntegration({ configPath: cfg, skillDir: markerSkill, skipSkill: true, executablePath: fakeExe });
+  assert.equal(fs.existsSync(cfg + '.sizhi-install.json') && fs.readFileSync(cfg + '.sizhi-install.json', 'utf8').includes('"skillDir": null'), true);
+  uninstallAgentIntegration({ configPath: cfg, skillDir: markerSkill, skipSkill: true });
+  assert.equal(fs.readFileSync(skFile, 'utf8'), '不要动我', '--no-skill 卸载不得触碰任何 Skill 文件');
+});
+
+test('Skill 示例 fail-closed：示例文件缺失时拒绝安装且不写半成品', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const emptyRoot = path.join(dir, 'empty-root');
+  fs.mkdirSync(emptyRoot, { recursive: true });
+  const configPath = path.join(dir, 'cfg.json');
+  assert.throws(
+    () => installAgentIntegration({ configPath, executablePath: fakeExe, skillContent: '自定义 SKILL 文本', skillExamples: {}, root: emptyRoot }),
+    /Skill 示例文件缺失/,
+  );
+  assert.equal(fs.existsSync(configPath), false);
+});
+
+test('CLI 契约：--dry-run 零落盘；非交互无 --yes 拒绝写入；带 --yes 成功；--json 输出纯可解析 JSON', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const cfg = path.join(dir, 'cli.json');
+  const sk = path.join(dir, 'cli-sk');
+
+  const dry = collectIo();
+  const dryRc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe, '--dry-run', '--json'], 'install', dry.io);
+  assert.equal(dryRc, 0);
+  const dryJson = JSON.parse(dry.getOut());
+  assert.equal(dryJson.plan, true);
+  assert.equal(fs.existsSync(cfg), false, '--dry-run 不得创建配置文件');
+  assert.equal(fs.existsSync(sk), false, '--dry-run 不得创建 Skill 目录');
+
+  const noYes = collectIo();
+  const noYesRc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe], 'install', noYes.io);
+  assert.equal(noYesRc, 1);
+  assert.ok(noYes.getOut().includes('--yes'));
+  assert.equal(fs.existsSync(cfg), false, '非交互缺 --yes 零写入');
+
+  const yes = collectIo();
+  const yesRc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe, '--yes', '--json'], 'install', yes.io);
+  assert.equal(yesRc, 0);
+  const yesJson = JSON.parse(yes.getOut());
+  assert.equal(yesJson.ok, true);
+  assert.ok(fs.existsSync(cfg));
+
+  const uNoYes = collectIo();
+  const uNoYesRc = await runInstallCli(['--config', cfg, '--skill-dir', sk], 'uninstall', uNoYes.io);
+  assert.equal(uNoYesRc, 1);
+  assert.ok(fs.existsSync(cfg), '非交互 uninstall 缺 --yes 不得卸载');
+
+  const uDry = collectIo();
+  assert.equal(await runInstallCli(['--config', cfg, '--skill-dir', sk, '--dry-run'], 'uninstall', uDry.io), 0);
+  assert.equal(JSON.parse(fs.readFileSync(cfg, 'utf8')).mcpServers.sizhi.command, fakeExe, 'uninstall --dry-run 不改配置');
+
+  const uYes = collectIo();
+  assert.equal(await runInstallCli(['--config', cfg, '--skill-dir', sk, '--yes', '--json'], 'uninstall', uYes.io), 0);
+  assert.equal(fs.existsSync(cfg), false, '本次新建且卸载后已空的配置应删除');
+});
+
+test('CLI 卸载锁定单一目标：auto 多候选报错不批量卸，指定一个项目只卸该项目不碰其他配置', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const projA = path.join(dir, 'projA');
+  const projB = path.join(dir, 'projB');
+  installAgentIntegration({ scope: 'project', projectDir: projA, agent: 'cursor', executablePath: fakeExe });
+  installAgentIntegration({ scope: 'project', projectDir: projB, agent: 'cursor', executablePath: fakeExe });
+  installAgentIntegration({ scope: 'project', projectDir: projB, agent: 'vscode', executablePath: fakeExe });
+
+  const amb = collectIo();
+  const ambRc = await runInstallCli(['--scope', 'project', '--project-dir', projB, '--agent', 'auto', '--yes'], 'uninstall', amb.io);
+  assert.equal(ambRc, 1);
+  assert.ok(amb.getErr().includes('--agent auto'));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(projB, '.cursor', 'mcp.json'), 'utf8')).mcpServers.sizhi);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(projB, '.vscode', 'mcp.json'), 'utf8')).servers.sizhi);
+
+  const one = collectIo();
+  const oneRc = await runInstallCli(['--scope', 'project', '--project-dir', projA, '--agent', 'cursor', '--yes'], 'uninstall', one.io);
+  assert.equal(oneRc, 0);
+  assert.equal(fs.existsSync(path.join(projA, '.cursor', 'mcp.json')), false, '本次新建且已空的配置文件卸载后应删除');
+  assert.ok(JSON.parse(fs.readFileSync(path.join(projB, '.cursor', 'mcp.json'), 'utf8')).mcpServers.sizhi, '其他项目配置绝不受影响');
+});
+
+test('CLI 交互确认：缺 scope 先问范围、同名冲突询问是否覆盖、卸载改动项询问保留还是清除，取消则零改动', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const proj = path.join(dir, 'iproj');
+  const answers = ['2', '1', 'y'];
+  const ttyInstall = collectIo({ isTTY: true, ask: async () => answers.shift() });
+  const cfgPath = path.join(proj, '.cursor', 'mcp.json');
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  fs.writeFileSync(cfgPath, JSON.stringify({ mcpServers: { sizhi: { command: '/old/other' } } }));
+
+  const rc1 = await runInstallCli(['--scope', 'project', '--project-dir', proj, '--agent', 'cursor', '--executable', fakeExe], 'install', ttyInstall.io);
+  assert.equal(rc1, 1, '冲突覆盖问题答非 y 应取消');
+  assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi.command, '/old/other');
+
+  const ans2 = ['y', 'y'];
+  const tty2 = collectIo({ isTTY: true, ask: async () => ans2.shift() });
+  const rc2 = await runInstallCli(['--config', cfgPath, '--executable', fakeExe], 'install', tty2.io);
+  assert.equal(rc2, 0, '交互确认覆盖并确认执行应成功');
+  assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi.command, fakeExe);
+
+  const skFile = path.join(path.dirname(cfgPath), 'sizhi-skills', 'legal-verifier', 'SKILL.md');
+  fs.appendFileSync(skFile, 'modified');
+  const ans3 = ['r', 'y'];
+  const tty3 = collectIo({ isTTY: true, ask: async () => ans3.shift() });
+  const rc3 = await runInstallCli(['--config', cfgPath], 'uninstall', tty3.io);
+  assert.equal(rc3, 0);
+  assert.ok(fs.existsSync(skFile), '交互选 r 后改动过的 SKILL.md 保留');
+  assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers?.sizhi, undefined);
+
+  const ans4 = ['n'];
+  const tty4 = collectIo({ isTTY: true, ask: async () => ans4.shift() });
+  const rc4 = await runInstallCli(['--config', cfgPath, '--force'], 'uninstall', tty4.io);
+  assert.equal(rc4, 1, '最终确认输入 n 取消卸载');
+  assert.ok(fs.existsSync(skFile), '取消卸载不动任何文件');
+});
+
+test('卸载自定义 skill-dir 找回：install 用自定义 --skill-dir 后，uninstall 只传 --config 也能从安装记录找回目录清理', (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const cfg = path.join(dir, 'custom-skill-test', 'mcp.json');
+  const customSk = path.join(dir, 'totally-custom-skills-dir');
+  installAgentIntegration({ configPath: cfg, skillDir: customSk, executablePath: fakeExe });
+  assert.ok(fs.existsSync(path.join(customSk, 'legal-verifier', 'SKILL.md')));
+
+  const u = uninstallAgentIntegration({ configPath: cfg });
+  assert.equal(u.ok, true);
+  assert.equal(u.removedFiles.length, 4, '只传 --config 也应通过安装记录找回自定义 Skill 目录并清理 4 个文件');
+  assert.equal(fs.existsSync(path.join(customSk, 'legal-verifier')), false);
+});
+
+test('CLI 参数非法与非法 JSON 配置：退出码 2 且不写文件', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const badFlag = collectIo();
+  assert.equal(await runInstallCli(['--bogus-flag', '--yes'], 'install', badFlag.io), 2);
+
+  const badJsonFile = path.join(dir, 'bad.json');
+  fs.writeFileSync(badJsonFile, '{ invalid json', 'utf8');
+  const badJson = collectIo();
+  assert.equal(await runInstallCli(['--config', badJsonFile, '--executable', fakeExe, '--yes'], 'install', badJson.io), 2);
+  assert.equal(fs.readFileSync(badJsonFile, 'utf8'), '{ invalid json');
+  const cdProj = collectIo();
+  assert.equal(await runInstallCli(['--scope', 'project', '--project-dir', dir, '--agent', 'claude-desktop', '--executable', fakeExe, '--yes'], 'install', cdProj.io), 2);
+  assert.equal(fs.existsSync(path.join(dir, '.claude.json')), false);
 });

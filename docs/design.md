@@ -27,7 +27,7 @@
 | --- | --- | --- | --- |
 | 纯静态网页 | `dist-web/`（GitHub Pages 或任意静态托管） | 法律人直接使用、演示、临时手动核验；也可被 Agent 访问 | 浏览器内 WASM + 同源 `model-data/`，无需后端 API |
 | 本地单文件可执行 `sizhi` | Node SEA 二进制（`cli/sizhi.mjs` 打包） | 用户本机 Agent（stdio MCP）、命令行脚本、离线/内网环境 | 小首包在线按需缓存，或全量离线包内置 `resources/` |
-| Agent 一键接入 | `./sizhi install` / `uninstall` | Claude Code / Cursor 等支持 MCP 配置的 Agent | 写配置并安装 `SKILL.md`，带 `.sizhi-bak` 备份与还原 |
+| Agent 一键接入 | `./sizhi install` / `uninstall` | Claude Code / Cursor 等支持 MCP 配置的 Agent | 显式作用域写配置并安装 `SKILL.md` 与示例，带时间戳备份与安装记录（SHA-256）防误覆盖误删 |
 | 本地一体化服务 | `./sizhi serve` | 本机同时开网页 + HTTP JSON API + MCP Streamable HTTP | 仅绑回环地址，token 鉴权，浏览器端仍用 WASM |
 | 免装 exe CDN 客户端 | `client/index.mjs` 或 `./sizhi remote` | 有 Node ≥22.13 但不想下载二进制的 Agent 沙箱 | 直接连静态资源站 URL 拉 WASM，磁盘缓存或纯内存模式 |
 | 源码开发/CI 模式 | `npm run verify:claim` / `npm run mcp` | 开发者、CI 全量验收 | 本地 `public/model-data/` + 现场 WASM（对拍用原生） |
@@ -176,6 +176,7 @@ sizhi/
 
 - 核验 CLI（`cli/verify.mjs` / `npm run verify:claim`）：`list`、`spec`、`run`、`selfcheck`（别名 `verify`），支持 `--stdin`、`--compact`、`--text`、`--all`；退出码 `0` = pass，`1` = rejected，`2` = 请求格式或运行错误。
 - 统一入口 `./sizhi`（源码 `cli/sizhi.mjs` 或 SEA 单文件）：包含上述核验子命令，以及 `mcp`、`install`、`uninstall`、`serve`、`remote`。
+- `sizhi install` / `uninstall` 安全契约（详见 `cli/install.mjs`）：① 目标必须显式唯一：`--scope user|project [--project-dir]` 或 `--config <文件>`（互斥），不默认写全局；`--agent auto` 单候选才自动采用，多候选交互选择/非交互报错，0 候选不擅建；Claude Desktop 不支持 `--scope project`；Windows/Linux/macOS 配置路径按各 OS 标准目录解析。② 先出中文计划：`--dry-run` 零写入预览，交互终端询问确认（`--yes` 跳过），非交互必须显式 `--yes` 否则非零退出零写入；`--json` 时 stdout 输出纯 JSON。③ 安装安全：写入前做 `<配置>.sizhi-bak-<时间戳>` 唯一备份（保留不删），写伴随安装记录 `<配置>.sizhi-install.json`（记录 `configKey`、`serverEntry` 哈希、`skillFiles` 哈希、`createdConfigFile`）；有记录且条目未改则视为升级直接更新（沿用首次 `createdConfigFile`），无记录或已改动的同名项及已有 Skill 文件默认冲突拒绝（交互确认或 `--force` 覆盖并先备份旧文件）；`SKILL.md` 与全部 3 个示例（含 `selfcheck.elimination.example.json`）内嵌于二进制/从源码读取，fail-closed 不缺文件。④ 卸载安全：只处理单一目标与 `configKey` 下 `sizhi` 一键；未改动项正常清理，被改动或无记录项只给「保留/清除」两档（交互问默认保留，非交互默认保留、`--force` 清除），输出 `keptItems` 详情；只删回执内且哈希匹配的 Skill 文件，原有配置文件永不删除，仅回执标记 `createdConfigFile:true` 且卸载后整个配置为空 `{}` 的新建文件移除。⑤ 保留原配置缩进与 CRLF/LF 行尾、原子写盘。
 - `sizhi serve` 安全契约：拒绝绑定非回环地址；启动生成随机 token（会话文件权限 `0600`）；`/api/*` 与 `/mcp` 必须携带有效 token（`Authorization: Bearer`、`x-sizhi-token` 或页面 URL `?token=`），否则返回 401；`/api/run` 与 `/api/selfcheck` 的 JSON 结果与本地 CLI 输出 `deepEqual` 一致。
 
 ### 8.3 Skill（`skills/legal-verifier/SKILL.md`）

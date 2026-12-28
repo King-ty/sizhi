@@ -39,7 +39,7 @@
 
 ## 3. `install` / `uninstall` 与 `serve` 设计要点
 
-- `cli/install.mjs`：支持 `--config`/`--config-key`/`--agent`/`--skill-dir`/`--executable`；配置文件存在时首次写入前备份到 `<配置>.sizhi-bak`（第二次重复 install 不覆盖原备份，保证卸载还原的是最初配置）；合并 `mcpServers`（或检测到的 `servers`）只动 `sizhi` 键；非法 JSON 拒绝写入并报中文错误。卸载时若无其他改动则从 `.sizhi-bak` 还原原始字节并删 `.bak`；若用户在安装后又加了其他 MCP 条目，则只删 `sizhi` 键保留用户改动；Skill 只删除我方写入的固定文件，目录非空不删目录。
+- `cli/install.mjs`：支持 `--scope user|project`（配 `--project-dir`）或显式 `--config`/`--skill-dir`（互斥，不默认写全局）、`--config-key`/`--agent`/`--executable`、`--dry-run`、`--yes`、`-y`、`--force`、`--json`。非交互环境必须传 `--yes` 才写盘；默认打印中文计划与重启 Agent 提醒。写入前备份到带时间戳的 `<配置>.sizhi-bak-<时间戳>`（永不覆盖、卸载后保留）并写安装记录 `<配置>.sizhi-install.json`（含条目与文件 SHA-256 哈希、`createdConfigFile`）；只合并指定 `configKey` 的 `sizhi` 键，保留其他条目与 CRLF/缩进；非法 JSON 拒绝写入。有记录且未改动的条目可直接更新（升级二进制路径无需 `--force`）；来历不明或已改动的同名配置/Skill 默认拒绝覆盖（`--force` 或交互确认才覆盖并备份）。`SKILL.md` 与 3 个示例由构建期内嵌进单文件二进制（`__SIZHI_EMBEDDED_SKILL_EXAMPLES__`），保证发行包二进制在任意目录都能完整安装 Skill 与示例。卸载锁定单一目标：未改动项正常移除，被改动或无记录项只给「保留/清除」两档（默认保留并逐项列出，`--force` 清除），原有配置文件永不删除，仅本次安装新建且卸载后为空的配置文件移除，备份文件保留供用户查阅。
 - `cli/serve.mjs`：强制回环绑定（非 `127.0.0.1`/`localhost`/`::1` 直接拒绝启动）；`/api/*` 与 `/mcp` 无有效 token 返回 401；token 支持 `Authorization: Bearer`、`x-sizhi-token` 或页面 URL 查询参数；会话文件权限 `0600`。MCP 端点用官方 `StreamableHTTPServerTransport` 无状态模式（`sessionIdGenerator: undefined`、`enableJsonResponse: true`），每请求配独立 `McpServer` 与共享运行时依赖；`/api/run`、`/api/selfcheck` 与本地 CLI 输出 JSON `deepEqual` 一致（`rejected` 也是 HTTP 200 正常结论）。
 
 ## 4. Agent 免装 exe 的 CDN 模式（`npm run verify:cdn`）
