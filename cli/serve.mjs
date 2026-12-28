@@ -14,6 +14,7 @@ import { pendingDownload } from '../lib/resources/network.ts';
 import { UnknownModelError } from '../lib/bridge/index-model-bridge.ts';
 import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import { ModelInputError } from '../lib/bridge/schema-validate.ts';
+import { projectReport } from '../lib/selfcheck/diagnostic.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
 import { componentOf, inventoryPath } from '../lib/resources/manifest.ts';
@@ -189,12 +190,12 @@ export async function startSizhiServe(opts = {}) {
             sendJson(res, 400, new SelfCheckFailure('input', 'request', [], err instanceof ModelInputError ? err : new Error('请求体不是合法 JSON')).toJSON());
             return;
           }
-          const request = body && typeof body === 'object' && Object.hasOwn(body, 'request')
-            ? parseInput(selfcheckSchema, body).request : body;
+          const { request, includeTextDiagnostic = true } = body && typeof body === 'object' && Object.hasOwn(body, 'request')
+            ? parseInput(selfcheckSchema, body) : { request: body };
           try {
             const report = await selfCheckUseCase(getDeps, request);
             // rejected 也是正常核验结论（HTTP 200 + overall=rejected），格式错误才 400
-            sendJson(res, 200, report);
+            sendJson(res, 200, projectReport(report, includeTextDiagnostic));
           } catch (e) {
             const pending = pendingDownload(e);
             if (pending) return sendJson(res, 428, pending.toJSON());

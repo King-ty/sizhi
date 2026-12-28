@@ -115,7 +115,7 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
   3. `legal_get_model_spec` `{ modelId }`：读取 `params`（`index`、`name`（通常为 `p0/p1`）、`kind`、`typeLabel`、`leanType`、`unit`、结构体 `fields` / `item` / `element` / `items`）、`result`（`triField` 提示等）、完整上游说明原文 `conclusion`、`scopeNote`、`externalFacts` / `externalFactsArr`（需外部认定的事实数组）、`assumptions`（建模约定数组）、`quote` 与 `quoteVerbatim`。
   4. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。
   5. `legal_check_gaps` `{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`：关系图查漏（提示可能遗漏的关联条文与候选补充模型）。`modelIds` 与 `bundle.claims[].modelId` 合并去重（为空或超 200 个报 `isError: true`）。**默认 `strict: false` 仅返回提示报告，`strictOk` 为 `null`（未作严格判定），不判失败**；`strict: true` 时也只把「作者显式 `supporting`（`model-supporting` 边）且目标已映射到锁定语料法条节点」的未覆盖关联计入 `strictGapCount`，只有 `complete=true` 且 `strictGapCount=0` 才严格通过。出现 `invalidModelIds` 时，`checkedModelIds` 仅列有效模型，查漏未完成，请更正后重查全部模型，法条引用与说明提及即使 strict 也只提示。`strictOk: false` 属正常业务结果（不标 `isError`）。
-  6. `legal_selfcheck` `{ request }`：核心自证工具。返回完整报告 JSON（`overall: "pass"|"rejected"`、`checks[]`、`keyFacts.irrelevant/critical`、`textDiagnostic`、`stats`、`reportHash`、`reproducibility` 与 `boundaryNotes`）。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；请求非法或执行失败返回 `isError: true`，没有 `overall`。按 `stage`、`resource` 与 `help` 修复后重新提交。已完成的 `completedChecks` 仅供定位，不能作为通过证据。
+  6. `legal_selfcheck` 默认调用 `{ request, includeTextDiagnostic: false }`，开关与 `request` 同级。保留 `overall`、全部 `checks[]`、原因和帮助、`keyFacts`（含 `joint`）、`stats`、`reportHash`、`reproducibility` 与 `boundaryNotes`。用户需要完整中文诊断时再传 `includeTextDiagnostic: true`。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；请求非法或执行失败返回 `isError: true`，没有 `overall`。按 `stage`、`resource` 与 `help` 修复后重新提交。已完成的 `completedChecks` 仅供定位，不能作为通过证据。
 ### 方式二：免装本地 exe，直接用静态站 WASM（CDN 模式，适合可联网的沙箱 Agent）
 
 Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13，Node 22 需加 `--experimental-strip-types`）且能访问静态资源站 URL 时，可以直接拉取公网静态站的 `.wasm` 分包、参数分包与法条语料在沙箱本地计算（静态站只出静态文件，无后端服务器）：
@@ -150,7 +150,7 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 
 1. 听懂用户案情 → 先用 `legal_search`（默认 `engine: "scan"`）按案情关键词/法律概念搜锁定法条正文与候选模型（`legal_list_models` 按模型名/法名子串快筛作为补充）→ 必要时调 `legal_check_gaps` 查漏，对每条提示缺口核实是否需要补充模型或说明不涉及原因（记住：非严格模式 `strictOk` 为 `null` 仅代表未作判定，即使 `strict=true` 且 `strictOk=true` 也只说明图内已知显式 supporting 已覆盖，**绝不向用户宣称「法律要件已穷尽/绝无遗漏」**）→ 用 `legal_get_model_spec` 读候选 `modelId` 的参数口径（结合 `externalFacts`/`externalFactsArr` 原文清单、`assumptions`、`conclusion`、`scopeNote`、参数 `typeLabel`/`unit` 与结构体字段名综合理解每个参数填什么，不做逐参数位置硬猜；注意单位是分/元、工作日/自然日、是否扣除法定不计入期间等）。先在工具列表里选定 `modelId`，绝不凭印象拼 `modelId`。
 2. 把案情事实映射成 `args`；有原话依据的填实值并附 `evidence`（摘录卷宗连续原话、数值要对上），没把握的填 `undetermined`/`null`。
-3. 组装 `conclusion`、`logic`、`quotes`、`caseMaterials` 调 `legal_selfcheck`。
+3. 组装 `conclusion`、`logic`、`quotes`、`caseMaterials` 调 `legal_selfcheck`，默认传 `includeTextDiagnostic: false`。
 4. 若 `rejected`：逐项读 `reason`/`help` 修正后由你决定是否再提交；不要为骗过检查而篡改模型输出含义或编造引文/原话。
 5. 若 `pass`：用自然语言给用户准确回答，结合 `scopeNote` 说明适用边界，并如实列出 `keyFacts.critical` 关键前提及其原话依据，说明已验证的可替代组合及未覆盖范围。
 

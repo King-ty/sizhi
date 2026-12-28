@@ -50,6 +50,12 @@ export function jointSummary(joint: JointElimination): string[] {
   return lines;
 }
 
+export function projectReport(report: SelfCheckReport, includeTextDiagnostic: boolean) {
+  if (includeTextDiagnostic) return report;
+  const { textDiagnostic: _text, ...structured } = report;
+  return structured;
+}
+
 export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnostic'> | SelfCheckReport): string {
   const lines: string[] = [];
   const head = report.overall === 'pass' ? '验证通过' : '打回重写';
