@@ -10,6 +10,7 @@ import { startStdioMcp } from './mcp-server.mjs';
 import { runVerifyCli } from './verify.mjs';
 import { runInstallCli } from './install.mjs';
 import { runServeCli } from './serve.mjs';
+import { runResourcesCli } from './resources.mjs';
 import { runRemoteCli } from '../client/index.mjs';
 import { runGapsCli, runSearchCli, runSearchEngineManageCli } from './search-cli.mjs';
 
@@ -74,6 +75,7 @@ async function dispatch(argv) {
     await startStdioMcp({ engine, bridgeOpts });
     return undefined; // keep process alive on stdio
   }
+  if (cmd === 'resources') return runResourcesCli(sub);
   if (cmd === 'install') {
     return runInstallCli(sub, 'install');
   }

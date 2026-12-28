@@ -1,5 +1,6 @@
 // Pure remote runtime core: works with ANY ResourceSource (Fetch/Memory/HashVerifying/Custom) — zero node:* imports.
 
+import { inventoryPath, readInventory, type Inventory } from '../lib/resources/manifest.ts';
 import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import { normalizeRelPath } from '../lib/bridge/resource-source.ts';
 import type { LogicEvalFn } from '../lib/bridge/logic-eval.ts';
@@ -39,7 +40,7 @@ export class HashVerifyingMemorySource implements ResourceSource {
   private readonly sha256: Sha256AsyncFn;
   private readonly maxCachedBytes: number;
   private byteCache = new Map<string, Promise<Uint8Array>>();
-  private hashesPromise: Promise<Record<string, string>> | null = null;
+  private hashesPromise: Promise<Inventory> | null = null;
 
   constructor(opts: HashVerifyingMemorySourceOptions) {
     this.inner = opts.inner;
@@ -48,12 +49,11 @@ export class HashVerifyingMemorySource implements ResourceSource {
     this.name = `hash-mem(${opts.inner.name})`;
   }
 
-  private ensureHashes(): Promise<Record<string, string>> {
+  private ensureHashes(): Promise<Inventory> {
     if (!this.hashesPromise) {
-      this.hashesPromise = this.inner.readJson('model-data/resource-hashes.json').then((raw) => {
-        const j = raw as { hashes?: Record<string, string> };
-        return j && j.hashes && typeof j.hashes === 'object' ? j.hashes : {};
-      }).catch(() => ({}));
+      const pending = this.inner.readJson(inventoryPath).then(raw => readInventory(raw));
+      this.hashesPromise = pending;
+      pending.catch(() => { if (this.hashesPromise === pending) this.hashesPromise = null; });
     }
     return this.hashesPromise;
   }
@@ -67,12 +67,14 @@ export class HashVerifyingMemorySource implements ResourceSource {
       return cached;
     }
     const p = (async () => {
+      const target = await this.ensureHashes();
+      if (norm === inventoryPath) return new TextEncoder().encode(JSON.stringify(target));
+      const expected = target.hashes[norm];
+      if (!expected || !Object.hasOwn(target.files, norm)) throw new Error(`清单未声明资源 ${norm}`);
       const bytes = await this.inner.readBytes(norm);
-      const hashes = norm === 'model-data/resource-hashes.json' ? {} : await this.ensureHashes();
-      const expected = hashes[norm];
       if (expected) {
         const actual = await this.sha256(bytes);
-        if (actual !== expected) {
+        if (target.files[norm].bytes !== bytes.byteLength || actual !== expected) {
           throw new Error(`CDN 资源 SHA-256 校验失败（fail-closed）：${norm}，期望 ${expected}，实际 ${actual}`);
         }
       }

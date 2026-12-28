@@ -1,5 +1,4 @@
 import { describeDownload, type DownloadRequest } from '../lib/resources/network.ts';
-import type { FetchLike } from '../adapters/resource-sources.ts';
 
 const prompts = new Map<string, Promise<boolean>>();
 
@@ -7,7 +6,7 @@ const prompts = new Map<string, Promise<boolean>>();
 async function resource(input: string, sqlite: boolean) {
   const headers = new Headers();
   if (sqlite) headers.set('X-Sizhi-Selected-Extension', 'sqlite');
-  const send = () => fetch(input, { headers, referrerPolicy: 'no-referrer', credentials: 'omit' });
+  const send = () => fetch(input, { headers, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-cache', redirect: 'error' });
   let response = await send();
   const attempted = new Set<string>();
   while (response.status === 428 && response.url && new URL(response.url).origin === location.origin
@@ -30,5 +29,5 @@ async function resource(input: string, sqlite: boolean) {
   return response;
 }
 
-export const resourceFetch: FetchLike = input => resource(input, false);
-export const sqliteResourceFetch: FetchLike = input => resource(input, true);
+export const resourceFetch = (input: string) => resource(input, false);
+export const sqliteResourceFetch = (input: string) => resource(input, true);

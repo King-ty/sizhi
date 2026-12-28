@@ -1,22 +1,15 @@
-import { resourceFetch } from './resource-access.ts';
+import { webResources } from './versioned-resources.ts';
 import type { LogicEvalFn } from '../lib/bridge/logic-eval.ts';
 import type { EmscriptenBridgeModule, WasmModuleFactory } from '../lib/bridge/wasm-module.ts';
-import { FetchResourceSource } from '../adapters/resource-sources.ts';
 import { WasmModelBridge } from '../adapters/wasm-model-bridge.ts';
 
 export type { EmscriptenBridgeModule };
-
-function webRootBaseUrl(): string {
-  const raw = `${import.meta.env.BASE_URL || './'}`;
-  return new URL(raw.endsWith('/') ? raw : `${raw}/`, document.baseURI).href;
-}
 
 let sharedBridge: WasmModelBridge | null = null;
 
 export function getWebWasmBridge(): WasmModelBridge {
   if (!sharedBridge) {
-    const baseUrl = webRootBaseUrl();
-    const resources = new FetchResourceSource({ fetchFn: resourceFetch, baseUrl, name: 'web-fetch' });
+    const resources = webResources();
     sharedBridge = new WasmModelBridge({
       resources,
       wasmBase: 'wasm',

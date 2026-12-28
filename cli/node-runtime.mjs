@@ -162,6 +162,10 @@ function getLocalFsSource(dir) {
   return localFsSourceCache.get(abs);
 }
 
+export function resourceCacheDir(explicit) {
+  return path.resolve(explicit || process.env.SIZHI_CACHE_DIR || path.join(os.homedir(), '.cache/sizhi/http-cache'));
+}
+
 export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
   if (opts.resources) return opts.resources;
   const offline = isOffline(opts.offline);
@@ -183,8 +187,9 @@ export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
     }
   }
   const baseUrl = opts.baseUrl || process.env.SIZHI_BASE_URL || DEFAULT_PUBLIC_BASE_URL;
-  const cacheDir = path.resolve(opts.cacheDir || process.env.SIZHI_CACHE_DIR || path.join(os.homedir(), '.cache/sizhi/http-cache'));
-  const source = { localDir, baseUrl, cacheDir, offline, identity: opts.identity };
+  const cacheDir = resourceCacheDir(opts.cacheDir);
+  const source = { localDir, baseUrl, cacheDir, offline, identity: opts.identity,
+    trackUsage: localDir !== path.join(root, 'public') || Boolean(opts.cacheDir || process.env.SIZHI_CACHE_DIR) };
   if (opts.prompt || opts.fetchFn || opts.bypassCache) return new CatalogSource({ ...source, prompt: opts.prompt, fetchFn: opts.fetchFn });
   const key = JSON.stringify(source);
   if (!httpSourceCache.has(key)) httpSourceCache.set(key, new CatalogSource(source));
