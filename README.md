@@ -109,6 +109,8 @@ bash install.sh --prefix ~/.local --setup-agent
 - 启动时生成随机本地 token（写入权限 `600` 的会话文件并打印到终端）；所有 `/api/*` 与 `/mcp` 请求无 token 一律返回 `401`。
 - 同时提供：① 同一份 Web UI 静态页面（浏览器访问 `http://127.0.0.1:<端口>/?token=<token>`，浏览器内 WASM 直接算模型；发行包内置纯前端 `web-ui/` 产物，二进制自动从同目录 `web-ui/` 加载，`--offline` 离线包直接读同级 `resources/`，小首包走本地缓存或 `--base-url` 指定资源源；若未带网页静态文件也不影响 API 与 MCP 启动）；② 本地 HTTP JSON API（`/api/models`、`/api/spec`、`/api/run`、`/api/selfcheck`、`/api/quotes/verify`，与本地 CLI 共用同一套 `WasmModelBridge` 与用例层）；③ 用官方 MCP SDK `StreamableHTTPServerTransport` 实现的 `/mcp` MCP Streamable HTTP 端点（无会话无状态模式，请求头 `Authorization: Bearer <token>`）。
 
+本地 `GET /api/models` 默认只返回一页，最多 50 条。旧调用方请读取 `models` 并用 `nextCall` 作为下一次查询参数，直到其为 `null`。同条模型尽量放在一页，页长可能小于上限，不能以条数判断结束。参数 `query` 或 `text`、`lawId`、`includeUnsupported` 用于筛选，`limit` 取 1–200，`offset` 从 0 开始。`detail` 支持 `basic`、`summary`（默认）、`full`。例如 `GET /api/models?query=民法典&detail=basic&limit=30`。仅已鉴权的本地 HTTP 调用可显式传 `all=true` 读取筛选后的全部模型，此时不能指定 `offset` 或 `limit`。静态站点读取自己的目录资源。
+
 ### Agent 免装 exe：CDN 模式直接用静态站 WASM
 
 有 Node 环境的 Agent 沙箱无需下载二进制，可直接从静态资源站 URL 加载运行：

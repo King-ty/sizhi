@@ -6,6 +6,7 @@ import {
   runSchema, searchInput, selfcheckSchema, specSchema,
 } from '../adapters/request-schema.ts';
 import { accessFailure, withAccess } from '../adapters/node-network.ts';
+import { modelPage } from '../lib/app/model-list.ts';
 import { installedRuntime } from './runtime-binding.mjs';
 import { pendingDownload } from '../lib/resources/network.ts';
 import { UnknownModelError } from '../lib/bridge/index-model-bridge.ts';
@@ -24,7 +25,7 @@ import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { createNodeRuntime, resolveNodeResourceSource, REPO_ROOT } from './node-runtime.mjs';
 import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
 import {
-  getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase, verifyQuoteUseCase,
+  getModelSpecUseCase, runModelUseCase, selfCheckUseCase, verifyQuoteUseCase,
 } from '../lib/app/usecases.ts';
 
 const MIME = {
@@ -206,11 +207,9 @@ export async function startSizhiServe(opts = {}) {
           return;
         }
         if (pathname === '/api/models' && method === 'GET') {
-          const params = parseInput(httpListSchema, query);
-          const list = await listModelsUseCase(await getModels(), {
-            text: params.query ?? params.text, lawId: params.lawId, includeUnsupported: params.includeUnsupported,
-          });
-          sendJson(res, 200, { total: list.length, models: list });
+          const { text, ...params } = parseInput(httpListSchema, query);
+          const { bridge } = await getModels();
+          sendJson(res, 200, await modelPage(bridge, { ...params, query: params.query ?? text }));
           return;
         }
         if (pathname === '/api/spec' && method === 'GET') {

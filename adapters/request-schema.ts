@@ -52,9 +52,11 @@ export const gapsSchema = exact({
 });
 
 export const httpListSchema = exact({
-  query: listSchema.shape.query, text: z.string().optional(), lawId: nonempty.optional(),
-  includeUnsupported: listSchema.shape.includeUnsupported,
-}).refine(q => q.text === undefined || q.query === undefined, 'query 与 text 不得重复指定');
+  ...listSchema.shape, text: z.string().optional(), lawId: nonempty.optional(),
+  offset: z.number().int().nonnegative().optional(),
+  all: z.boolean().optional(),
+}).refine(q => q.text === undefined || q.query === undefined, 'query 与 text 不得重复指定')
+  .refine(q => !q.all || (q.limit === undefined && q.offset === undefined), 'all=true 不能同时指定 limit 或 offset');
 export const emptySchema = exact({});
 const quote = exact({
   text: nonempty, lawId: nonempty.optional(), lawTitle: nonempty.optional(), citation: nonempty.optional(),
@@ -89,7 +91,7 @@ export function queryInput(params: URLSearchParams, search = false): Record<stri
     if (key === 'token') continue;
     const name = search && key === 'q' ? 'query' : key;
     if (Object.hasOwn(result, name)) throw new RequestInputError(`重复参数 ${name}`);
-    if (['includeGuidance', 'exactLawTitle', 'includeUnsupported'].includes(name)) result[name] = readBoolean(key, value);
+    if (['includeGuidance', 'exactLawTitle', 'includeUnsupported', 'all'].includes(name)) result[name] = readBoolean(key, value);
     else if (['offset', 'limit'].includes(name)) result[name] = readInteger(key, value);
     else result[name] = value;
   }

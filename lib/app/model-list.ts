@@ -1,3 +1,4 @@
+import { catalogFor, type CatalogQuery } from '../bridge/catalog.ts';
 import type { ModelBridge, ModelSummary } from '../bridge/types.ts';
 
 export type ModelDetail = 'basic' | 'summary' | 'full';
@@ -27,4 +28,12 @@ export async function describeModels(bridge: ModelBridge, rows: readonly ModelSu
     out.push(...await Promise.all(rows.slice(i, i + 200).map(describe)));
   }
   return out;
+}
+
+export async function modelPage(bridge: ModelBridge, args: CatalogQuery & { detail?: ModelDetail }) {
+  const { detail = 'summary', ...query } = args;
+  const catalog = await catalogFor(bridge);
+  const { models, ...info } = catalog.page(query);
+  return { ...info, detail, nextCall: info.hasMore ? { ...args, detail, offset: info.nextOffset } : null,
+    models: await describeModels(bridge, models, detail) };
 }

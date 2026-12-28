@@ -320,6 +320,10 @@ async function verifySmall({ tmp, summary, binName, report }) {
         const api401 = await fetch(sBase + '/api/models');
         const api200 = await fetch(sBase + '/api/models?query=art42GeneralTimeLimit', { headers: { Authorization: `Bearer ${spToken}` } });
         assertTrue(api401.status === 401 && api200.status === 200, '小首包 serve /api/models 鉴权异常');
+        const modelPage = await (await fetch(sBase + '/api/models', { headers: { Authorization: `Bearer ${spToken}` } })).json();
+        assertTrue(modelPage.total === idxJ.models.length && modelPage.returned === modelPage.models.length
+          && modelPage.returned <= 50 && modelPage.nextOffset === modelPage.returned && modelPage.hasMore,
+        '小首包本地目录的默认分页无效');
         const spSearch401 = await fetch(sBase + '/api/search?q=' + encodeURIComponent('哺乳'));
         const spSearch200 = await fetch(sBase + '/api/search?q=' + encodeURIComponent('哺乳') + '&scope=articles', { headers: { Authorization: `Bearer ${spToken}` } });
         const spSearchJ = await spSearch200.json();
@@ -328,7 +332,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
         const spGapsJ = await spGapsR.json();
         assertTrue(spGapsR.status === 200 && spGapsJ.strictOk === null, '小首包 serve /api/gaps 返回异常');
         assertTrue(!httpSrv.requestedPaths.some((p) => /precompute-|manifest\.json|catalog\.json|verification-vectors/.test(p)), 'serve 请求了胖清单/QA 资源');
-        report.checks.smallPackageServeOutOfBox = { ok: true, unauthApiStatus: api401.status, authedApiStatus: api200.status, modelIndexCount: idxJ.models.length };
+        report.checks.smallPackageServeOutOfBox = { ok: true, unauthApiStatus: api401.status, authedApiStatus: api200.status, modelIndexCount: idxJ.models.length, modelPageCount: modelPage.returned };
       } finally {
         spChild.kill('SIGKILL');
         await new Promise((r) => spChild.on('exit', r));
