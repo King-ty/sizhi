@@ -2,6 +2,7 @@
 // Plain zero-dependency local static HTTP server for dist-web (no backend API, no special headers).
 // Usage: node scripts/serve-dist.mjs [--port 4179] [--host 127.0.0.1]
 
+import { sendCatalog } from '../adapters/node-send-catalog.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -49,6 +50,10 @@ export function createPlainStaticServer() {
     if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('not found');
+      return;
+    }
+    if (rel === 'model-data/models-index.json') {
+      void sendCatalog(req, res, fs.readFileSync(full)).catch(() => res.destroy());
       return;
     }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream' });

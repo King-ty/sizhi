@@ -1,6 +1,7 @@
 // `sizhi serve`: local loopback-only HTTP server combining static Web UI, JSON API and MCP Streamable HTTP.
 // All /api/* and /mcp endpoints require token auth (401 without); static assets served from dist-web.
 
+import { sendCatalog } from '../adapters/node-send-catalog.mjs';
 import {
   emptySchema, gapsInput, httpListSchema, parseInput, queryInput, quotesSchema, RequestInputError,
   runSchema, searchInput, selfcheckSchema, specSchema,
@@ -286,6 +287,7 @@ export async function startSizhiServe(opts = {}) {
         try {
           const src = await getResourceSource();
           const bytes = await src.readBytes(rel);
+          if (rel === 'model-data/models-index.json') return await sendCatalog(req, res, bytes);
           if (rel === inventoryPath) res.setHeader('X-Sizhi-Network', src.offline ? 'offline' : 'online');
           res.writeHead(200, { 'Content-Type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
           res.end(Buffer.from(bytes));

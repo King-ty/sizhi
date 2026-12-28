@@ -1,5 +1,6 @@
+import { ModelSelect, useModelPicker } from './ModelPicker.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { JsonValue, ModelBridge, ModelSpec, ModelSummary } from '../../lib/bridge/types.ts';
+import type { JsonValue, ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
 import type { LogicEvalFn } from '../../lib/bridge/logic-eval.ts';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 import { triToZhLabel } from '../../lib/selfcheck/review-export.ts';
@@ -43,6 +44,7 @@ function defaultSlotForTarget(node: LogicBuilderNode | undefined, graph: LogicBu
 }
 
 export function LogicBuilderPage({ bridge, logicEval }: Props) {
+  const picker = useModelPicker(bridge);
   const [graph, setGraph] = useState<LogicBuilderGraph>(() => deepClone(LOGIC_PRESETS[0].graph));
   const [specsById, setSpecsById] = useState<Record<string, ModelSpec | undefined>>({});
   const [runByNodeId, setRunByNodeId] = useState<Record<string, ModelRunState>>({});
@@ -51,7 +53,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
   const [rootConclusion, setRootConclusion] = useState<JsonValue | null>(null);
   const [rootError, setRootError] = useState('');
   const [evaluating, setEvaluating] = useState(false);
-  const [upstreamCommit, setUpstreamCommit] = useState('');
+  const { upstreamCommit } = picker;
 
   const [connectFrom, setConnectFrom] = useState('');
   const [connectTo, setConnectTo] = useState('');
@@ -59,10 +61,6 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
   const [connectError, setConnectError] = useState('');
   const [pendingFromId, setPendingFromId] = useState('');
 
-  const [pickerAttempt, setPickerAttempt] = useState(0);
-  const [pickerFailed, setPickerFailed] = useState(false);
-  const [pickerSearch, setPickerSearch] = useState('');
-  const [pickerList, setPickerList] = useState<ModelSummary[]>([]);
   const [selectedPickerId, setSelectedPickerId] = useState('');
 
   const [importText, setImportText] = useState('');
@@ -85,29 +83,6 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
     idCounterRef.current = n + 1;
     return candidate;
   };
-
-  useEffect(() => {
-    let cancelled = false;
-    const b = bridge as unknown as { getUpstreamCommit?: () => Promise<string> };
-    if (typeof b.getUpstreamCommit === 'function') {
-      b.getUpstreamCommit().then((c) => { if (!cancelled) setUpstreamCommit(c); }).catch(() => {});
-    }
-    return () => { cancelled = true; };
-  }, [bridge, pickerAttempt]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setPickerFailed(false);
-    bridge.listModels({ text: pickerSearch.trim() || undefined })
-      .then((list) => {
-        if (cancelled) return;
-        const slice = list.slice(0, 40);
-        setPickerList(slice);
-        setSelectedPickerId((prev) => (prev && slice.some((m) => m.id === prev) ? prev : (slice[0]?.id || '')));
-      })
-      .catch(() => { if (!cancelled) setPickerFailed(true); });
-    return () => { cancelled = true; };
-  }, [bridge, pickerSearch, pickerAttempt]);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -248,7 +223,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
   };
 
   const addModelNode = async () => {
-    const modelId = selectedPickerId || pickerList[0]?.id;
+    const modelId = selectedPickerId;
     if (!modelId) return;
     let spec = specCacheRef.current.get(modelId);
     if (!spec) {
@@ -330,13 +305,8 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
       </div>
 
       <div className="toolbar no-print builder-toolbar-block">
-        <label className="small">添加模型节点：</label>
-        <input type="search" placeholder="搜索法名/条号/模型名" data-testid="builder-model-search" value={pickerSearch} onChange={(e) => setPickerSearch(e.target.value)} style={{ width: 200 }} />
-        {pickerFailed && <p role="alert">模型目录读取失败。<button type="button" className="btn" onClick={() => setPickerAttempt(n => n + 1)}>重新加载目录</button></p>}
-        <select data-testid="builder-model-picker" value={selectedPickerId} onChange={(e) => setSelectedPickerId(e.target.value)} style={{ maxWidth: 320 }}>
-          {pickerList.map((m) => <option key={m.id} value={m.id}>{m.lawTitle || m.lawId} 第{m.article}条 · {m.id.split('.').pop()}</option>)}
-        </select>
-        <button type="button" className="btn-small" data-testid="builder-add-model" onClick={addModelNode} disabled={!selectedPickerId && pickerList.length === 0}>+ 模型节点</button>
+        <ModelSelect picker={picker} kind="builder" selected={selectedPickerId} onSelect={setSelectedPickerId} />
+        <button type="button" className="btn-small" data-testid="builder-add-model" onClick={addModelNode} disabled={!selectedPickerId}>+ 模型节点</button>
         <button type="button" className="btn-small" data-testid="builder-add-const" onClick={addConstNode}>+ 常量节点</button>
         {LOGIC_OPS.map((o) => (
           <button key={o.op} type="button" className="btn-small" data-testid={`builder-add-op-${o.op}`} onClick={() => addLogicNode(o.op)}>+ {o.label}</button>

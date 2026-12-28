@@ -1,3 +1,4 @@
+import { chooseTarget } from './choose-target.ts';
 import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ for (const [label, id, missing] of [
     if (missing) await page.route('**/corpus-packs/*.json', route => route.abort());
     await page.goto('/#workbench');
     await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
-    await page.getByTestId('workbench-model-select').selectOption(id);
+    await chooseTarget(page, id);
     await expect(page.getByTestId('workbench-model-quote')).not.toBeEmpty();
     if (id === periods) {
       await page.getByTestId('add-int-var-btn').click();

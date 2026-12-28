@@ -51,6 +51,17 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     assert.equal(htmlRes.status, 200);
     assert.ok((await htmlRes.text()).includes('serve unit test'), 'serve 静态页面从指定 distDir 正常返回');
 
+    const url = base + '/model-data/models-index.json';
+    const index = fs.readFileSync(path.join(ROOT, 'public/model-data/models-index.json'));
+    for (const encoding of ['gzip', 'br, GZIP;q=0.5', 'gzip;q=0', 'identity']) {
+      const response = await fetch(url, { headers: { 'Accept-Encoding': encoding } });
+      const compressed = encoding === 'gzip' || encoding.includes('GZIP');
+      assert.equal(response.headers.get('vary'), 'Accept-Encoding');
+      assert.equal(response.headers.get('content-encoding'), compressed ? 'gzip' : null);
+      assert.equal(Number(response.headers.get('content-length')) < index.length, compressed);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), index);
+    }
+
     // 带 token HTTP API 可用
     const modelsRes = await fetch(base + '/api/models?query=art42GeneralTimeLimit', { headers: authHeaders });
     assert.equal(modelsRes.status, 200);
