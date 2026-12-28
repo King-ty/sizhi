@@ -15,11 +15,13 @@ test('静态网页按目标内容复用，清单换版和缓存字节损坏后�
   });
   const check = async () => {
     await page.goto('/#library');
+    await page.getByTestId('lib-model-item').first().click();
     await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
   };
   await check();
   expect(requests).toBe(1);
   await page.reload();
+  await page.getByTestId('lib-model-item').first().click();
   await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
   expect(requests).toBe(1);
 
@@ -30,6 +32,7 @@ test('静态网页按目标内容复用，清单换版和缓存字节损坏后�
   manifest.components = componentDetails(manifest.files);
   manifest.identity = inventoryIdentity(manifest);
   await page.reload();
+  await page.getByTestId('lib-model-item').first().click();
   await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
   expect(requests).toBe(2);
   const record = await page.evaluate(async ({ hash, name }) => {
@@ -41,6 +44,7 @@ test('静态网页按目标内容复用，清单换版和缓存字节损坏后�
   }, { hash: manifest.hashes[indexName], name: indexName });
   expect(Object.keys(record).sort()).toEqual(['digest', 'file', 'schema', 'upstreamCommit']);
   await page.reload();
+  await page.getByTestId('lib-model-item').first().click();
   await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
   expect(requests).toBe(3);
 });

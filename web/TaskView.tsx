@@ -1,0 +1,66 @@
+import { Component, lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
+
+export type TaskName = 'workbench' | 'selfcheck' | 'library' | 'builder';
+export interface TaskProps {
+  active: boolean;
+  onUseModel: (id: string) => void;
+  requested: { id: string } | null;
+}
+
+const loaders = {
+  workbench: () => import('./WorkbenchHost.tsx'),
+  selfcheck: async () => {
+    const [{ SelfCheckDemoPage }, { getWebWasmBridge }] = await Promise.all([
+      import('./components/SelfCheckDemoPage.tsx'), import('./wasm-loader.ts'),
+    ]);
+    return { default: () => <SelfCheckDemoPage wasmBridge={getWebWasmBridge()} /> };
+  },
+  library: async () => {
+    const [{ ModelCorpusPage }, { getWebWasmBridge }] = await Promise.all([
+      import('./components/ModelCorpusPage.tsx'), import('./wasm-loader.ts'),
+    ]);
+    return { default: ({ onUseModel }: TaskProps) => <ModelCorpusPage bridge={getWebWasmBridge()} onUseModel={onUseModel} /> };
+  },
+  builder: async () => {
+    const [{ LogicBuilderPage }, { getWebWasmBridge }] = await Promise.all([
+      import('./components/LogicBuilderPage.tsx'), import('./wasm-loader.ts'),
+    ]);
+    return { default: () => <LogicBuilderPage bridge={getWebWasmBridge()} logicEval={getWebWasmBridge().logicEval()} /> };
+  },
+};
+
+const views: Record<TaskName, ComponentType<TaskProps>> = {
+  selfcheck: lazy(loaders.selfcheck),
+  library: lazy(loaders.library),
+  builder: lazy(loaders.builder),
+  workbench: lazy(loaders.workbench),
+};
+
+class TaskBoundary extends Component<{ retry: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <section role="alert" className="panel">
+      <h2>这个页面暂时无法打开</h2>
+      <p>请检查本地资源或网络连接，再重试。其他入口仍然可用。</p>
+      <button type="button" className="btn" onClick={this.props.retry}>重新加载页面模块</button>
+    </section>;
+  }
+}
+
+export function TaskView({ name, ...props }: TaskProps & { name: TaskName }) {
+  const [attempt, setAttempt] = useState(0);
+  const Page = views[name];
+  const retry = () => {
+    views[name] = lazy<ComponentType<TaskProps>>(loaders[name]);
+    setAttempt(n => n + 1);
+  };
+  return <div hidden={!props.active}>
+    <TaskBoundary key={`${name}:${attempt}`} retry={retry}>
+      <Suspense fallback={<div role="status" className="panel">正在载入功能页面…</div>}>
+        <Page {...props} />
+      </Suspense>
+    </TaskBoundary>
+  </div>;
+}

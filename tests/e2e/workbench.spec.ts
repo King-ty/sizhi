@@ -29,7 +29,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     const resp = await page.request.get('/api/collision');
     expect(resp.status()).toBe(404);
     await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
 
     const vecs: VectorItem[] = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'qa-data/verification-vectors.json'), 'utf8'));
     const stride = Math.max(1, Math.floor(vecs.length / 800));
@@ -52,6 +52,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     }, sampled);
 
     expect(parity.compared).toBeGreaterThan(100);
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready');
     expect(parity.mismatches).toBe(0);
     expect(parity.r15.status).toBe('ok');
     expect(parity.r15.result).toBe('negated');
@@ -61,7 +62,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
 
   test('Z3 Worker WASM 帮出题并经 WASM 直调上游模型完成真实对撞', async ({ page }) => {
     await page.goto('/#workbench');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await expect(page.getByTestId('workbench-page')).toBeVisible();
 
     const m42 = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit';
@@ -83,7 +84,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
 
   test('完整流程：模型库检索→锁定原文→对撞找冲突→报告下载→草稿持久化→备份导入导出', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('nav-library').click();
     await page.getByTestId('lib-search').fill('art41NationalEffect');
     const item = page.locator('[data-testid="lib-model-item"][data-model-id$="art41NationalEffect"]').first();
@@ -191,7 +192,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     const srv = await startPlainStaticServer();
     try {
       await page.goto(srv.url);
-      await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+      await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
       await page.getByTestId('nav-library').click();
       await expect(page.getByTestId('lib-model-item').first()).toBeVisible();
       await page.getByTestId('nav-workbench').click();
@@ -204,7 +205,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
 
 test('列表选择位置、数值变量、单位和方向。越界失败不宣称已穷举', async ({ page }) => {
   await page.goto('/#workbench');
-  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
   await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.ActiveOfficers.Service.direct3');
   await expect(page.getByTestId('mapping-issue')).toBeVisible();
   const run = page.getByTestId('run-check-btn');
@@ -234,7 +235,7 @@ test('列表选择位置、数值变量、单位和方向。越界失败不宣�
 
 test('工作台计划 20,000 组，在 0、3、22 次真实返回时取消，导出与页面一致', async ({ page }) => {
   await page.goto('/#workbench');
-  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
   await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
   await expect(page.getByTestId('run-check-btn')).toBeEnabled();
   for (let i = 0; i < 8; i++) await page.getByTestId('add-tri-var-btn').click();
@@ -274,7 +275,7 @@ test('工作台计划 20,000 组，在 0、3、22 次真实返回时取消，导
 
 test('Z3 加载期间取消仍可导出，下一次使用新 Worker', async ({ page }) => {
   await page.goto('/#workbench');
-  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
   await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
   await page.getByTestId('run-mode').selectOption('z3');
   let release!: () => void;
@@ -295,7 +296,7 @@ test('Z3 加载期间取消仍可导出，下一次使用新 Worker', async ({ p
 
 test('行政许可第 41 条，对照只取第一条件的草案。方向、确定性、严格等价与 Z3 一致', async ({ page }) => {
   await page.goto('/#workbench');
-  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
   await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art41NationalEffect');
   await page.getByTestId('add-when-btn').click();
   await expect(page.getByTestId('when-trivar-0')).toHaveValue('x1');

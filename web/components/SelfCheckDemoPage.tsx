@@ -13,7 +13,6 @@ import { SELF_CHECK_STORIES } from '../selfcheck-demos.ts';
 
 interface Props {
   wasmBridge: ModelBridge | null;
-  wasmReady: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -34,7 +33,7 @@ const STEP_TITLES_B = [
   '只围绕关键前提给用户的稳妥回答',
 ];
 
-export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
+export function SelfCheckDemoPage({ wasmBridge }: Props) {
   const [storyIdx, setStoryIdx] = useState(0);
   const story: DemoStory = SELF_CHECK_STORIES[storyIdx] || SELF_CHECK_STORIES[0];
   const [step, setStep] = useState(1);
@@ -85,7 +84,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
   }, [storyIdx]);
 
   useEffect(() => {
-    if (playing || !wasmReady || !wasmBridge) return;
+    if (playing || !wasmBridge || !corpus || !resolver) return;
     const myToken = tokenRef.current;
     const target = bundleForStep(story, step);
     if (!target) {
@@ -122,7 +121,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
         setReportLoading(false);
       });
     return () => { cancelled = true; };
-  }, [story, step, wasmBridge, wasmReady, playing, runForBundle, bundleForStep]);
+  }, [story, step, wasmBridge, corpus, resolver, playing, runForBundle, bundleForStep]);
 
   const switchStory = (i: number) => {
     tokenRef.current += 1;
@@ -136,7 +135,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
   };
 
   const handlePlayAll = async () => {
-    if (playing || !wasmReady || !wasmBridge || !corpus || !resolver) return;
+    if (playing || !wasmBridge || !corpus || !resolver) return;
     const myToken = ++tokenRef.current;
     setPlaying(true);
     setPlayDone(false);
@@ -223,7 +222,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
       <section className="panel" style={{ marginBottom: 16 }}>
         <div className="row-between">
           <h2>Agent 自证演示：先拿证据自证，再给准确回答</h2>
-          <span className="tag" data-testid="engine-ready-badge">{wasmReady ? '本地 Lean 引擎就绪' : '引擎加载中'}</span>
+          <span className="tag" data-testid="engine-ready-badge">本地 Lean 实算 · 按需加载</span>
         </div>
         <p className="muted small">
           场景设定：你和 Agent 聊案情，Agent 可能算错或引错法条。司直不替 Agent 写中文，而是让 Agent 交出「结论 C + 模型论据 + 三值连接公式 + 法条引文 + 卷宗原话」论据包；系统用原版 Lean 模型真值、纯 Lean 公式求值器与全语料核对给报告。硬指标不过一律「打回重写」并附精确 help，全过后做参数消元告诉你哪些事实可以替代、哪些是必须核实的关键前提。
@@ -261,9 +260,8 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
         <div className="toolbar">
           <button type="button" className="btn" data-testid="demo-prev-btn" disabled={step === 1 || playing} onClick={() => { tokenRef.current += 1; setStep((s) => Math.max(1, s - 1)); }}>上一步</button>
           <button type="button" className="btn btn-primary" data-testid="demo-next-btn" disabled={step === 5 || playing || reportLoading} onClick={() => { tokenRef.current += 1; setStep((s) => Math.min(5, s + 1)); }}>下一步</button>
-          <button type="button" className="btn" data-testid="demo-play-btn" disabled={playing || !wasmReady || !corpus || !resolver} onClick={handlePlayAll}>{playing ? '一键播放中…' : '一键播放 5 步'}</button>
+          <button type="button" className="btn" data-testid="demo-play-btn" disabled={playing || !corpus || !resolver} onClick={handlePlayAll}>{playing ? '一键播放中…' : '一键播放 5 步'}</button>
           {playDone && <span className="ok-text" data-testid="demo-play-done" data-story-kind={story.kind}>一键播放完成（已到第 5 步）</span>}
-          {!wasmReady && <span className="muted small">等待本地 WASM 模型模块加载完成后即可实算演示…</span>}
         </div>
       </section>
 
@@ -347,7 +345,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
               report={step === 5 ? (report || step4Report) : report}
               loading={reportLoading}
               testIdPrefix="story-report"
-              emptyHint={wasmReady ? '当前步骤无需重复跑模型核验。' : 'WASM 模型引擎加载中…'}
+              emptyHint="当前步骤无需重复跑模型核验。"
             />
           )}
           {story.kind === 'elimination' && step === 4 && step4Report && (
@@ -364,10 +362,9 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
         <div className="toolbar">
           <button type="button" className="btn" data-testid="manual-fill-pass" onClick={() => { setManualJson(JSON.stringify(story.manualPassBundle, null, 2)); setManualReport(null); setManualErr(''); }}>填入验证通过样例</button>
           <button type="button" className="btn" data-testid="manual-fill-reject" onClick={() => { setManualJson(JSON.stringify(story.manualRejectBundle, null, 2)); setManualReport(null); setManualErr(''); }}>填入打回重写样例</button>
-          <button type="button" className="btn-primary btn" data-testid="manual-run-btn" disabled={manualLoading || !wasmReady || !corpus || !resolver} onClick={handleManualRun}>
+          <button type="button" className="btn-primary btn" data-testid="manual-run-btn" disabled={manualLoading || !corpus || !resolver} onClick={handleManualRun}>
             {manualLoading ? '正在真算核验…' : '开始自证'}
           </button>
-          {!wasmReady && <span className="muted small">（WASM 加载中，稍候可点）</span>}
         </div>
         <textarea className="code-area" rows={14} data-testid="manual-json-input" value={manualJson} onChange={(e) => setManualJson(e.target.value)} />
         {manualErr && <div className="error-text" data-testid="manual-run-error">{manualErr}</div>}

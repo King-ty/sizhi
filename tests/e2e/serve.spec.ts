@@ -24,7 +24,7 @@ test.describe('sizhi serve 本地服务模式端到端（无跳过）', () => {
       expect(apiRun.result).toBe('established');
 
       await page.goto(`${handle.url}/?token=${handle.token}`);
-      await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+      await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
 
       await page.getByTestId('nav-library').click();
       await page.getByTestId('lib-search').fill('art42GeneralTimeLimit');
@@ -33,6 +33,7 @@ test.describe('sizhi serve 本地服务模式端到端（无跳过）', () => {
       await page.getByTestId('param-input-1').selectOption('negated');
       await page.getByTestId('run-model-trial-btn').click();
       await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 60_000 });
+      await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready');
       await expect(page.getByTestId('trial-result')).toContainText('established');
 
       await page.getByTestId('nav-selfcheck').click();

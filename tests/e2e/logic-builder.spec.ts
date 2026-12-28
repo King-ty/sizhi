@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test.describe('可视化逻辑搭建器（真实 WASM 模型 + Lean evalLogic，无跳过）', () => {
   test('预置 1：Lean 角标与总结论、常量开关/模型参数翻转、Markdown 导出、防环与导入校验', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('nav-builder').click();
     await expect(page.getByTestId('builder-page')).toBeVisible();
 

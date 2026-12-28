@@ -10,7 +10,7 @@ import { articleSections } from '../../lib/verify/citation.ts';
 import { editionLabel } from '../../lib/verify/edition.ts';
 import { declaredArticle, locateModelSource, sourceDescription } from '../../lib/verify/model-source.ts';
 import { runQuoteChecks } from '../../lib/verify/quote-check.ts';
-import { useWebCorpus } from '../corpus-loader.ts';
+import { getWebCorpusResolver, useWebCorpus } from '../corpus-loader.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
 import { SearchAndGapsPanel } from './SearchAndGapsPanel.tsx';
 
@@ -82,15 +82,19 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
   const [copyHint, setCopyHint] = useState('');
   const [upstreamCommit, setUpstreamCommit] = useState('');
 
-  const { corpus, resolver, corpusError, retryCorpus } = useWebCorpus();
   const [quoteCitation, setQuoteCitation] = useState('《中华人民共和国行政许可法》第四十二条');
   const [quoteText, setQuoteText] = useState('');
+  const { corpus, resolver, corpusError, retryCorpus } = useWebCorpus(Boolean(requestedId || quoteText));
+  const [listFailed, setListFailed] = useState(false);
+  const [listAttempt, setListAttempt] = useState(0);
+  const [selectionAttempt, setSelectionAttempt] = useState(0);
   const [quoteChecking, setQuoteChecking] = useState(false);
   const [quoteResult, setQuoteResult] = useState<{ status: 'pass' | 'fail'; message: string; expectedText?: string; matchedText?: string; matchedFile?: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setListLoading(true);
+    setListFailed(false);
     bridge.listModels({ text: search.trim() || undefined, includeUnsupported })
       .then((list) => {
         if (cancelled) return;
@@ -98,9 +102,9 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
         setModels(list.slice(0, 200));
         setListLoading(false);
       })
-      .catch(() => { if (!cancelled) setListLoading(false); });
+      .catch(() => { if (!cancelled) { setListFailed(true); setListLoading(false); } });
     return () => { cancelled = true; };
-  }, [bridge, search, includeUnsupported]);
+  }, [bridge, search, includeUnsupported, listAttempt]);
 
   const findLockedFileByPath = async (lawTitle: string | undefined, lawId: string | undefined, filePath: string): Promise<LockedFileInfo | null> => {
     if (!resolver) return null;
@@ -165,15 +169,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       b.getUpstreamCommit().then((c) => { if (!cancelled) setUpstreamCommit(c); }).catch(() => {});
     }
     return () => { cancelled = true; };
-  }, [bridge]);
-
-  useEffect(() => {
-    if (requestedId || models.length === 0) return;
-    const pick = models.find((m) => m.supported && m.id.endsWith('DecisionAndTimeLimits.art42GeneralTimeLimit'))
-      || models.find((m) => m.supported)
-      || models[0];
-    if (pick) setRequestedId(pick.id);
-  }, [models, requestedId]);
+  }, [bridge, listAttempt]);
 
   useLayoutEffect(() => {
     if (!requestedId) return;
@@ -191,7 +187,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       setParamValues(spec.params.map((p) => defaultArgForParam(p)));
     }).catch((err) => { if (active) setSelectionError(String(err)); });
     return () => { active = false; };
-  }, [requestedId, bridge]);
+  }, [requestedId, bridge, selectionAttempt]);
 
   useEffect(() => {
     if (!selected) return;
@@ -322,22 +318,23 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
   const fillValidQuote = async () => {
     const current = beginQuote();
     setQuoteResult(null);
-    setQuoteChecking(false);
-    if (!resolver) return;
-    const reg = resolver.registry;
-    const law = reg.laws.find((l) => l.lawIds.includes('cn_04_043'));
-    if (law) {
-      const files = await resolver.loadPackFiles(law.pack);
+    setQuoteChecking(true);
+    try {
+      const source = resolver ?? await getWebCorpusResolver();
       if (!current()) return;
-      const f42 = files.find((f) => f.article === '42' && /第0*42条\.md$/.test(f.file));
-      if (f42) {
-        setQuoteCitation('《中华人民共和国行政许可法》第四十二条');
-        const line = f42.text.split('\n').map((s) => s.trim()).filter((s) => s.length >= 20 && !s.startsWith('#'))[0] || f42.text.trim().slice(0, 80);
-        setQuoteText(line);
-        return;
-      }
+      const law = source.registry.laws.find(l => l.lawIds.includes('cn_04_043'));
+      const files = law ? await source.loadPackFiles(law.pack) : [];
+      if (!current()) return;
+      const f42 = files.find(f => f.article === '42' && /第0*42条\.md$/.test(f.file));
+      if (!f42) throw new Error('样例条文暂不可用。');
+      setQuoteCitation('《中华人民共和国行政许可法》第四十二条');
+      const line = f42.text.split('\n').map(s => s.trim()).find(s => s.length >= 20 && !s.startsWith('#'));
+      setQuoteText(line || f42.text.trim().slice(0, 80));
+    } catch (error) {
+      if (current()) setQuoteResult({ status: 'fail', message: String(error) });
+    } finally {
+      if (current()) setQuoteChecking(false);
     }
-    setQuoteText('');
   };
 
   const lawsCountLabel = useMemo(() => `${listLoading ? '检索中 · ' : ''}匹配 ${totalMatch} 个模型${totalMatch > 200 ? '（列表显示前 200 个，可继续输入关键词缩小范围）' : ''}`, [totalMatch, listLoading]);
@@ -372,7 +369,9 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
             <input type="checkbox" data-testid="lib-include-unsupported" checked={includeUnsupported} onChange={(e) => setIncludeUnsupported(e.target.checked)} />
             同时显示暂不可算的全库目录模型
           </label>
-          <div className="muted small" data-testid="lib-count">{lawsCountLabel}</div>
+          {listFailed
+            ? <p role="alert">模型目录读取失败。<button type="button" className="btn" onClick={() => setListAttempt(n => n + 1)}>重新加载目录</button></p>
+            : <div className="muted small" data-testid="lib-count">{lawsCountLabel}</div>}
           {!listLoading && models[0]?.matchedFields?.includes('conclusion') &&
             <p className="small" role="status" data-testid="lib-match-reason">目录字段没有直接命中，以下结果来自上游结论。</p>}
           <div className="model-list" data-testid="lib-model-list">
@@ -554,7 +553,9 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
               </div>}
             </>
           ) : (
-            <p className={selectionError ? 'error-text' : 'muted'}>{selectionError || '正在加载模型详情…'}</p>
+            selectionError
+              ? <p role="alert" className="error-text">{selectionError} <button type="button" className="btn" onClick={() => setSelectionAttempt(n => n + 1)}>重试模型加载</button></p>
+              : <p role="status" className="muted">{requestedId ? '正在加载模型详情…' : '选择一个模型，查看条文、参数和试算表单。'}</p>
           )}
         </section>
       </div>

@@ -59,6 +59,8 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
   const [connectError, setConnectError] = useState('');
   const [pendingFromId, setPendingFromId] = useState('');
 
+  const [pickerAttempt, setPickerAttempt] = useState(0);
+  const [pickerFailed, setPickerFailed] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerList, setPickerList] = useState<ModelSummary[]>([]);
   const [selectedPickerId, setSelectedPickerId] = useState('');
@@ -91,10 +93,11 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
       b.getUpstreamCommit().then((c) => { if (!cancelled) setUpstreamCommit(c); }).catch(() => {});
     }
     return () => { cancelled = true; };
-  }, [bridge]);
+  }, [bridge, pickerAttempt]);
 
   useEffect(() => {
     let cancelled = false;
+    setPickerFailed(false);
     bridge.listModels({ text: pickerSearch.trim() || undefined })
       .then((list) => {
         if (cancelled) return;
@@ -102,9 +105,9 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
         setPickerList(slice);
         setSelectedPickerId((prev) => (prev && slice.some((m) => m.id === prev) ? prev : (slice[0]?.id || '')));
       })
-      .catch(() => {});
+      .catch(() => { if (!cancelled) setPickerFailed(true); });
     return () => { cancelled = true; };
-  }, [bridge, pickerSearch]);
+  }, [bridge, pickerSearch, pickerAttempt]);
 
   useLayoutEffect(() => {
     let cancelled = false;
@@ -329,6 +332,7 @@ export function LogicBuilderPage({ bridge, logicEval }: Props) {
       <div className="toolbar no-print builder-toolbar-block">
         <label className="small">添加模型节点：</label>
         <input type="search" placeholder="搜索法名/条号/模型名" data-testid="builder-model-search" value={pickerSearch} onChange={(e) => setPickerSearch(e.target.value)} style={{ width: 200 }} />
+        {pickerFailed && <p role="alert">模型目录读取失败。<button type="button" className="btn" onClick={() => setPickerAttempt(n => n + 1)}>重新加载目录</button></p>}
         <select data-testid="builder-model-picker" value={selectedPickerId} onChange={(e) => setSelectedPickerId(e.target.value)} style={{ maxWidth: 320 }}>
           {pickerList.map((m) => <option key={m.id} value={m.id}>{m.lawTitle || m.lawId} 第{m.article}条 · {m.id.split('.').pop()}</option>)}
         </select>
