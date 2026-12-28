@@ -3,8 +3,10 @@
 
 import { LocalFsSource } from '../adapters/node-resource-sources.ts';
 import { loadSearchTextPacks } from '../adapters/search-text-packs.ts';
+import { loadLawBasisPack } from '../adapters/law-basis-pack.ts';
 import { getSharedSqliteFts5Runtime } from '../adapters/sqlite-fts5-runtime.ts';
 import { ScanSearchEngine } from '../lib/search/scan-engine.ts';
+import { applySearchGuidance } from '../lib/search/guidance.ts';
 import { createShardedLawGraphEngine } from '../lib/graph/law-graph.ts';
 import { checkGraphGaps } from '../lib/graph/gaps.ts';
 import { sha256Hex } from '../lib/selfcheck/sha256.ts';
@@ -21,7 +23,15 @@ export function createSearchGraphRuntime(opts = {}) {
   const indexBridge = getNodeIndexBridge(root, resources);
   let scanEnginePromise = null;
   let graphEnginePromise = null;
+  let lawBasisIndexPromise = null;
   const runtimeCacheKey = `${resources.name}::${opts.installDir || ''}`;
+
+  const getLawBasisIndexSafe = () => {
+    if (!lawBasisIndexPromise) {
+      lawBasisIndexPromise = loadLawBasisPack({ resources }).catch(() => null);
+    }
+    return lawBasisIndexPromise;
+  };
 
   const getScanEngine = () => {
     if (!scanEnginePromise) {
@@ -61,11 +71,16 @@ export function createSearchGraphRuntime(opts = {}) {
   };
 
   const runSearch = async (req, engineKind = 'scan') => {
+    if (req.exactLawTitle && !String(req.lawTitle || '').trim()) throw new Error('exactLawTitle=true 时必须同时提供非空 lawTitle');
+    const searchReq = { ...req };
+    const packPromise = searchReq.includeGuidance === false ? Promise.resolve(null) : getLawBasisIndexSafe();
     if (engineKind === 'sqlite-fts5') {
       const sqliteResources = resolveSqliteResourceSource();
       const handle = await getSharedSqliteFts5Runtime({ resources: sqliteResources });
       try {
-        return await handle.engine.search(req);
+        const rawRes = await handle.engine.search(searchReq);
+        const pack = await packPromise;
+        return applySearchGuidance(searchReq, rawRes, pack);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (msg.includes('search-engine install sqlite')) throw e;
@@ -73,7 +88,9 @@ export function createSearchGraphRuntime(opts = {}) {
       }
     }
     const engine = await getScanEngine();
-    return engine.search(req);
+    const rawRes = await engine.search(searchReq);
+    const pack = await packPromise;
+    return applySearchGuidance(searchReq, rawRes, pack);
   };
 
   const describeModel = async (modelId) => {

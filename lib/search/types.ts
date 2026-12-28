@@ -5,8 +5,62 @@ export interface SearchRequest {
   query: string;
   scope?: SearchScope;
   lawTitle?: string;
+  exactLawTitle?: boolean;
+  includeGuidance?: boolean;
   limit?: number;
   offset?: number;
+}
+
+export type SearchGuidanceKind = 'statutory-basis' | 'scenario' | 'non-law-level';
+
+export interface SearchSuggestedCall {
+  query: string;
+  lawTitle: string;
+  exactLawTitle: true;
+  scope: 'all';
+}
+
+export interface SearchGuidanceItem {
+  kind: SearchGuidanceKind;
+  targetLawTitle: string;
+  reason: string;
+  note: string;
+  sourceLawTitle?: string;
+  clause?: string;
+  suggestedCall?: SearchSuggestedCall;
+}
+
+export interface LawBasisBasisItem {
+  targetTitle: string;
+  clause: string;
+  suggestedCall?: SearchSuggestedCall;
+}
+
+export interface LawBasisLawEntry {
+  lawTitle: string;
+  normLevel: string;
+  normLevelSource: string;
+  statutoryBasis: LawBasisBasisItem[];
+}
+
+export interface LawBasisPackStats {
+  totalInstrumentsInLock: number;
+  instrumentsWithStatutoryBasis: number;
+  matchedLawTitles: number;
+  conflictSkippedLawTitles: number;
+  lawTitlesWithStatutoryBasis: number;
+  modelsCoveredByStatutoryBasis: number;
+  statutoryBasisLinks: number;
+  followupResolvedLinks: number;
+  nonNationalLawNormLevelLawTitles: number;
+}
+
+export interface LawBasisPack {
+  format: 'sizhi-law-basis-pack';
+  version: number;
+  upstreamCommit: string;
+  laws: LawBasisLawEntry[];
+  stats: LawBasisPackStats;
 }
 
 export interface ArticleHit {
@@ -35,6 +89,7 @@ export interface SearchResponse {
   articleHits: ArticleHit[];
   modelHits: ModelHit[];
   stats: { scannedRecords: number; matchedRecords: number };
+  guidance?: SearchGuidanceItem[];
 }
 
 export interface SearchEngine {
@@ -68,3 +123,5 @@ export interface ScanTextPack {
 
 export const SEARCH_INDEX_SQL_VERSION = 1;
 export const SEARCH_TEXT_PACK_VERSION = 1;
+export const LAW_BASIS_PACK_FORMAT = 'sizhi-law-basis-pack' as const;
+export const LAW_BASIS_PACK_VERSION = 1;

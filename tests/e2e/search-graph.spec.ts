@@ -44,6 +44,39 @@ test.describe('双引擎全文检索与内存图关系查漏（本地真实分�
     expect(licensingTexts.some((t) => t.includes('行政许可') && (t.includes('42') || t.includes('第四十二')))).toBeTruthy();
   });
 
+  test('上位法核对提示：默认展示明文制定依据卡与场景建议，一键补查精确限定母法且只出母法结果，取消勾选后不再显示', async ({ page }) => {
+    await page.goto('/#library');
+    await expect(page.getByTestId('search-guidance-checkbox')).toBeChecked();
+    await page.getByTestId('ft-search-input').fill('道路交通安全法实施条例');
+    await page.getByTestId('ft-search-btn').click();
+
+    await expect(page.getByTestId('search-guidance-panel')).toBeVisible();
+    const basisCard = page.locator('[data-testid="search-guidance-item"][data-kind="statutory-basis"]').first();
+    await expect(basisCard).toBeVisible();
+    await expect(basisCard).toContainText('明文制定依据');
+    await expect(basisCard).toContainText('中华人民共和国道路交通安全法');
+    await expect(basisCard).toContainText('制定依据原句');
+
+    const btn = basisCard.getByTestId('guidance-followup-btn');
+    const btnText = (await btn.innerText()).trim();
+    expect(btnText).toContain('一键补查《中华人民共和国道路交通安全法》：');
+    await btn.click();
+
+    await expect(page.getByTestId('ft-law-filter-chip')).toBeVisible();
+    await expect(page.getByTestId('ft-law-filter-chip')).toContainText('中华人民共和国道路交通安全法');
+    const inputVal = await page.getByTestId('ft-search-input').inputValue();
+    expect(btnText.endsWith(`：${inputVal}`)).toBeTruthy();
+
+    await expect(page.locator('[data-testid="ft-article-item"]').first()).toBeVisible();
+    const headings = await page.locator('[data-testid="ft-article-item"] strong').allInnerTexts();
+    expect(headings.length).toBeGreaterThan(0);
+    expect(headings.every((h) => h.includes('中华人民共和国道路交通安全法') && !h.includes('实施条例'))).toBeTruthy();
+
+    await page.getByTestId('search-guidance-checkbox').uncheck();
+    await page.getByTestId('ft-search-btn').click();
+    await expect(page.getByTestId('search-guidance-panel')).toHaveCount(0);
+  });
+
   test('关联查漏：默认非严格仅提示 strictOk=null，开启 strict 后显示严格判定与未覆盖缺口/候选模型', async ({ page }) => {
     await page.goto('/#library');
     await page.getByTestId('gaps-model-input').fill(GAPS_SEED_MODEL);

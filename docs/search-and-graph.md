@@ -17,8 +17,8 @@
 
 - `SearchEngine.kind`：`'scan' | 'sqlite-fts5'`（内部实现可扩展，对外 MCP/CLI 只暴露这两个可用引擎）；
 - `search(req: SearchRequest): Promise<SearchResponse>`：
-  - `SearchRequest`：`{ query, scope?: 'all'|'models'|'articles', lawTitle?, limit? (1..200，默认20), offset? (默认0) }`；
-  - `SearchResponse`：`{ engine, query, scope, articleHits: ArticleHit[], modelHits: ModelHit[], stats }`，其中 `ArticleHit` 含 `ref/lawTitle/article/edition?/snippet/score/matchReason`，`ModelHit` 含 `modelId/lawTitle/article/snippet/score/matchReason`。
+  - `SearchRequest`：`{ query, scope?: 'all'|'models'|'articles', lawTitle?, exactLawTitle?, includeGuidance?, limit? (1..200，默认20), offset? (默认0) }`（`exactLawTitle`/`includeGuidance` 只在宿主组装层处理，纯引擎 `search()` 仅消费 `exactLawTitle` 做过滤，返回原始 `SearchResponse`）；
+  - `SearchResponse`：`{ engine, query, scope, articleHits: ArticleHit[], modelHits: ModelHit[], stats, guidance? }`，其中 `ArticleHit` 含 `ref/lawTitle/article/edition?/snippet/score/matchReason`，`ModelHit` 含 `modelId/lawTitle/article/snippet/score/matchReason`；`guidance` 仅在 `includeGuidance !== false` 时由 `applySearchGuidance` 附加（可为空数组），`includeGuidance === false` 时原样返回响应对象、绝不写入 `guidance` 键。
 
 ### 2.1 默认引擎 `scan`（原文内存精确扫描，零安装）
 
@@ -27,7 +27,7 @@
   - `models-text.json.gz`（实测 gzip 约 2.90MB）：`kind: 'models'`，`records: [{ modelId, lawTitle, article, text }]`（`text` 为法名、结论说明 `conclusion`、`scopeNote` 与 `externalFacts` 拼接）。
 - **加载与校验**（`adapters/search-text-packs.ts`）：`ResourceSource.readBytes` 读字节 → 对照 `model-data/resource-hashes.json` 对 `.json.gz` 压缩字节做 SHA-256 校验（fail-closed）→ 标准 `DecompressionStream('gzip')` 解压（`lib/search/gzip.ts`，浏览器与 Node ≥18 原生支持）→ 核对 `format`/`version`/两包 `upstreamCommit` 一致 → 预归一化文本后缓存复用（懒加载 Promise 单例，失败自动清缓存允许重试）。若资源源未发布这两个包，抛出带 `code = 'SEARCH_PACK_UNAVAILABLE'` 的错误，网页自动优雅回退基础模型名检索，绝不白屏。
 - **归一化**（`lib/search/normalize.ts`）：去除空白/全角空格/零宽字符，英文转小写；把 `第<中文数字或阿拉伯数字>条` 统一改写为 `第<阿拉伯整数>条`（如「第四十二条」「第一百零五条」与「第42条」「第105条」互配）。
-- **匹配规则**：按空格拆词（最多取前 20 个词），多词之间是 **AND** 关系；每个词若精确子串命中（归一化后的正文或法名任一）才算该条命中。`lawTitle` 参数额外限定法律名称子串。
+- **匹配规则**：按空格拆词（最多取前 20 个词），多词之间是 **AND** 关系；每个词若精确子串命中（归一化后的正文或法名任一）才算该条命中。`lawTitle` 参数默认限定法律名称子串；若同时传 `exactLawTitle: true`，则 `lawTitle` 按 `normalizeSearchText` 规范化后**全称精确相等**过滤（解决母法简称「档案法」子串匹配会把「档案法实施条例」一并搜入的问题）；`exactLawTitle: true` 而未给非空 `lawTitle` 时明确报错。`scan` 与 `sqlite-fts5` 两个引擎行为一致（SQLite 在 SQL 粗筛后于内存复核 `exactLawTitle` 全等）。
 - **透明打分公式**（可解释、跨环境无 ICU 漂移）：
   - 每个词在正文中出现次数 `c`（上限计 50 次封顶）贡献 `4 * c`，且若命中再贡献位置加权 `8 * (1 - min(firstIndex / 4000, 1))`（越靠前越相关）；
   - 命中法律名称的词每个额外加 `40` 分；
@@ -52,6 +52,25 @@
     - 单字查询（如「税」，长度 1 的词元不入 bigram 索引）自动退化为参数化 `meta.content LIKE ?` 子串检索并复核；
     - `lawTitle` 过滤走 `LIKE ? ESCAPE '\'`（转义 `%`、`_`、`\`）。
   - **只读反序列化与版本 fail-closed**：下载的 `.gz` 与 `.wasm` 字节先按 `pack-index.json` 做 SHA-256 核对 → `gunzip` → `sqlite3_malloc` 拷贝进 WASM 堆 → `sqlite3_deserialize(..., flags=FREEONCLOSE|READONLY)` 打开内存只读库。首次查询前核对 `pack_info.schemaVersion`，并核对库内 `upstreamCommit` 与 `pack-index.json` 一致；若指定了期望语料 `upstreamCommit` 不一致，直接抛中文错拒绝混用。
+
+### 2.3 上位法核对提示 `guidance`（`lib/search/guidance.ts`，只读建议）
+
+为缓解「agent 只检索到具体下位法条文、漏把上位母法模型放进 `selfcheck`」的真实问题，`legal_search` 在返回检索命中之外附加只读 `guidance` 数组。**纯函数组装**位于 `lib/search/guidance.ts`（`computeSearchGuidance` / `applySearchGuidance`），由宿主组装层注入数据后调用：Node 侧在 `cli/search-graph-runtime.mjs` 的 `runSearch`（CLI/MCP/serve 共用），网页侧在 `web/search-graph-client.ts` 的 `searchWithWebEngine`。底层 `ScanSearchEngine` / `SqliteFts5Engine` 的 `search()` 返回结构保持纯净，不含 `guidance`。
+
+- **数据包 `model-data/law-basis.json`**（明文 JSON，实测约 42KB，小于 8MB 门禁，纳入 `resource-hashes.json` SHA-256 清单，自动进入 `dist-web`、离线包与 `serve` 静态资源）：
+  - 构建脚本 `scripts/build-law-basis.mjs` 在 `npm run build:models` 末尾生成（在 `writeResourceHashes` 之前调用），**代码零硬编码具体法规名单**，后续上游在锁定表中补齐 `statutory_basis` 或 `norm_level` 时，升级 submodule 并重跑 `build:models` 即自动生效（运行时不直接读上游 git 目录，保证 exe/网页离线包自包含且哈希锁定）；
+  - **加载与校验**（`adapters/law-basis-pack.ts`）：懒加载 Promise 单例缓存（失败清缓存），读 `resource-hashes.json` 对 `law-basis.json` 做 SHA-256 fail-closed 校验，`parseLawBasisPack` 校验 `format`/`version`/结构并建 `byLawTitle` 索引（重复键 fail-closed）；
+  - **缺包优雅降级**：资源源未发布 `law-basis.json` 或读取/校验失败时，宿主捕获后传 `pack = null`——A 层明文依据与非法律层级提醒跳过，B 层场景通用建议仍可工作，**绝不中断基础检索**。
+- **精确对齐规则（宁缺毋滥，绝不按法名后缀猜位阶）**：
+  - 模型 `lawId` 精确匹配上游 `admin_regulations_lock.json` 的 `official_match.law_id`，或 `pending:<instrument.path>` 精确拼接；无 `lawId` 命中时才用唯一别名匹配（`title`/`short_title`/`official_match.title`/`official_match.short_title` 及去/加「中华人民共和国」前缀变体，仅当该别名指向唯一 `instrument.path` 才采用）；多信号冲突或一对多歧义一律跳过并计入 `stats.conflictSkippedLawTitles`；
+  - 当前上游 commit 实测：锁表共 716 部 instrument、其中 285 部有非空 `statutory_basis`；精确对齐到模型 `lawTitle` 39 个（无冲突跳过），其中 **28 个法规法名有非空制定依据**（覆盖 **321 个模型**、共 **37 条制定依据链接**，且 **37/37 均已生成经真语料验证非空的 `suggestedCall`**）；另有 145 个 `lawTitle` 具非国家法律层级的 `norm_level` 标签。上游 285 部制定依据中其余大部分未出现在上表，是因为对应行政法规本身未进入当前模型语料或法名未精确对上，并非我们另造映射。
+- **三类提示项 `kind`（证据等级分开，不混淆）**：
+  - `statutory-basis`（A 层，最高优先）：仅来自上游 `statutory_basis` 字段，附第一条制定依据原句 `clause`、`sourceLawTitle` 与 `targetLawTitle`；目标母法能在锁定语料 `articleRows` 按 `lawTitle` 精确匹配时，构建期从候选通用词表（以「不予行政处罚」「从轻」「减轻」等真实法条用词开头）逐个用 `normalizeSearchText` 子串实测，挑出第一个在该母法下非空的词写入 `suggestedCall`；目标母法未以该独立法名收录语料时不给 `suggestedCall`，并在 `note` 中如实说明可能已修订/更名/废止，由人核对现行文本。
+  - `scenario`（B 层场景兜底）：当检索词或来源法名命中处罚/罚款 →《行政处罚法》（建议词 `不予行政处罚`、`从轻`），许可/审批 →《行政许可法》（建议词 `期限`），强制/查封/扣押 →《行政强制法》（建议词 `催告`）。**所有固定建议词均经真实语料 `exactLawTitle` 过滤验证非空**（注意第 33 条原文是「不予行政处罚」而非「不予处罚」）。若 A 层已对该目标母法出过提示则自动去重；文案明确标「场景通用建议，非明文依据」。
+  - `non-law-level`：来源法规在上游登记为 `adminRegulation`/`departmentalRule`/`localRegulation`/`normativeDocument`/`judicialInterpretation` 时给出事实提醒（说明位阶标签来自上游登记，司法解释不直接套用立法法行政位阶偏序），不带 `suggestedCall`。
+- **默认开启与关闭**：`includeGuidance` 默认 `true`（此时响应必带 `guidance` 数组，无命中提示时为空数组 `[]`）；传 `includeGuidance: false` 时运行期不加载映射包、响应不含 `guidance` 键（CLI 用 `--no-guidance`，网页取消勾选「上位法核对提示」）。
+- **补查动作边界**：MCP 返回结构化 `suggestedCall: { query, lawTitle, exactLawTitle: true, scope: 'all' }`，可直接展开再调 `legal_search`；网页点击「一键补查」按钮只会把 `suggestedCall` 代入现有搜索框并执行一次普通搜索展示结果（显示可清除的「精确限定法名」标签），**不自动把补查模型塞进 `selfcheck` 论据包、不自动重试、不调大模型**。
+- **Skill / MCP 描述流程义务（不改 `selfcheck` 判定）**：`skills/legal-verifier/SKILL.md` 铁律第 6 条与 MCP `legal_search`/`legal_selfcheck` 描述统一写明「强流程义务 + 允许如实声明例外」：答复依据含非全国人大法律层模型时先查 `guidance` 补查上位法并同包自证；查不到或认为不适用时可不纳入，但必须在最终答复明确声明「未核验适用上位法」，严禁硬凑模型。`selfcheck` 四关判定、两态 `overall` 与 `reportHash` 完全不受影响。
 
 ## 3. 一键安装三种方式（绝不叫用户手动复制文件）
 
@@ -109,10 +128,10 @@
 ## 5. 对外接口与页面入口汇总
 
 - **MCP（6 个只读工具，`cli/mcp-server.mjs`）**：原 4 个不变，新增：
-  - `legal_search`：`{ query, scope?, engine?, lawTitle?, limit?, offset? }`；空查询、未安装却请求 `sqlite-fts5` 等返回 `isError: true` 并附中文安装指引（提示 `sizhi search-engine install sqlite` 或改用 `--engine scan`）。
+  - `legal_search`：`{ query, scope?, engine?, lawTitle?, exactLawTitle?, includeGuidance?, limit?, offset? }`；空查询、`exactLawTitle=true` 但未给非空 `lawTitle`、未安装却请求 `sqlite-fts5` 等返回 `isError: true` 并附中文说明或安装指引（提示 `sizhi search-engine install sqlite` 或改用 `--engine scan`）。
   - `legal_check_gaps`：`{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`；返回 `CheckGapsResponse`。
 - **CLI（`cli/search-cli.mjs`）**：
-  - `sizhi search <词...> | --query <词>`：`--engine`、`--scope`、`--law-title`、`--limit`、`--offset`、`--install-dir`、`--cache-dir`、`--base-url`、`--offline`、`--json`；`--json` 时 stdout 只输出纯 JSON，退出码 `0` 正常（含 0 命中）/`2` 参数或运行错误。
+  - `sizhi search <词...> | --query <词>`：`--engine`、`--scope`、`--law-title`、`--exact-law-title`、`--no-guidance`、`--limit`、`--offset`、`--install-dir`、`--cache-dir`、`--base-url`、`--offline`、`--json`；`--json` 时 stdout 只输出纯 JSON，退出码 `0` 正常（含 0 命中）/`2` 参数或运行错误。
   - `sizhi gaps --model <id>`（可重复）/`--bundle <论据包.json>`/`--stdin`：`--strict`、`--max-depth`、`--limit`、`--per-gap-limit` 与通用资源参数；退出码非严格正常 `0`，`--strict` 下 `strictOk=true` 退 `0`、`strictOk=false` 退 `1`，参数/运行错误退 `2`。
 - **HTTP API 与 `serve`**：`serve` 的 `/mcp` 自动暴露全部 6 个工具；另提供带 token 鉴权的 `GET|POST /api/search` 与 `POST /api/gaps`（缺 token 401，参数/配置错误 400，`strictOk=false` 为 HTTP 200 正常结论）。
 - **网页「法条与模型库」**：顶部新增独立「全文检索」卡片（`data-testid="fulltext-search-card"`）与「关联查漏」卡片（`data-testid="graph-gaps-card"`），保留原有 `lib-search` / `lib-model-item` 按 ID/法名快筛完全不变；全文检索命中模型可一键「载入下方表单试算」。

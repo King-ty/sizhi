@@ -17,6 +17,7 @@ import {
 } from './search-engine-install.mjs';
 import { resolveNodeResourceSource } from './node-runtime.mjs';
 import { formatArticleDisplay } from '../lib/graph/types.ts';
+import { GUIDANCE_KIND_LABELS } from '../lib/search/guidance.ts';
 
 function getStreams(io = {}) {
   const inStream = io.inStream || process.stdin;
@@ -123,6 +124,20 @@ function formatSearchHuman(res) {
   if (res.articleHits.length === 0 && res.modelHits.length === 0) {
     lines.push('', '未检索到命中结果（0 命中属于正常结果，可换关键词或放宽 --law-title / --scope）。');
   }
+  if (Array.isArray(res.guidance)) {
+    lines.push('', '【上位法核对提示（仅提示，不改变 selfcheck 四关与 pass/rejected）】');
+    if (res.guidance.length === 0) {
+      lines.push('  本次未触发明文制定依据或场景核对提示（不代表上位法已穷尽核对）。');
+    }
+    res.guidance.forEach((g, i) => {
+      lines.push(`  ${i + 1}. [${GUIDANCE_KIND_LABELS[g.kind] || g.kind}] ${g.reason}`);
+      if (g.clause) lines.push(`     制定依据原句：「${g.clause}」`);
+      lines.push(`     说明：${g.note}`);
+      if (g.suggestedCall) {
+        lines.push(`     建议补查命令：sizhi search "${g.suggestedCall.query}" --law-title "${g.suggestedCall.lawTitle}" --exact-law-title`);
+      }
+    });
+  }
   return lines.join('\n') + '\n';
 }
 
@@ -168,7 +183,7 @@ export async function runSearchCli(argv = [], io = {}) {
   let jsonMode = argv.includes('--json');
   try {
     const { flags, positional } = parseFlags(argv, {
-      bools: new Set(['offline', 'json']),
+      bools: new Set(['offline', 'json', 'exact-law-title', 'no-guidance']),
       vals: new Set(['query', 'engine', 'scope', 'law-title', 'limit', 'offset', 'install-dir', 'cache-dir', 'base-url', 'resources-dir']),
     });
     jsonMode = Boolean(flags.json);
@@ -186,6 +201,8 @@ export async function runSearchCli(argv = [], io = {}) {
       query,
       scope,
       ...(flags['law-title'] ? { lawTitle: flags['law-title'] } : {}),
+      ...(flags['exact-law-title'] !== undefined ? { exactLawTitle: Boolean(flags['exact-law-title']) } : {}),
+      includeGuidance: !flags['no-guidance'],
       limit,
       offset,
     }, engineKind);

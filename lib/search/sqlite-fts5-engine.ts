@@ -68,6 +68,8 @@ export class SqliteFts5Engine implements SearchEngine {
     const matchExpr = ftsMatchExpressionFromQuery(req.query);
 
     const lawFilter = req.lawTitle ? `%${escapeLikeLiteral(normalizeSearchText(req.lawTitle))}%` : null;
+    const exactLawFilter = req.exactLawTitle ? normalizeSearchText(req.lawTitle || '') : '';
+    if (req.exactLawTitle && !exactLawFilter) throw new Error('exactLawTitle=true 时必须同时提供非空 lawTitle');
     const overfetch = (offset + limit) * 3 + 30;
 
     const fetchGroup = async (
@@ -94,6 +96,7 @@ export class SqliteFts5Engine implements SearchEngine {
       const filtered = rows.filter((r) => {
         const text = normalizeSearchText(r.content);
         const title = normalizeSearchText(r.lawTitle);
+        if (exactLawFilter && title !== exactLawFilter) return false;
         return rawTerms.every((t) => text.includes(t) || title.includes(t));
       });
       return {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
-import type { SearchResponse } from '../../lib/search/types.ts';
+import type { SearchRequest, SearchResponse, SearchSuggestedCall } from '../../lib/search/types.ts';
+import { GUIDANCE_KIND_LABELS } from '../../lib/search/guidance.ts';
 import { formatArticleDisplay, type CheckGapsResponse, type GapKind } from '../../lib/graph/types.ts';
 import {
   getWebSqliteReadyFlag,
@@ -25,6 +26,8 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
   const [ftQuery, setFtQuery] = useState('');
   const [ftScope, setFtScope] = useState<'all' | 'models' | 'articles'>('all');
   const [ftEngine, setFtEngine] = useState<'scan' | 'sqlite-fts5'>('scan');
+  const [ftLawFilter, setFtLawFilter] = useState('');
+  const [ftGuidance, setFtGuidance] = useState(true);
   const [ftLoading, setFtLoading] = useState(false);
   const [ftResult, setFtResult] = useState<SearchResponse | null>(null);
   const [fallbackModels, setFallbackModels] = useState<Array<{ modelId: string; lawTitle: string; article: string }> | null>(null);
@@ -63,12 +66,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
     }
   };
 
-  const runSearch = async () => {
-    const q = ftQuery.trim();
-    if (!q) {
-      setFtError('请输入搜索关键词（例如：哺乳、第42条、不可抗力）');
-      return;
-    }
+  const executeSearch = async (request: SearchRequest) => {
     setFtError('');
     setFallbackModels(null);
     if (ftEngine === 'sqlite-fts5' && !sqliteReady) {
@@ -77,7 +75,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
     }
     setFtLoading(true);
     try {
-      const out = await searchWithWebEngine({ query: q, scope: ftScope, limit: 20 }, ftEngine, bridge);
+      const out = await searchWithWebEngine(request, ftEngine, bridge);
       if (out.response) {
         setFtResult(out.response);
         setFallbackModels(null);
@@ -91,6 +89,35 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
     } finally {
       setFtLoading(false);
     }
+  };
+
+  const runSearch = async () => {
+    const q = ftQuery.trim();
+    if (!q) {
+      setFtError('请输入搜索关键词（例如：哺乳、第42条、不可抗力）');
+      return;
+    }
+    await executeSearch({
+      query: q,
+      scope: ftScope,
+      ...(ftLawFilter ? { lawTitle: ftLawFilter, exactLawTitle: true } : {}),
+      includeGuidance: ftGuidance,
+      limit: 20,
+    });
+  };
+
+  const runFollowUp = async (sc: SearchSuggestedCall) => {
+    setFtQuery(sc.query);
+    setFtScope(sc.scope);
+    setFtLawFilter(sc.lawTitle);
+    await executeSearch({
+      query: sc.query,
+      scope: sc.scope,
+      lawTitle: sc.lawTitle,
+      exactLawTitle: true,
+      includeGuidance: ftGuidance,
+      limit: 20,
+    });
   };
 
   const runGaps = async () => {
@@ -132,7 +159,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             data-testid="ft-search-input"
             placeholder="输入关键词（如 哺乳、第42条、不可抗力）"
             value={ftQuery}
-            onChange={(e) => setFtQuery(e.target.value)}
+            onChange={(e) => { setFtQuery(e.target.value); if (ftLawFilter) setFtLawFilter(''); }}
             onKeyDown={(e) => { if (e.key === 'Enter') void runSearch(); }}
             style={{ flex: '1 1 260px', minWidth: 220 }}
           />
@@ -149,10 +176,20 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             <option value="scan">引擎：原文精确扫描（默认）</option>
             <option value="sqlite-fts5">引擎：SQLite FTS5（可选）</option>
           </select>
+          <label className="inline-label small" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input type="checkbox" data-testid="search-guidance-checkbox" checked={ftGuidance} onChange={(e) => setFtGuidance(e.target.checked)} />
+            上位法核对提示
+          </label>
           <button type="button" className="btn btn-primary" data-testid="ft-search-btn" disabled={ftLoading || sqliteInstalling} onClick={() => void runSearch()}>
             {ftLoading ? '检索中…' : '搜索'}
           </button>
         </div>
+        {ftLawFilter && (
+          <div className="row-between" data-testid="ft-law-filter-chip" style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="tag">精确限定法名：《{ftLawFilter}》（不含实施条例等子串）</span>
+            <button type="button" className="btn-small" data-testid="ft-clear-law-filter" onClick={() => setFtLawFilter('')}>清除法名限定</button>
+          </div>
+        )}
 
         {ftEngine === 'sqlite-fts5' && (
           <div className="preset-panel" data-testid="sqlite-install-panel" style={{ marginTop: 8 }}>
@@ -201,6 +238,50 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
           {fallbackModels !== null && (
             <div className="warn-banner" data-testid="ft-search-fallback-notice">
               全文检索原文包未发布到当前站点，已自动回退到基础模型名检索
+            </div>
+          )}
+
+          {ftResult && Array.isArray(ftResult.guidance) && ftResult.guidance.length > 0 && (
+            <div className="preset-panel" data-testid="search-guidance-panel" style={{ marginBottom: 12 }}>
+              <div className="row-between" style={{ marginBottom: 6 }}>
+                <strong className="small">上位法核对提示（仅提示，不改变 selfcheck 判定）</strong>
+                <span className="muted small">明文制定依据优先于场景通用建议</span>
+              </div>
+              {ftResult.guidance.map((g, idx) => (
+                <div
+                  key={`${g.kind}-${g.sourceLawTitle || ''}-${g.targetLawTitle}-${idx}`}
+                  className="model-item"
+                  data-testid="search-guidance-item"
+                  data-kind={g.kind}
+                  style={{ cursor: 'default', marginBottom: 6 }}
+                >
+                  <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
+                    <span className={`tag ${g.kind === 'statutory-basis' ? 'tag-warn' : ''}`}>{GUIDANCE_KIND_LABELS[g.kind]}</span>
+                    {g.targetLawTitle
+                      ? <strong className="small">建议核对：《{g.targetLawTitle}》</strong>
+                      : <strong className="small">来源规范层级提醒</strong>}
+                  </div>
+                  <div className="small" style={{ marginTop: 4 }}>{g.reason}</div>
+                  {g.clause && <div className="small muted" style={{ marginTop: 4 }}>制定依据原句：「{g.clause}」</div>}
+                  <div className="muted small" style={{ marginTop: 4 }}>{g.note}</div>
+                  {g.suggestedCall && (
+                    <div style={{ marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className="btn-small"
+                        data-testid="guidance-followup-btn"
+                        disabled={ftLoading}
+                        onClick={() => {
+                          const sc = g.suggestedCall;
+                          if (sc) void runFollowUp(sc);
+                        }}
+                      >
+                        一键补查《{g.suggestedCall.lawTitle}》：{g.suggestedCall.query}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
 

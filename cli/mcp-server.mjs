@@ -148,6 +148,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
       '硬指标（任一不符即 rejected 打回重写，每项给中文 reason 与精确 help）：① 每条论据原版 Lean 模型真算输出与 expectedResult/expectedConclusion 一致（logic 代入只使用模型实算输出）；② logic 三值公式由纯 Lean 编译的 evalLogic 代入实算值求值 == conclusion 且不为 undetermined；③ quotes 法条引文逐字命中锁定全语料（中文 citation 或 lawTitle+article，核对条号与版次）；④ 非 undetermined/null 参数的证据摘录在卷宗原文逐字存在（去空白≥6字），数值参数的值出现在摘录数字（含中文数字）中。证据不足的参数显式填 undetermined/null 可豁免原话要求并进入消元。',
       '全部通过后自动消元：把每个可标未知的参数逐个改为未知重跑原版模型与公式，把参数分为 keyFacts.irrelevant（无需核对，改未知后结论不变）与 keyFacts.critical（关键前提，改未知后结论变化，附原话 excerpt 与 materialId）。',
       '闭环要求：rejected 时按各失败项 help 修正论据/参数/公式/引文后自行决定是否重试（本工具不做自动重试、不调大模型）；pass 后给用户准确法律回答时必须如实说明关键前提及其原话出处，不得隐瞒关键前提打包票，也不得把卷宗原话命中夸大为事实已被法律证明。',
+      '上位法核对流程义务：当答复依据包含行政法规、部门规章、地方性规定等非全国人大法律层模型时，先用 legal_search 读取 guidance（明文制定依据优先于场景通用建议）补查相关上位法，并把相关上位法模型与下位法模型放进同一个 legal_selfcheck 论据包自证；确实查不到相关上位法模型或判断本案不适用时可以不纳入，但必须在给用户的最终答复中明确声明「未核验适用上位法」，严禁硬凑模型刷 pass。本工具只对包内论据做四关判定，不自动补入上位法。',
     ].join('\n'),
     inputSchema: z.object({
       request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?}] }], logic: {...}, quotes: [...], caseMaterials: [{id, text}] }'),
@@ -170,17 +171,21 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
       '默认 engine="scan"：对锁定原文做内存精确子串扫描，支持中文条号数字归一化（“第四十二条”等价“第42条”）、空格分词 AND、透明打分与命中原因，零安装开箱即用。',
       '可选 engine="sqlite-fts5"：使用官方 SQLite FTS5 bm25 索引（需先通过 sizhi search-engine install sqlite 一键安装，或网页一键安装按钮）；未安装或索引版本不匹配时返回明确中文错误（isError=true），请按提示安装或改用 scan，不要反复盲试。',
       '注意：本工具只做文本检索找线索，不判断结论对错，也不改变 legal_selfcheck 的四关与 pass/rejected。',
+      '上位法核对提示 guidance（includeGuidance 默认 true，传 false 关闭且响应不含 guidance 键）：按三类给出只读建议——statutory-basis（来源法规在上游行政法规库锁定表中明文登记的制定依据，附第一条原句 clause，可信优先）、scenario（处罚/许可/强制场景通用建议，非明文依据）、non-law-level（命中来源在上游登记为非全国人大法律层级的事实提醒）。',
+      '补查与组包义务：guidance 项带 suggestedCall 时，可直接把 suggestedCall（{ query, lawTitle, exactLawTitle: true, scope }）展开再调一次 legal_search 查看目标母法候选条文与模型（本工具不会替你自动多跳检索或自动塞进论据包）。引用行政法规/规章等非全国人大法律层模型作答时，必须把查到的相关上位法模型与下位法模型一并放进同一个 legal_selfcheck 包自证；查不到或认为不适用时可以不纳入，但必须在最终答复中明确声明「未核验适用上位法」，严禁硬凑模型。',
     ].join('\n'),
     inputSchema: z.object({
       query: z.string().describe('检索关键词（必填非空；空格分隔多个词表示同时命中；支持“第42条”或“第四十二条”）'),
       scope: z.enum(['all', 'models', 'articles']).optional().describe('检索范围：all 全部（默认）、models 仅模型说明、articles 仅法条正文'),
       engine: z.enum(['scan', 'sqlite-fts5']).optional().describe('检索引擎：scan 默认原文精确扫描；sqlite-fts5 可选 BM25 索引（需先一键安装）'),
       lawTitle: z.string().optional().describe('可选限定法律名称子串（如“劳动合同法”）'),
+      exactLawTitle: z.boolean().optional().describe('为 true 时 lawTitle 按规范化全称精确匹配（不混入实施条例等子串，须同时传非空 lawTitle）；默认 false 子串匹配'),
+      includeGuidance: z.boolean().optional().describe('是否返回上位法核对提示 guidance（默认 true；传 false 时响应不含 guidance 字段，不影响检索命中与统计）'),
       limit: z.number().int().min(1).max(200).optional().describe('每类最多返回条数，默认 20，最大 200'),
       offset: z.number().int().min(0).optional().describe('跳过前 N 条结果用于翻页，默认 0'),
     }),
     annotations: READ_ONLY_ANNOTATIONS,
-  }, async ({ query, scope, engine, lawTitle, limit, offset }) => {
+  }, async ({ query, scope, engine, lawTitle, limit, offset, includeGuidance, exactLawTitle }) => {
     try {
       if (typeof query !== 'string' || !query.trim()) throw new Error('搜索关键词不能为空（query 须为非空字符串）');
       const rt = await ensureSearchGraphRt();
@@ -188,6 +193,8 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
         query,
         scope: scope || 'all',
         ...(lawTitle ? { lawTitle } : {}),
+        ...(exactLawTitle !== undefined ? { exactLawTitle } : {}),
+        ...(includeGuidance !== undefined ? { includeGuidance } : {}),
         limit: limit || 20,
         offset: offset || 0,
       }, engine || 'scan');

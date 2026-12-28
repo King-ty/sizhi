@@ -89,6 +89,11 @@ export class ScanSearchEngine implements SearchEngine {
     const offset = Math.max(0, Math.floor(req.offset ?? 0));
     const fullNormQuery = normalizeSearchText(terms.join(''));
     const lawFilter = req.lawTitle ? normalizeSearchText(req.lawTitle) : '';
+    if (req.exactLawTitle && !lawFilter) throw new Error('exactLawTitle=true 时必须同时提供非空 lawTitle');
+    const lawMatches = (ntitle: string): boolean => {
+      if (!lawFilter) return true;
+      return req.exactLawTitle ? ntitle === lawFilter : ntitle.includes(lawFilter);
+    };
 
     const articleHits: ArticleHit[] = [];
     const modelHits: ModelHit[] = [];
@@ -98,7 +103,7 @@ export class ScanSearchEngine implements SearchEngine {
     if (scope !== 'models') {
       for (const item of this.articles) {
         scannedRecords += 1;
-        if (lawFilter && !item.ntitle.includes(lawFilter)) continue;
+        if (!lawMatches(item.ntitle)) continue;
         if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
         const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
         matchedRecords += 1;
@@ -117,7 +122,7 @@ export class ScanSearchEngine implements SearchEngine {
     if (scope !== 'articles') {
       for (const item of this.models) {
         scannedRecords += 1;
-        if (lawFilter && !item.ntitle.includes(lawFilter)) continue;
+        if (!lawMatches(item.ntitle)) continue;
         if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
         const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
         matchedRecords += 1;

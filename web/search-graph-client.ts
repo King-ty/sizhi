@@ -2,8 +2,12 @@ import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import type { ModelBridge } from '../lib/bridge/types.ts';
 import { FetchResourceSource } from '../adapters/resource-sources.ts';
 import { loadSearchTextPacks, SearchPackUnavailableError } from '../adapters/search-text-packs.ts';
+import { loadLawBasisPack } from '../adapters/law-basis-pack.ts';
 import { getSharedSqliteFts5Runtime, type SqliteFts5RuntimeHandle } from '../adapters/sqlite-fts5-runtime.ts';
 import { ScanSearchEngine } from '../lib/search/scan-engine.ts';
+import { applySearchGuidance } from '../lib/search/guidance.ts';
+import type { LawBasisIndex } from '../lib/search/guidance.ts';
+import type { SearchRequest, SearchResponse } from '../lib/search/types.ts';
 import { createShardedLawGraphEngine, type ShardedLawGraphEngine } from '../lib/graph/law-graph.ts';
 import { checkGraphGaps, type CheckGapsDeps } from '../lib/graph/gaps.ts';
 import type { CheckGapsRequest, CheckGapsResponse } from '../lib/graph/types.ts';
@@ -70,6 +74,14 @@ let scanEnginePromise: Promise<ScanSearchEngine> | null = null;
 let graphEnginePromise: Promise<ShardedLawGraphEngine> | null = null;
 let sqliteSourceSingleton: BrowserSqliteCacheSource | null = null;
 let sqliteHandlePromise: Promise<SqliteFts5RuntimeHandle> | null = null;
+let lawBasisIndexPromise: Promise<LawBasisIndex | null> | null = null;
+
+function getWebLawBasisIndex(): Promise<LawBasisIndex | null> {
+  if (!lawBasisIndexPromise) {
+    lawBasisIndexPromise = loadLawBasisPack({ resources: getBaseResources() }).catch(() => null);
+  }
+  return lawBasisIndexPromise;
+}
 
 function getBaseResources(): FetchResourceSource {
   if (!sharedBaseResources) {
@@ -124,18 +136,21 @@ export async function installOrGetWebSqliteEngine(onProgress?: (stage: string) =
 }
 
 export async function searchWithWebEngine(
-  req: { query: string; scope?: 'all' | 'models' | 'articles'; lawTitle?: string; limit?: number; offset?: number },
+  req: SearchRequest,
   engineKind: 'scan' | 'sqlite-fts5',
   bridge: ModelBridge,
-) {
+): Promise<{ response: SearchResponse | null; fallbackUsed: boolean; fallbackModels: Array<{ modelId: string; lawTitle: string; article: string }> }> {
+  const packPromise = req.includeGuidance === false ? Promise.resolve(null) : getWebLawBasisIndex();
   if (engineKind === 'sqlite-fts5') {
     const handle = await getWebSqliteRuntime();
     const engine = await handle.warmup();
-    return { response: await engine.search(req), fallbackUsed: false, fallbackModels: [] };
+    const rawRes = await engine.search(req);
+    return { response: applySearchGuidance(req, rawRes, await packPromise), fallbackUsed: false, fallbackModels: [] };
   }
   try {
     const engine = await getWebScanEngine();
-    return { response: await engine.search(req), fallbackUsed: false, fallbackModels: [] };
+    const rawRes = await engine.search(req);
+    return { response: applySearchGuidance(req, rawRes, await packPromise), fallbackUsed: false, fallbackModels: [] };
   } catch (e) {
     if (e instanceof SearchPackUnavailableError || (e && typeof e === 'object' && (e as { code?: string }).code === 'SEARCH_PACK_UNAVAILABLE')) {
       const models = await bridge.listModels({ text: req.query, includeUnsupported: true });
