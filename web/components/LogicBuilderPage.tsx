@@ -1,9 +1,10 @@
+import { useBuilderExecution, useBuilderSpecs, usePendingInputs } from '../useBuilderExecution.ts';
 import { useBuilderGraph, type BuilderSession } from '../useBuilderGraph.ts';
 import { GraphStorage } from './GraphStorage.tsx';
 import { ReferenceDialog } from './ReferenceDialog.tsx';
 import { ModelSelect, useModelPicker } from './ModelPicker.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { JsonValue, ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
+import type { JsonValue, ModelBridge } from '../../lib/bridge/types.ts';
 import type { LogicEvalFn } from '../../lib/bridge/logic-eval.ts';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 import { triToZhLabel } from '../../lib/selfcheck/review-export.ts';
@@ -21,12 +22,6 @@ interface Props {
   session?: BuilderSession;
   bridge: ModelBridge;
   logicEval: LogicEvalFn;
-}
-
-interface ModelRunState {
-  status: 'ok' | 'error' | 'not-run';
-  result?: JsonValue;
-  message?: string;
 }
 
 function deepClone<T>(v: T): T {
@@ -51,14 +46,13 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
   const picker = useModelPicker(bridge);
   const { graph, setGraph, edit, update, prompt, counts, isCurrent, connectError, setConnectError } = useBuilderGraph(session);
   const [form, setForm] = useState(false);
-  const [specsById, setSpecsById] = useState<Record<string, ModelSpec | undefined>>({});
-  const [runByNodeId, setRunByNodeId] = useState<Record<string, ModelRunState>>({});
-  const [leanValueByNodeId, setLeanValueByNodeId] = useState<Record<string, JsonValue>>({});
-  const [nodeErrById, setNodeErrById] = useState<Record<string, string>>({});
-  const [rootConclusion, setRootConclusion] = useState<JsonValue | null>(null);
-  const [rootError, setRootError] = useState('');
-  const [evaluating, setEvaluating] = useState(false);
-  const { upstreamCommit } = picker;
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const { invalid, mark, discard, inputsKey } = usePendingInputs(graph);
+  const { phase, seqRef, evaluating, pendingText, manual, setManual, start, stop, runByNodeId, nodeErrById,
+    rootError, rootConclusion, leanValueByNodeId, stats, commit } = useBuilderExecution(graph, bridge, logicEval, invalid, session?.mode);
+  const { specsById, specError, retrySpecs } = useBuilderSpecs(bridge, graph, picker.upstreamCommit);
+  const specsReady = !specError && graph.nodes.every(n => n.kind !== 'model' || Object.hasOwn(specsById, n.modelId));
+  const upstreamCommit = commit ?? picker.upstreamCommit;
 
   const [connectFrom, setConnectFrom] = useState('');
   const [connectTo, setConnectTo] = useState('');
@@ -73,8 +67,6 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
   const [copyHint, setCopyHint] = useState('');
   const [reviewMdOpen, setReviewMdOpen] = useState(true);
 
-  const seqRef = useRef(0);
-  const specCacheRef = useRef(new Map<string, ModelSpec>());
   const idCounterRef = useRef(100);
 
   const nextId = (prefix: string): string => {
@@ -88,99 +80,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
     return candidate;
   };
 
-  useLayoutEffect(() => {
-    let cancelled = false;
-    const runSeq = ++seqRef.current;
-    setRootConclusion(null);
-    setRootError('');
-    setRunByNodeId({});
-    setLeanValueByNodeId({});
-    setNodeErrById({});
-    setCopyHint('');
-    setEvaluating(true);
-
-    const runAll = async () => {
-      const nextSpecs: Record<string, ModelSpec | undefined> = {};
-      const nextRuns: Record<string, ModelRunState> = {};
-      const resultsMap: Record<string, JsonValue> = {};
-
-      for (const n of graph.nodes) {
-        if (n.kind !== 'model') continue;
-        if (!nextSpecs[n.modelId]) {
-          const cached = specCacheRef.current.get(n.modelId);
-          if (cached) nextSpecs[n.modelId] = cached;
-          else {
-            try {
-              const s = await bridge.getModelSpec(n.modelId);
-              specCacheRef.current.set(n.modelId, s);
-              nextSpecs[n.modelId] = s;
-            } catch {
-              nextSpecs[n.modelId] = undefined;
-            }
-          }
-        }
-        try {
-          const r = await bridge.run(n.modelId, n.args);
-          nextRuns[n.id] = r.status === 'ok' && r.result !== undefined
-            ? { status: 'ok', result: r.result }
-            : { status: 'error', message: r.message || '模型运行返回非成功状态' };
-          if (r.status === 'ok' && r.result !== undefined) resultsMap[n.id] = r.result;
-        } catch (e) {
-          nextRuns[n.id] = { status: 'error', message: e instanceof Error ? e.message : String(e) };
-        }
-      }
-
-      const nextLean: Record<string, JsonValue> = {};
-      const nextErr: Record<string, string> = {};
-      for (const n of graph.nodes) {
-        if (n.kind === 'model' && nextRuns[n.id]?.status !== 'ok') {
-          nextErr[n.id] = nextRuns[n.id]?.message || '模型未得出结果';
-          continue;
-        }
-        const sub = graphToLogicAst(graph, n.id);
-        if (!sub.ok) {
-          nextErr[n.id] = sub.error;
-          continue;
-        }
-        try {
-          const v = await logicEval(sub.ast, resultsMap);
-          nextLean[n.id] = v;
-        } catch (e) {
-          nextErr[n.id] = e instanceof Error ? e.message : String(e);
-        }
-      }
-
-      const rootAstRes = graphToLogicAst(graph, graph.rootNodeId);
-      let nextRoot: JsonValue | null = null;
-      let nextRootErr = '';
-      if (!rootAstRes.ok) {
-        nextRootErr = rootAstRes.error;
-      } else {
-        try {
-          nextRoot = await logicEval(rootAstRes.ast, resultsMap);
-        } catch (e) {
-          nextRootErr = e instanceof Error ? e.message : String(e);
-        }
-      }
-
-      if (cancelled || runSeq !== seqRef.current) return;
-      setSpecsById(nextSpecs);
-      setRunByNodeId(nextRuns);
-      setLeanValueByNodeId(nextLean);
-      setNodeErrById(nextErr);
-      setRootConclusion(nextRoot);
-      setRootError(nextRootErr);
-      setEvaluating(false);
-    };
-
-    runAll().catch((e) => {
-      if (cancelled || runSeq !== seqRef.current) return;
-      setRootError(e instanceof Error ? e.message : String(e));
-      setEvaluating(false);
-    });
-
-    return () => { cancelled = true; };
-  }, [graph, bridge, logicEval]);
+  useLayoutEffect(() => { setCopyHint(''); }, [graph, phase, manual]);
 
   useEffect(() => {
     if (!graph.nodes.some((n) => n.id === connectFrom)) setConnectFrom(graph.nodes[0]?.id || '');
@@ -198,7 +98,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
   const rootAstRes = useMemo(() => graphToLogicAst(graph, graph.rootNodeId), [graph]);
   const rootAstText = useMemo(() => (rootAstRes.ok ? JSON.stringify(rootAstRes.ast, null, 2) : `公式生成失败：${rootAstRes.error}`), [rootAstRes]);
 
-  const reviewMd = useMemo(() => evaluating || rootError || rootConclusion === null ? '' : buildBuilderReviewMarkdown({
+  const reviewMd = useMemo(() => !specsReady || evaluating || rootError || rootConclusion === null ? '' : buildBuilderReviewMarkdown({
     graph,
     specsById,
     runByNodeId,
@@ -207,9 +107,10 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
     rootConclusion,
     rootError,
     upstreamCommit,
-  }), [evaluating, graph, specsById, runByNodeId, leanValueByNodeId, rootConclusion, rootError, upstreamCommit]);
+  }), [specsReady, evaluating, graph, specsById, runByNodeId, leanValueByNodeId, rootConclusion, rootError, upstreamCommit]);
 
   const applyGraph = (g: LogicBuilderGraph) => {
+    discard();
     setGraph(g);
     setConnectError('');
   };
@@ -234,11 +135,10 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
     if (graph.nodes.length >= 512) return setConnectError('图过大，请拆分后添加。');
     const modelId = selectedPickerId;
     if (!modelId) return;
-    let spec = specCacheRef.current.get(modelId);
+    let spec = specsById[modelId];
     if (!spec) {
       try {
         spec = await bridge.getModelSpec(modelId);
-        specCacheRef.current.set(modelId, spec);
       } catch {
         if (isCurrent()) setConnectError('暂时无法载入参数，请重新添加模型。');
         return;
@@ -274,7 +174,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
       return { text: triToZhLabel(v), val: v };
     }
     if (nodeErrById[n.id]) return { text: '未得出（查看下方提示）', val: 'error' };
-    return { text: evaluating ? '计算中…' : '未连接完整', val: '' };
+    return { text: pendingText || '未连接完整', val: '' };
   };
 
   const posOf = (id: string) => layout[id] || { x: 20, y: 20, layer: 0 };
@@ -294,6 +194,22 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
         把上游原版模型组合成三值逻辑图：模型值由浏览器内 WASM 原版 Lean 模型真算，逻辑公式与每个节点的三值角标全部交给纯 Lean <code>evalLogic</code> 计算（页面脚本不自行算与/或/非/蕴含真值）。支持且、或、非、蕴含「如果 A 则 B」；自动拦截回路。本页是组合试算，不替代论据包四关自证。
       </p>
 
+      <div className="toolbar wrap no-print">
+        <label>计算方式
+          <select data-testid="builder-run-mode" value={manual ? 'manual' : 'auto'} onChange={e => setManual(e.target.value === 'manual')}>
+            <option value="auto">自动 · 停止编辑 300 毫秒后</option>
+            <option value="manual">手动</option>
+          </select>
+        </label>
+        <button type="button" className="btn-primary" data-testid="builder-run" disabled={invalid || phase === 'running'} onClick={start}>立即计算</button>
+        {evaluating && <button type="button" className="btn" data-testid="builder-stop" onClick={stop}>停止计算</button>}
+        {invalid && <button type="button" className="btn" data-testid="builder-discard" onClick={discard}>放弃未确认的输入</button>}
+      </div>
+      <p aria-live="polite" className="small muted" data-testid="builder-activity" data-phase={phase}
+        data-models={stats?.models} data-formulas={stats?.formulas} data-reused={stats?.reused}>
+        {pendingText || (stats && `本次模型实算 ${stats.models} 次，Lean 公式求值 ${stats.formulas} 次，复用 ${stats.reused} 个节点结果。`)}
+      </p>
+      {specError && <p className="error-text">{specError} <button type="button" className="btn-small" onClick={retrySpecs}>重试</button></p>}
       <GraphStorage graph={graph} restore={applyGraph} />
       {prompt && <ReferenceDialog {...prompt} />}
       <div className="toolbar no-print" data-testid="builder-presets-bar">
@@ -362,7 +278,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
         >
           {graph.nodes.map((n) => <option key={n.id} value={n.id}>{nodeTitle(n)} [{n.id}]</option>)}
         </select>
-        <button type="button" className="btn-small" data-testid="builder-auto-layout" onClick={() => setGraph({ ...graph })}>刷新视图</button>
+        <button type="button" className="btn-small" data-testid="builder-auto-layout" onClick={() => canvasRef.current?.scrollTo({ left: 0, top: 0 })}>刷新视图</button>
       </div>
 
       <div className="toolbar" role="group" aria-label="编辑视图">
@@ -370,7 +286,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
         <button type="button" className="btn-small" data-testid="builder-show-form" onClick={() => setForm(true)} aria-pressed={form}>节点表单</button>
       </div>
       {!form && <p className="canvas-note">画布可在框内横向和纵向滚动。也可用上方的起点、终点和端口控件连线。</p>}
-      <div className={form ? 'builder-form' : 'builder-canvas-scroll'} data-testid={form ? 'builder-form' : 'builder-canvas'} role="region" aria-label={form ? '节点表单' : '可滚动逻辑画布'} tabIndex={0}>
+      <div ref={canvasRef} className={form ? 'builder-form' : 'builder-canvas-scroll'} data-testid={form ? 'builder-form' : 'builder-canvas'} role="region" aria-label={form ? '节点表单' : '可滚动逻辑画布'} tabIndex={0}>
         <div className="builder-canvas-inner" style={form ? undefined : { position: 'relative', width: maxX, height: maxY }}>
           {!form && <svg width={maxX} height={maxY} style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }} aria-hidden="true">
             {graph.edges.map((e) => {
@@ -399,7 +315,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
             const run = n.kind === 'model' ? runByNodeId[n.id] : undefined;
             return (
               <div
-                key={n.id}
+                key={`${inputsKey}-${n.id}`}
                 className={`builder-node-card ${graph.rootNodeId === n.id ? 'is-root' : ''}`}
                 data-testid={`builder-node-${n.id}`}
                 data-node-kind={n.kind}
@@ -446,6 +362,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
                             <div className="small muted">参数 {idx + 1}（{ps.typeLabel}）</div>
                             <ParamValueInput
                               spec={ps}
+                              onDraftError={error => mark(n.id, String(idx), error)}
                               value={n.args[idx] !== undefined ? n.args[idx] : defaultArgForParam(ps)}
                               onChange={next => update({ ...n, args: spec.params.map((p, j) =>
                                 j === idx ? next : n.args[j] !== undefined ? n.args[j] : defaultArgForParam(p)) })}
@@ -454,7 +371,8 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
                           </div>
                         ))
                       ) : <div className="small muted">正在加载参数 schema…</div>}
-                      <ArgsJsonTextarea key={String(prompt?.uses[0].nodeId === n.id)} nodeId={n.id} args={n.args} onApply={args => update({ ...n, args })} />
+                      <ArgsJsonTextarea key={JSON.stringify([n.args, prompt?.uses[0].nodeId === n.id])} nodeId={n.id}
+                        onDraftError={error => mark(n.id, 'args', error)} args={n.args} onApply={args => update({ ...n, args })} />
                     </details>
                     {(spec && spec.result.kind !== 'tri' || n.extract) && (
                       <label className="small muted" style={{ display: 'block', marginTop: 4 }}>
@@ -464,7 +382,9 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
                           data-testid={`builder-extract-${n.id}`}
                           key={JSON.stringify(n.extract)}
                           defaultValue={n.extract ? (n.extract.field ?? String(n.extract.index ?? '')) : ''}
+                          onChange={() => mark(n.id, 'extract', true)}
                           onBlur={(e) => {
+                            mark(n.id, 'extract', false);
                             const t = e.target.value.trim();
                             let extract: { field?: string; index?: number } | undefined;
                             if (!t) extract = undefined;
@@ -515,11 +435,11 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
         ))}
       </div>
 
-      <div className="builder-root-card" data-testid="builder-root-summary" data-status={rootError ? 'error' : (evaluating ? 'running' : 'done')} data-lean-value={typeof rootConclusion === 'string' ? rootConclusion : ''}>
+      <div className="builder-root-card" data-testid="builder-root-summary" data-status={phase} data-lean-value={typeof rootConclusion === 'string' ? rootConclusion : ''}>
         <h3 style={{ marginTop: 16 }}>
           Lean 组合求值总结论：
           <span data-testid="builder-root-value">
-            {rootError ? '未得出有效结论' : (typeof rootConclusion === 'string' ? `${triToZhLabel(rootConclusion)}（${rootConclusion}）` : (evaluating ? '计算中…' : '—'))}
+            {rootError ? '未得出有效结论' : (typeof rootConclusion === 'string' ? `${triToZhLabel(rootConclusion)}（${rootConclusion}）` : (pendingText || '—'))}
           </span>
         </h3>
         {rootError && <div className="error-text" data-testid="builder-root-error">{rootError}</div>}
@@ -603,7 +523,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
   );
 }
 
-function ArgsJsonTextarea({ nodeId, args, onApply }: { nodeId: string; args: JsonValue[]; onApply: (next: JsonValue[]) => void }) {
+function ArgsJsonTextarea({ nodeId, args, onApply, onDraftError }: { onDraftError: (err: boolean) => void; nodeId: string; args: JsonValue[]; onApply: (next: JsonValue[]) => void }) {
   const [err, setErr] = useState('');
   const key = JSON.stringify(args);
   return (
@@ -618,10 +538,12 @@ function ArgsJsonTextarea({ nodeId, args, onApply }: { nodeId: string; args: Jso
         onChange={(e) => {
           try {
             const v = JSON.parse(e.target.value) as unknown;
-            if (!Array.isArray(v)) { setErr('须为 JSON 数组'); return; }
+            if (!Array.isArray(v)) { onDraftError(true); setErr('须为 JSON 数组'); return; }
+            onDraftError(false);
             setErr('');
             onApply(v as JsonValue[]);
           } catch (ex) {
+            onDraftError(true);
             setErr(`JSON 语法错误：${ex instanceof Error ? ex.message : String(ex)}`);
           }
         }}
