@@ -54,6 +54,13 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
               <div className="small mono loc-line">↳ 实得：{displayCheckValue(c)}</div>
               <div className="small mono loc-line">↳ 期望：{typeof c.expected === 'string' ? c.expected : JSON.stringify(c.expected)}</div>
               <div className="small reason-line">↳ {c.reason}</div>
+              {c.origin && !!c.modelIds?.length && <div className="small muted">对应模型 {c.modelIds.join('、')}</div>}
+              {c.origin && c.actual && typeof c.actual === 'object' && !Array.isArray(c.actual)
+                && typeof c.actual.text === 'string' && <details data-testid="sc-source">
+                <summary>{c.origin === 'automatic' ? '查阅自动核对的主条原文' : '查阅提交的引文'}</summary>
+                <pre className="law-quote pre-wrap">{c.actual.text}</pre>
+                {typeof c.actual.matchedSha256 === 'string' && <code>SHA-256 {c.actual.matchedSha256}</code>}
+              </details>}
               {c.modelSource?.quoteVerbatim && <div className="small">模型引文（{c.modelSource.edition}） {sourceDescription(c.modelSource)}</div>}
               {!c.ok && (
                 <>

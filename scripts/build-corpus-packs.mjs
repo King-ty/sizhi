@@ -105,6 +105,13 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
     }
   }
 
+  // A single statute may be published in several books. Join only via an exact upstream mirror path,
+  // one national identity and a consistent effective date. Keep the book title as a lookup alias.
+  const skeletonPath = path.join(subRoot, 'reports', 'national_300_skeleton_index.json');
+  const statutes = fs.existsSync(skeletonPath) ? JSON.parse(fs.readFileSync(skeletonPath, 'utf8')).statutes : [];
+  const multipart = new Set(manifestItems.filter(it => it.china_law_path && it.expected_start_article
+    && manifestItems.some(other => other !== it && other.china_law_path === it.china_law_path && other.expected_start_article))
+    .map(it => it.china_law_path));
   for (const it of manifestItems) {
     const lp = path.join(subRoot, it.local_file);
     if (!fs.existsSync(lp)) continue;
@@ -132,16 +139,45 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
 
     const titleZh = it.title_zh || it.id;
     const key = `doc-${it.id}`;
+    const linked = multipart.has(it.china_law_path) ? statutes.filter(s => s.mirror_path === it.china_law_path
+      && s.effective_date && s.effective_date === it.effective_date && s.law_id && s.title_zh
+      && titleZh.startsWith(s.title_zh + '（') && !entities.some(e => e.key === s.law_id)) : [];
+    const parent = linked.length === 1 ? linked[0] : undefined;
     entities.push({
       key,
-      lawIds: [],
-      canonicalTitle: titleZh,
-      titles: makeAliases(titleZh),
+      lawIds: parent ? [parent.law_id, it.id] : [],
+      canonicalTitle: parent?.title_zh ?? titleZh,
+      titles: [...new Set([...makeAliases(titleZh), ...makeAliases(parent?.title_zh)])],
       edition: typeof it.amended_date === 'string' && it.amended_date ? it.amended_date : undefined,
       effective: typeof it.effective_date === 'string' ? it.effective_date : undefined,
       pack: `corpus-packs/${key}.json`,
       files,
     });
+  }
+
+  // Only an explicitly hashed, consolidated edition may supply the text of a historical article.
+  const history = path.join(subRoot, 'corpus', 'constitution-history');
+  const sourcesPath = path.join(history, 'sources.json');
+  if (fs.existsSync(sourcesPath)) {
+    for (const item of JSON.parse(fs.readFileSync(sourcesPath, 'utf8'))) {
+      if (item.kind !== 'consolidated_edition') continue;
+      const matches = statutes.filter(s => s.law_id === item.law_id);
+      const title = matches.length === 1 ? matches[0].title_zh : undefined;
+      if (!title || !/^[\w-]+\.txt$/.test(item.file) || !/^\d{4}-\d{2}-\d{2}$/.test(item.edition)) {
+        throw new Error('历史整合本元数据不完整（fail-closed）');
+      }
+      const bytes = fs.readFileSync(path.join(history, item.file));
+      if (sha256(bytes) !== item.body_sha256) throw new Error('历史整合本正文哈希不符（fail-closed）');
+      const rel = `corpus/constitution-history/${item.file}`;
+      const key = `history-${item.law_id}-${item.edition}`;
+      if (entities.some(e => e.key === key)) throw new Error('历史整合本重复（fail-closed）');
+      includedPaths.add(rel);
+      entities.push({
+        key, lawIds: [item.law_id], canonicalTitle: title, titles: makeAliases(title),
+        edition: item.edition, pack: `corpus-packs/${key}.json`,
+        files: [{ file: rel, lawId: item.law_id, text: bytes.toString('utf8'), sha256: item.body_sha256 }],
+      });
+    }
   }
 
   // 3. Any remaining corpus .md files (excluding manifest.d documentation README) -> other-corpus pack.
@@ -172,8 +208,10 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
   }
 
   // Verify complete coverage of all non-manifest README .md files in corpus/.
-  if (includedPaths.size !== allCorpusMd.length) {
-    throw new Error(`全语料覆盖不完整（fail-closed）：已收录 ${includedPaths.size} / 总计 ${allCorpusMd.length}`);
+  const mdCount = [...includedPaths].filter(file => file.endsWith('.md')).length;
+  if (mdCount !== allCorpusMd.length || allCorpusMd.some(abs =>
+    !includedPaths.has(path.relative(subRoot, abs).split(path.sep).join('/')))) {
+    throw new Error(`全语料覆盖不完整（fail-closed）：已收录 ${mdCount} / 总计 ${allCorpusMd.length}`);
   }
 
   const packDir = path.join(outDir, 'corpus-packs');
@@ -203,7 +241,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
     laws,
   };
   fs.writeFileSync(path.join(outDir, 'corpus-registry.json'), JSON.stringify(registry), 'utf8');
-  console.log(`[corpus-packs] 全语料注册表完成：法律/规范实体 ${laws.length} 个，覆盖语料 .md 文件 ${includedPaths.size} 个，分包 ${laws.length} 个。`);
+  console.log(`[corpus-packs] 全语料注册表完成：法律/规范实体 ${laws.length} 个，覆盖语料文件 ${includedPaths.size} 个，分包 ${laws.length} 个。`);
   return registry;
 }
 

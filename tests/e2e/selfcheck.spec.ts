@@ -273,3 +273,19 @@ test('中文法条号和结构化条号矛盾时显示提交值、原文定位�
   await expect(failed).toContainText('填写“43”');
   await expect(failed).toContainText('定位为“42”');
 });
+
+test('未手交 quotes 时展示可展开的自动主条原文和模型', async ({ page }) => {
+  await page.goto('/');
+  const field = page.getByTestId('manual-json-input');
+  const request = JSON.parse(await field.inputValue());
+  delete request.quotes;
+  await field.fill(JSON.stringify(request));
+  await page.getByTestId('manual-run-btn').click();
+  const report = page.getByTestId('manual-report-root');
+  await expect(report).toHaveAttribute('data-overall', 'pass', { timeout: 30_000 });
+  const card = report.locator('[data-code="quote-verbatim"]');
+  await expect(card).toContainText(request.claims[0].modelId);
+  await card.getByTestId('sc-source').locator('summary').click();
+  await expect(card.locator('pre')).toContainText('二十日');
+  await expect(card).toContainText('SHA-256');
+});

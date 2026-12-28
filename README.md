@@ -9,12 +9,12 @@
 
 ### 1. Agent 论据自证（主打能力，Skill / MCP / CLI / Web 共用内核）
 
-场景：人和 Agent 聊法律问题，Agent 给结论可能算错或引错法条。Agent 把「结论 `C` + 模型论据 `claims` + 三值连接公式 `logic` + 引文 `quotes` + 卷宗原话 `caseMaterials`」提交给司直：
+场景：人和 Agent 聊法律问题，Agent 给结论可能算错或引错法条。Agent 把「结论 `C` + 模型论据 `claims` + 三值连接公式 `logic` + 可选引文 `quotes` + 卷宗原话 `caseMaterials`」提交给司直：
 
 - **四项硬指标（任一不过即整体 `rejected` 打回重写，每项附中文 `reason` 与可执行 `help`，没有 `partial` 模糊态）**：
   1. **模型真值一致**：每条论据用原版 Lean 模型真算，输出与 `expectedResult`/`expectedConclusion` 一致（公式代入也只使用模型实算值）。
   2. **Lean 公式代入**：`logic` 由纯 Lean 实现的 `evalLogic`（编译进 WASM 与原生程序）代入各论据实算值求值，结果 `== conclusion` 且不为 `undetermined`（未定不算成立）。
-  3. **法条引文逐字**：`quotes` 逐字命中锁定全语料，中文 `citation` 或 `lawTitle`+`article` 定位与真实条号、版次一致。
+  3. **主法条与引文**。按模型声明自动读取唯一匹配的锁定条文并核对摘要。能自动定位时可省略 `quotes` 或传 `[]`。不能定位时须提交与模型对应且可核实的原文。另附的引文逐条核对，不能替代缺失的主条。报告以 `origin` 分开标明自动来源、提交来源与待补主条。
   4. **卷宗证据锚点**：非 `undetermined`/`null` 参数必须有证据摘录在卷宗原文去空白逐字存在（≥6 字），数值参数的值须出现在摘录数字（含中文数字解析）中。证据不足的参数显式标 `undetermined`/`null` 可豁免原话并进入消元。
 - **通过后自动消元**：把每个可标未知的参数逐个改为未知重跑原版模型与公式，把参数分成 `keyFacts.irrelevant`（无需核对：改未知后结论不变）与 `keyFacts.critical`（关键前提：改未知后结论变化，附原话与出处）。
 - **双格式输出**：机器可读 JSON 报告（含 `checks`、`keyFacts`、`help`）+ 预排版编译器风文本 `textDiagnostic`（含 `↳` 定位、`^` 标记、`help`、`note` 关键前提区），MCP/CLI 原样返回。
