@@ -47,7 +47,7 @@
 - `npm run verify`：在本地全量构建资源下实测退出码 0，覆盖隐私工作区与全历史扫描、`tsc --noEmit`、`oxlint --deny-warnings`、全部单元测试（含架构分层断言、运行时元数据检查、CDN 客户端测试与搭建器真实 WASM/Lean 求值测试）、引文哈希冒烟、原生 vs 现场 WASM 全量 196,024 组向量 100% 一致对拍、Lean 公式对拍、CLI 通过/打回示例与 Vite 静态构建检查。
 - `npm run test:e2e`：Playwright 浏览器端到端 15/15 通过（无 skip），覆盖自证演示、中文表单与审阅卡、法条核对、逻辑搭建器防环与 Lean 真值、`serve` 本地服务等路径。
 - `npm run verify:exe` / `npm run verify:cdn`：均实测通过（无 Node PATH 二进制自证与 MCP、`install`→MCP→`uninstall` 闭环、按需只下载实际用到的 WASM 分包、SHA-256 篡改拒绝、断网 `--offline` 复跑；CDN 磁盘缓存与纯内存模式全流程及零 `qa-data` 访问）。
-- **平台验证边界**：上述本地实机数字来自 macOS arm64（Node 24）。GitHub Actions `verify` 工作流在 PR 与 `main` 上于 Linux 从源码构建原生桥接与 WASM 并独立跑完整 `npm run verify`（不依赖尚未更新的 Release 产物）；`.github/workflows/build-exe.yml` 提供 Linux x64 / Windows x64 / macOS arm64 三平台二进制构建矩阵（`workflow_dispatch` 手动触发），Linux/Windows 二进制不在本机实机重复测试的范围内以 CI 结果为准。
+- **平台验证边界与跨平台实机覆盖**：日常本地数字以 macOS arm64（Node 24）为主；GitHub Actions `CI` 工作流在 PR 与 `main` 上于 Linux（ubuntu-24.04 x64）从源码构建原生桥接与 WASM 并独立跑完整 `npm run verify` 与 Playwright e2e；`.github/workflows/build-exe.yml`（`workflow_dispatch` 手动触发）在 Linux x64 / Windows x64 / macOS arm64 三平台原生 runner 打包后、上传前各自运行 `npm run verify:exe`。`v0.4.1` 起另完成了三平台本地/虚拟机实机交叉复测（Windows 11 UTM `--disposable` 虚拟机、macOS arm64 本机、Ubuntu 24.04 ARM64 Linux 虚拟机），具体口径、Windows Session 0 GUI 限制与实测矩阵记录见 [`docs/testing.md`](testing.md)。
 
 ## 6. 证据等级定义（草案对撞）
 

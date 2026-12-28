@@ -114,8 +114,12 @@ EMSDK_ROOT=/path/to/emsdk npm run build:wasm   # 复用 .cache 的 runtime/Init 
 EMSDK_ROOT=/path/to/emsdk npm run build:z3-wasm
 node scripts/gen-demo-stories.mjs              # 用真实 WASM 执行生成演示故事与 examples（会实跑校验通过/打回/消元预期）
 npm run verify           # 隐私与全历史检查、tsc、oxlint、全部单测、引文哈希核对、原生/WASM 全量向量对拍与 Lean 公式对拍、CLI 示例与静态构建
+npm test                 # 单元测试（node:test，tests/unit/*.test.mjs）
 npm run test:e2e         # Playwright 浏览器端到端（端口 4185）
+npm run verify:exe       # 打包后单文件二进制端到端验收
 ```
+
+测试分层、CI 门禁、发行包跨平台验收清单与虚拟机/CUA 实测方法详见 [`docs/testing.md`](docs/testing.md)。
 
 分层说明：
 - **编译层**：`build:models` 生成原生桥接可执行与模型/语料数据（`BridgeMeta.lean` 只做元数据提取与包装生成；`BridgeRuntime.lean` 含纯 Lean 参数编解码与 K3 求值器）；`build:wasm` 把可算模型编成多个懒加载 `.wasm` 分包（首包为 `bridge_models.wasm`，其余 `bridge_models_pN.wasm`），每个分包导出 `bridge_call_c`（跑模型）与 `logic_eval_c`（跑 Lean 公式求值）；`build:z3-wasm` 编 Z3 WASM。

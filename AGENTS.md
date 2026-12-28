@@ -35,6 +35,8 @@
 
 ## 本地验证命令
 
+完整测试分层、发行包跨平台验收清单、虚拟机与 CUA 实测方法见 [`docs/testing.md`](docs/testing.md)。
+
 - `npm ci`：安装锁定依赖；
 - `npm run fetch:artifacts`：下载 `config/artifacts.json` 锁定 Release 的预编译 WASM 与模型/语料数据（免登录，SHA-256 校验；兼容旧格式包自动转精简运行索引 + spec-packs，默认只装运行时资源，加 `-- --include-qa` 同时安装 `qa-data/` 供全量验收）；
 - `npm run build:models`：全库分批补编缺失上游 `.olean`/`.c`、分片元程序提取（支持断点续跑）、编译原生桥接可执行 `.cache/bridge/bin/bridge_native` 并生成模型目录与预计算/全语料分包（仅本地/CI 构建产物，不进 git）；
