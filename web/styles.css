@@ -504,3 +504,25 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
 .builder-node-card { min-width: 0; }
 .builder-node-card .shared-use { display: block; margin-bottom: 6px; color: var(--info); }
 .toolbar button[aria-pressed=true] { border-color: var(--accent); background: var(--info-bg); color: var(--accent); }
+
+/* Both condition views edit the same graph. Keep nested controls inside a narrow panel. */
+.condition-editor { min-width: 0; margin-block: 12px; }
+.condition-editor :is(button, select, code, pre) { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.condition-editor pre { white-space: pre-wrap; }
+.condition-editor [aria-pressed="true"] { background: var(--info-bg); border-color: var(--accent); color: var(--accent); }
+.condition-group { margin: 6px 0; padding: 8px; border-inline-start: 2px solid var(--control); background: var(--subtle); }
+.condition-group .condition-group { background: var(--panel); }
+.condition-group .condition-group .condition-group { padding-inline: 2px; border-inline-start-width: 1px; }
+.condition-input { border-top: 1px solid var(--line); padding-block-start: 6px; }
+.condition-output { margin-block: 10px; }
+.condition-node {
+  position: absolute; width: 158px; height: 56px; padding: 6px;
+  border: 1px solid var(--control); border-radius: 8px; color: var(--ink);
+  background: var(--panel); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.condition-node span, .condition-node small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.condition-node small { color: var(--muted); margin-top: 4px; }
+@media (max-width: 540px) {
+  .condition-group { padding-inline: 4px; }
+  .condition-group .condition-group .condition-group { padding-inline: 0; }
+}

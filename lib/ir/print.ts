@@ -63,10 +63,14 @@ export const EFFECT_ZH: Record<DraftRule['effectKind'], string> = {
 export function ruleToZhLines(rule: DraftRule): string[] {
   const lines: string[] = [];
   lines.push(`草案《${rule.title}》（${EFFECT_ZH[rule.effectKind]}）`);
-  lines.push(`变量：${rule.vars.map((v) => `${v.label}（${unitToZh(v.unit) || '三值事实'}）`).join('、') || '无'}`);
-  const whenText = rule.when.length ? rule.when.map((e) => exprToZh(e, rule.vars)).join(' 且 ') : '无条件（恒成立）';
+  lines.push(`变量：${rule.vars.map((v) => `${v.label}（${v.type === 'tri' ? '三值事实' : unitToZh(v.unit) || '整数'}）`).join('、') || '无'}`);
+  const joined = (items: Expr[], separator: string) => items.map(e => {
+    const text = exprToZh(e, rule.vars);
+    return items.length > 1 && ['and', 'or', 'implies'].includes(e.kind) ? `（${text}）` : text;
+  }).join(separator);
+  const whenText = rule.when.length ? joined(rule.when, ' 且 ') : '无条件（恒成立）';
   lines.push(`适用条件（when）：${whenText}`);
-  const unlessText = rule.unless.length ? rule.unless.map((e) => exprToZh(e, rule.vars)).join(' 或 ') : '无例外';
+  const unlessText = rule.unless.length ? joined(rule.unless, ' 或 ') : '无例外';
   lines.push(`例外条件（unless，优先于一般规则）：${unlessText}`);
   lines.push(`满足条件且不触发例外时，结论为：${triToZh(rule.then)}`);
   if (hasBranches(rule)) {

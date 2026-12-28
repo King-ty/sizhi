@@ -133,3 +133,21 @@ test('真实 Z3 WASM 与旧版和三分支解释器在 270 组上逐项一致', 
   }
   assert.equal(count, 270);
 });
+
+test('深层否定仅生成线性数量的局部绑定，真实 Z3 能回答相反的两个目标', async () => {
+  const solve = await loadZ3();
+  let term = { kind: 'var', name: 'local1' };
+  for (let i = 0; i < 60; i++) term = { kind: 'not', arg: term };
+  const rule = {
+    vars: [{ id: 'local1', type: 'tri' }], then: 'established', else: 'negated',
+    exception: 'undetermined', when: [term], unless: [],
+  };
+  const forced = { k: 'cmp', op: '==', a: { k: 'numVar', name: 'local1' }, b: { k: 'int', v: 2 } };
+  for (const [target, expected] of [['draft-yes', 'sat'], ['draft-no', 'unsat']]) {
+    const req = buildZ3SolveRequest(rule, [forced], target);
+    const { script } = buildZ3SmtLibScript(req);
+    assert.ok(script.length < 6000);
+    assert.match(script, /let \(\(local1 /);
+    assert.equal((await solve(req)).status, expected);
+  }
+});

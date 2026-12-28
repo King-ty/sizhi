@@ -1,86 +1,80 @@
-import type { CompareOp, Expr, VarDecl } from '../../lib/ir/types.ts';
+import type { CompareOp, Expr, Tri, VarDecl } from '../../lib/ir/types.ts';
+import { TRI_ORDER } from '../../lib/ir/eval.ts';
+import { triToZh, unitToZh } from '../../lib/ir/print.ts';
+import type { Leaf } from '../../lib/ir/condition-graph.ts';
 
 interface Props {
-  expr: Expr;
+  expr: Leaf;
   vars: VarDecl[];
-  index: number;
-  prefix: 'when' | 'unless';
-  onChange: (next: Expr) => void;
-  onRemove: () => void;
+  index: string;
+  prefix: string;
+  onChange: (next: Leaf) => void;
+  warn: (message: string) => void;
 }
 
-const OPS: CompareOp[] = ['>=', '>', '<=', '<', '=='];
+const ops: CompareOp[] = ['>=', '>', '<=', '<', '=='];
 
-export function ConditionRow({ expr, vars, index, prefix, onChange, onRemove }: Props) {
-  const intVars = vars.filter((v) => v.type === 'int');
-  const triVars = vars.filter((v) => v.type === 'tri');
-  const kind = expr.kind === 'cmp' ? 'cmp' : expr.kind === 'not' && expr.arg.kind === 'var' ? 'not' : 'tri';
+export function firstLeaf(vars: VarDecl[], preferTri = true): Leaf {
+  const tri = vars.find(v => v.type === 'tri');
+  const num = vars.find(v => v.type === 'int');
+  if (num && (!preferTri || !tri)) return { kind: 'cmp', op: '>=', left: { kind: 'var', name: num.id }, right: { kind: 'int', value: 20 } };
+  return tri ? { kind: 'var', name: tri.id } : { kind: 'const', value: 'undetermined' };
+}
 
-  const switchKind = (nextKind: string) => {
-    if (nextKind === 'cmp' && intVars[0]) {
-      onChange({ kind: 'cmp', op: '>=', left: { kind: 'var', name: intVars[0].id }, right: { kind: 'int', value: 20 } });
-    } else if (nextKind === 'not' && triVars[0]) {
-      onChange({ kind: 'not', arg: { kind: 'var', name: triVars[0].id } });
-    } else if (triVars[0]) {
-      onChange({ kind: 'var', name: triVars[0].id });
-    }
-  };
-
-  return (
-    <div className="cond-row" data-testid={`${prefix}-row`}>
-      <select
-        data-testid={`${prefix}-kind-${index}`}
-        value={kind}
-        onChange={(e) => switchKind(e.target.value)}
-      >
-        <option value="cmp" disabled={!intVars.length}>数值比较</option>
-        <option value="tri" disabled={!triVars.length}>三值条件成立</option>
-        <option value="not" disabled={!triVars.length}>三值条件不成立</option>
+export function ConditionRow({ expr, vars, index, prefix, onChange, warn }: Props) {
+  const intVars = vars.filter(v => v.type === 'int');
+  const triVars = vars.filter(v => v.type === 'tri');
+  const test = (name: string) => `${prefix}-${name}-${index}`;
+  function operand(side: 'left' | 'right', value: Expr) {
+    if (expr.kind !== 'cmp') return null;
+    const label = side === 'left' ? '左侧' : '右侧';
+    const set = (next: Expr) => onChange({ ...expr, [side]: next });
+    const other = side === 'left' ? expr.right : expr.left;
+    const otherUnit = other.kind === 'var' ? intVars.find(v => v.id === other.name)?.unit ?? 'none' : undefined;
+    return <>
+      <select aria-label={label + '数值来源'} data-testid={test(side === 'left' ? 'var' : 'right')}
+        value={value.kind === 'var' ? value.name : ''}
+        onChange={e => set(e.target.value ? { kind: 'var', name: e.target.value } : { kind: 'int', value: 0 })}>
+        <option value="">整数常量</option>
+        {intVars.map(v => <option key={v.id} value={v.id} disabled={!!otherUnit && (v.unit ?? 'none') !== otherUnit}>
+          {v.label}（{unitToZh(v.unit) || '整数'}） · {v.id}
+        </option>)}
       </select>
+      {value.kind === 'int' && <input type="number" step="1" className="num-input" aria-label={label + '整数'}
+        data-testid={test(side === 'left' ? 'left-val' : 'val')} value={value.value} onChange={e => {
+          const number = e.target.valueAsNumber;
+          if (Number.isSafeInteger(number)) set({ kind: 'int', value: number });
+          else warn('请输入完整安全整数，当前仍使用原数值。');
+        }} />}
+    </>;
+  }
 
-      {kind === 'cmp' && expr.kind === 'cmp' ? (
-        <>
-          <select
-            data-testid={`${prefix}-var-${index}`}
-            value={expr.left.kind === 'var' ? expr.left.name : intVars[0]?.id}
-            onChange={(e) => onChange({ ...expr, left: { kind: 'var', name: e.target.value } })}
-          >
-            {intVars.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
-          </select>
-          <select
-            data-testid={`${prefix}-op-${index}`}
-            value={expr.op}
-            onChange={(e) => onChange({ ...expr, op: e.target.value as CompareOp })}
-          >
-            {OPS.map((o) => <option key={o} value={o}>{o}</option>)}
-          </select>
-          <input
-            type="number"
-            className="num-input"
-            data-testid={`${prefix}-val-${index}`}
-            value={expr.right.kind === 'int' ? expr.right.value : 0}
-            onChange={(e) => onChange({ ...expr, right: { kind: 'int', value: Number(e.target.value) } })}
-          />
-        </>
-      ) : kind === 'not' && expr.kind === 'not' && expr.arg.kind === 'var' ? (
-        <select
-          data-testid={`${prefix}-trivar-${index}`}
-          value={expr.arg.name}
-          onChange={(e) => onChange({ kind: 'not', arg: { kind: 'var', name: e.target.value } })}
-        >
-          {triVars.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
-        </select>
-      ) : (
-        <select
-          data-testid={`${prefix}-trivar-${index}`}
-          value={expr.kind === 'var' ? expr.name : triVars[0]?.id}
-          onChange={(e) => onChange({ kind: 'var', name: e.target.value })}
-        >
-          {triVars.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
-        </select>
-      )}
-
-      <button type="button" className="btn-small btn-ghost" data-testid={`${prefix}-del-${index}`} onClick={onRemove}>删除</button>
-    </div>
-  );
+  return <div className="cond-row">
+    <select aria-label="条件类型" data-testid={test('kind')} value={expr.kind} onChange={e =>
+      onChange(e.target.value === 'const' ? { kind: 'const', value: 'undetermined' }
+        : e.target.value === 'cmp' ? { kind: 'cmp', op: '>=',
+          left: intVars[0] ? { kind: 'var', name: intVars[0].id } : { kind: 'int', value: 0 },
+          right: { kind: 'int', value: 20 } }
+          : { kind: 'var', name: triVars[0].id })}>
+      <option value="var" disabled={!triVars.length}>三值变量</option>
+      <option value="const">三值常量</option>
+      <option value="cmp">数值比较</option>
+    </select>
+    {expr.kind === 'cmp' ? <>
+      {operand('left', expr.left)}
+      <select aria-label="比较方向" data-testid={test('op')} value={expr.op}
+        onChange={e => onChange({ ...expr, op: e.target.value as CompareOp })}>
+        {ops.map(op => <option key={op} value={op}>{op}</option>)}
+      </select>
+      {operand('right', expr.right)}
+    </> : expr.kind === 'const' ?
+      <select aria-label="常量值" data-testid={test('const')} value={expr.value}
+        onChange={e => onChange({ kind: 'const', value: e.target.value as Tri })}>
+        {TRI_ORDER.map(t => <option key={t} value={t}>{triToZh(t)}</option>)}
+      </select> :
+      <select aria-label="三值变量" data-testid={test('trivar')} value={expr.name}
+        onChange={e => onChange({ kind: 'var', name: e.target.value })}>
+        {triVars.map(v => <option key={v.id} value={v.id}>{v.label} · {v.id}</option>)}
+      </select>}
+  </div>;
 }

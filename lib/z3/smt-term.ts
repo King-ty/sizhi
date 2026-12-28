@@ -179,28 +179,65 @@ function smtIntLit(v: number): string {
 }
 
 export function smtTermToSmtLib(t: SmtTerm, rename: (name: string) => string = (n) => n): string {
-  switch (t.k) {
-    case 'int':
-      return smtIntLit(t.v);
-    case 'numVar':
-      return rename(t.name);
-    case 'not':
-      return `(not ${smtTermToSmtLib(t.a, rename)})`;
-    case 'and':
-      if (t.as.length === 0) return 'true';
-      if (t.as.length === 1) return smtTermToSmtLib(t.as[0], rename);
-      return `(and ${t.as.map((x) => smtTermToSmtLib(x, rename)).join(' ')})`;
-    case 'or':
-      if (t.as.length === 0) return 'false';
-      if (t.as.length === 1) return smtTermToSmtLib(t.as[0], rename);
-      return `(or ${t.as.map((x) => smtTermToSmtLib(x, rename)).join(' ')})`;
-    case 'cmp': {
-      const opMap: Record<CompareOp, string> = { '==': '=', '<': '<', '<=': '<=', '>': '>', '>=': '>=' };
-      return `(${opMap[t.op]} ${smtTermToSmtLib(t.a, rename)} ${smtTermToSmtLib(t.b, rename)})`;
+  // Three-valued encodings test the same subterm for both 0 and 2.
+  // Give each repeated expression one local binding instead of doubling at every level.
+  const seen = new Set<SmtTerm>();
+  const shared = new Set<SmtTerm>();
+  const symbols = new Map<string, string>();
+  function scan(term: SmtTerm) {
+    if (term.k === 'int') return;
+    if (term.k === 'numVar') { symbols.set(term.name, rename(term.name)); return; }
+    if (seen.has(term)) { shared.add(term); return; }
+    seen.add(term);
+    switch (term.k) {
+      case 'and': case 'or': term.as.forEach(scan); break;
+      case 'cmp': scan(term.a); scan(term.b); break;
+      case 'if': scan(term.c); scan(term.t); scan(term.f); break;
+      case 'not': scan(term.a); break;
     }
-    case 'if':
-      return `(ite ${smtTermToSmtLib(t.c, rename)} ${smtTermToSmtLib(t.t, rename)} ${smtTermToSmtLib(t.f, rename)})`;
   }
+  scan(t);
+  const taken = new Set(symbols.values());
+  const locals = new Map<SmtTerm, string>();
+  const bindings: string[] = [];
+  let serial = 0;
+  function emit(term: SmtTerm): string {
+    const prior = locals.get(term);
+    if (prior) return prior;
+    const text = render(term);
+    if (!shared.has(term)) return text;
+    let name: string;
+    do { name = `local${++serial}`; } while (taken.has(name));
+    bindings.push(`(let ((${name} ${text})) `);
+    locals.set(term, name);
+    return name;
+  }
+  function render(t: SmtTerm): string {
+    switch (t.k) {
+      case 'int':
+        return smtIntLit(t.v);
+      case 'numVar':
+        return symbols.get(t.name)!;
+      case 'not':
+        return `(not ${emit(t.a)})`;
+      case 'and':
+        if (t.as.length === 0) return 'true';
+        if (t.as.length === 1) return emit(t.as[0]);
+        return `(and ${t.as.map((x) => emit(x)).join(' ')})`;
+      case 'or':
+        if (t.as.length === 0) return 'false';
+        if (t.as.length === 1) return emit(t.as[0]);
+        return `(or ${t.as.map((x) => emit(x)).join(' ')})`;
+      case 'cmp': {
+        const opMap: Record<CompareOp, string> = { '==': '=', '<': '<', '<=': '<=', '>': '>', '>=': '>=' };
+        return `(${opMap[t.op]} ${emit(t.a)} ${emit(t.b)})`;
+      }
+      case 'if':
+        return `(ite ${emit(t.c)} ${emit(t.t)} ${emit(t.f)})`;
+    }
+  }
+  const result = emit(t);
+  return bindings.join('') + result + ')'.repeat(bindings.length);
 }
 
 export function buildZ3SmtLibScript(req: Z3SolveRequest): { script: string; smtNames: string[] } {

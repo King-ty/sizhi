@@ -1,5 +1,15 @@
+import { projectConditions } from './condition-graph.ts';
 import { isTri } from './eval.ts';
 import type { DraftRule, Expr, UnitTag } from './types.ts';
+
+// Compare against the already bounded IR. Never serialize a repeatedly referenced opaque payload.
+function sameTree(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k)
+    && sameTree((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
 
 export const unitChoices: UnitTag[] = ['none', 'year', 'month', 'day', 'workday', 'hour', 'yuan', 'fen'];
 
@@ -41,6 +51,12 @@ export function draftIssue(rule: DraftRule): string | null {
   for (const side of ['when', 'unless'] as const) {
     const n = rule[side].findIndex(e => !valid(e, 1));
     if (n >= 0) return `${side}[${n}] 条件无效，请检查运算、变量类型、计量单位与整数范围。`;
+  }
+  if (rule.conditionGraph !== undefined) {
+    try {
+      const tree = projectConditions(rule.conditionGraph);
+      if (!sameTree({ when: rule.when, unless: rule.unless }, tree)) return '条件图与适用、例外表达式不一致，请核对原始备份。';
+    } catch (error) { return `条件图无效。${String(error)}`; }
   }
   return null;
 }
