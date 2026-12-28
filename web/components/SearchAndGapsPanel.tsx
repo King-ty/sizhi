@@ -14,6 +14,7 @@ import {
 } from '../search-graph-client.ts';
 
 interface Props {
+  initialQuery?: string;
   bridge: ModelBridge;
   currentModelId: string;
   onLoadModel: (modelId: string) => void;
@@ -25,8 +26,8 @@ const GAP_KIND_LABEL: Record<GapKind, string> = {
   'article-citation': '法条引用关联',
 };
 
-export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Props) {
-  const [ftQuery, setFtQuery] = useState('');
+export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initialQuery }: Props) {
+  const [ftQuery, setFtQuery] = useState(initialQuery ?? '');
   const [ftScope, setFtScope] = useState<'all' | 'models' | 'articles'>('all');
   const [ftEngine, setFtEngine] = useState<'scan' | 'sqlite-fts5'>('scan');
   const [ftLawFilter, setFtLawFilter] = useState('');
@@ -115,6 +116,13 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
       limit: 20,
     });
   };
+
+  const initialSearch = useRef(initialQuery ? runSearch : undefined);
+  useLayoutEffect(() => {
+    const launch = initialSearch.current;
+    initialSearch.current = undefined;
+    if (launch) void launch();
+  }, []);
 
   const runFollowUp = async (sc: SearchSuggestedCall) => {
     setFtQuery(sc.query);
