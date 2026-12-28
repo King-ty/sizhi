@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StaticRunner } from '../lib/bridge/static-runner.ts';
-import { runCollisionBatch } from '../lib/collide/engine.ts';
+import { conflictLabels, runCollisionBatch } from '../lib/collide/engine.ts';
 import { generateCandidateBindings } from '../lib/collide/candidates.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,12 +64,12 @@ function builtInCollisionDemos() {
   ];
 }
 
-async function runBuiltInCollisionDemos(asJson) {
+async function runBuiltInCollisionDemos(asJson, mode) {
   const bridge = makeBridge();
   const results = [];
   for (const d of builtInCollisionDemos()) {
     const gen = generateCandidateBindings(d.rule.vars, 20_000);
-    const summary = await runCollisionBatch(d.rule, d.mapping, bridge, gen.bindings, 'both-opposite', { isExhaustive: gen.exhaustive });
+    const summary = await runCollisionBatch(d.rule, d.mapping, bridge, gen.bindings, mode, { isExhaustive: gen.exhaustive });
     const ok = d.expectConflict ? summary.conflictCount >= d.expectMinConflicts : summary.conflictCount === 0;
     results.push({
       id: d.id,
@@ -78,11 +78,17 @@ async function runBuiltInCollisionDemos(asJson) {
       ok,
       evidenceLevel: summary.evidenceLevel,
       testedCount: summary.testedCount,
+      conflictMode: summary.conflictMode,
+      relationCounts: summary.relationCounts,
+      otherDifferences: summary.otherDifferences,
+      differenceCount: summary.differenceCount,
+      oppositeCount: summary.oppositeCount,
       conflictCount: summary.conflictCount,
       sampleCases: summary.cases.slice(0, 3),
     });
     if (!asJson) {
       console.log(`${ok ? '✓' : '✗'} ${d.label}`);
+      console.log(`   ${conflictLabels[mode]}，相反 ${summary.oppositeCount}，草案更确定 ${summary.relationCounts['more-certain']}，草案更不确定 ${summary.relationCounts['less-certain']}`);
       console.log(`   证据等级：${summary.evidenceLevel}｜测试 ${summary.testedCount} 组｜冲突 ${summary.conflictCount} 处`);
       if (summary.cases[0]) {
         const c = summary.cases[0];
@@ -111,7 +117,7 @@ if (cmd === 'list') {
   console.log(spec.quote);
   console.log(`conclusion: ${spec.conclusion}`);
 } else if (cmd === 'collide') {
-  await runBuiltInCollisionDemos(argv.includes('--json'));
+  await runBuiltInCollisionDemos(argv.includes('--json'), argv.includes('--strict-equivalence') ? 'strict-equivalence' : 'both-opposite');
 } else {
-  console.log('用法：node --experimental-strip-types cli/sandbox.mjs list [关键词] | show <modelId> | collide [--json]');
+  console.log('用法：node --experimental-strip-types cli/sandbox.mjs list [关键词] | show <modelId> | collide [--json] [--strict-equivalence]');
 }

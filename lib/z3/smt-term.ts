@@ -133,14 +133,29 @@ export function domainAssertions(vars: readonly Z3VarDecl[]): SmtTerm[] {
   return out;
 }
 
-export function buildZ3SolveRequest(rule: DraftRule, extraAssertions: readonly SmtTerm[], target: 'draft-yes' | 'draft-no'): Z3SolveRequest {
+export const z3Targets = {
+  'draft-any': '不限草案结论',
+  'draft-yes': '草案结论成立',
+  'draft-no': '草案结论不成立',
+  'draft-unknown': '草案结论未确定',
+} as const;
+export type Z3Target = keyof typeof z3Targets;
+
+export function buildZ3SolveRequest(
+  rule: DraftRule, extraAssertions: readonly SmtTerm[], target: Z3Target,
+  bounds?: Record<string, { lo: number; hi: number }>,
+): Z3SolveRequest {
   const vars: Z3VarDecl[] = rule.vars.map((v) =>
     v.type === 'tri'
       ? { name: v.id, sort: 'tri', lo: 0, hi: 2 }
-      : { name: v.id, sort: 'int', lo: 0, hi: 1000 },
+      : { name: v.id, sort: 'int', lo: bounds?.[v.id]?.lo ?? 0, hi: bounds?.[v.id]?.hi ?? 1000 },
   );
-  const goal = cmpT('==', draftConclusionTerm(rule), intT(target === 'draft-yes' ? 2 : 0));
-  return { vars, assertions: [...domainAssertions(vars), goal, ...extraAssertions] };
+  for (const v of vars) {
+    if (!Number.isSafeInteger(v.lo) || !Number.isSafeInteger(v.hi) || v.lo! > v.hi!) throw new Error('数值上下限需要按大小填写安全整数。');
+  }
+  const goal = target === 'draft-any' ? [] : [cmpT('==', draftConclusionTerm(rule),
+    intT(target === 'draft-yes' ? 2 : target === 'draft-unknown' ? 1 : 0))];
+  return { vars, assertions: [...domainAssertions(vars), ...goal, ...extraAssertions] };
 }
 
 export function blockingClause(names: readonly string[], values: Record<string, number>): SmtTerm {

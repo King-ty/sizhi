@@ -87,3 +87,17 @@ test('单线程 Z3 WASM 真实求解 sat/unsat、支持多轮 blocking 且不污
   }
   assert.ok(req.vars.length >= 1);
 });
+
+test('Z3 不限结论时保留 9 组，未确定可单独选取，数值范围不会被旧默认值截断', async () => {
+  const solve = await loadZ3();
+  const rule = { vars: ['x1', 'x2'].map(id => ({ id, type: 'tri' })), when: [{ kind: 'var', name: 'x1' }], unless: [], then: 'established' };
+  const any = await generateZ3Bindings(rule, solve, { target: 'draft-any', count: 12 });
+  assert.equal(any.bindings.length, 9);
+  assert.equal(any.exhausted, true);
+  const unknown = await generateZ3Bindings(rule, solve, { target: 'draft-unknown', count: 12 });
+  assert.equal(unknown.bindings.length, 3);
+  assert.ok(unknown.bindings.every(b => b.x1 === 'undetermined'));
+  const ints = await generateZ3Bindings({ ...rule, vars: [{ id: 'n', type: 'int' }], when: [] },
+    solve, { target: 'draft-any', numericBounds: { n: { lo: 3000, hi: 3000 } }, count: 2 });
+  assert.deepEqual(ints.bindings, [{ n: 3000 }]);
+});
