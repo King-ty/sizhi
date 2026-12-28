@@ -119,7 +119,7 @@ export class DraftWorkspace {
     const { rule, ...rest } = item.snapshot;
     return this.create(makeBackup({ ...rest, rule: { ...rule, title: `${rule.title} · 副本` } }), 'copy');
   }
-  change(id: string, patch: Partial<Pick<WorkspaceSnapshot, 'rule' | 'mapping'>>) {
+  change(id: string, patch: Partial<Pick<WorkspaceSnapshot, 'rule' | 'mapping' | 'targets'>>) {
     const item = this.get(id);
     if (!item || item.state === 'deleting' || id !== this.view.activeId) return;
     const snapshot = makeBackup({ ...item.snapshot, ...patch });

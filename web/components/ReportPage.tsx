@@ -1,10 +1,14 @@
+import { MultiReportPanel } from './MultiReportPanel.tsx';
+import type { MultiReport } from '../../lib/collide/multi-report.ts';
 import { articleOrigin } from '../../lib/collide/report-sources.ts';
 import { triToZh } from '../../lib/ir/print.ts';
 import { relationLabels } from '../../lib/collide/engine.ts';
 import { comparisonLine, countLine, type CollisionReport } from '../../lib/collide/report.ts';
 
+export type WorkbenchReport = CollisionReport | MultiReport;
+
 interface Props {
-  report: CollisionReport | null;
+  report: WorkbenchReport | null;
   markdown: string;
 }
 
@@ -36,6 +40,12 @@ export function ReportPage({ report, markdown }: Props) {
         <p className="muted" data-testid="no-report">还没有生成报告。请先到「对撞工作台」运行一次检查。</p>
       </section>
     );
+  }
+  if (report.format === 'rule-sandbox-multi-report') {
+    return <section className="panel collision-report" data-testid="report-page">
+      <MultiReportPanel key={report.generatedAt} report={report} />
+      <Downloads title={report.rule.title} markdown={markdown} jsonText={JSON.stringify(report)} />
+    </section>;
   }
   const jsonText = JSON.stringify(report, null, 2);
   const article = report.sources?.lockedArticle;
@@ -83,8 +93,15 @@ export function ReportPage({ report, markdown }: Props) {
         {report.failures.map(f => <p key={f.index}>输入 #{f.index} · {f.reason}</p>)}
       </div>
       {report.notes.map((line, i) => <p className="small" key={i}>{line}</p>)}
+      <Downloads title={report.draftTitle} markdown={markdown} jsonText={jsonText} />
+    </section>
+  );
+}
+
+function Downloads({ title, markdown, jsonText }: { title: string; markdown: string; jsonText: string }) {
+  return <>
       <div className="toolbar">
-        <button type="button" className="btn-primary" data-testid="download-md-btn" onClick={() => downloadTextFile(`rule-sandbox-report-${report.draftTitle}.md`, markdown, 'text/markdown;charset=utf-8')}>
+        <button type="button" className="btn-primary" data-testid="download-md-btn" onClick={() => downloadTextFile(`rule-sandbox-report-${title}.md`, markdown, 'text/markdown;charset=utf-8')}>
           下载 Markdown 报告
         </button>
         <button type="button" className="btn" data-testid="download-json-btn" onClick={() => downloadTextFile('rule-sandbox-report.json', jsonText, 'application/json')}>
@@ -95,6 +112,5 @@ export function ReportPage({ report, markdown }: Props) {
       <textarea className="code-area" rows={16} readOnly data-testid="report-md-text" value={markdown} />
       <h3 className="no-print">JSON 数据</h3>
       <textarea className="code-area" rows={10} readOnly data-testid="report-json-text" value={jsonText} />
-    </section>
-  );
+  </>;
 }

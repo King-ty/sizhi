@@ -18,6 +18,7 @@ const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
 const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离线，不调用外部大模型）
 
 用法（建议 node --experimental-strip-types，或 npm run verify:claim --）：
+  sizhi collide <workspace.json> [--strict-equivalence] [--limit 20000]   统一入口，对照草案的单模型、逐模型或组合目标，支持 --stdin 和 --markdown
   selfcheck <bundle.json> [--engine wasm|native] [--text] [--compact]   论据自证核验（默认命令 verify 同义）
   selfcheck <a.json> <b.json> [...] [--compact] [--text]                 同进程顺序核验，逐份返回结果。错误 2 优先于打回 1
   --stdin                                                               从标准输入读取单个论据包，不与文件路径混用

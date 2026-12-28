@@ -72,13 +72,13 @@ export function isConflict(draft: Tri, model: Tri, mode: ConflictMode): boolean 
   return countsAsConflict(comparison(draft, model), mode);
 }
 
-type Failure = Omit<CollisionSummary['failures'][number], 'index'>;
+export type Failure = Omit<CollisionSummary['failures'][number], 'index'>;
 
 export async function evaluateComparison(
   rule: DraftRule, mapping: ModelInputMapping, bridge: ModelBridge, spec: ModelSpec, input: Binding,
+  draftConclusion = evalRule(rule, input).conclusion,
 ): Promise<CollisionCase | Failure> {
   try {
-    const draftConclusion = evalRule(rule, input).conclusion;
     const modelArgs = buildModelArgs(mapping, input);
     const res = await bridge.run(mapping.modelId, modelArgs);
     if (res.status === 'not-in-precompute') return { kind: 'uncovered', reason: '当前预计算资源不覆盖该输入' };
@@ -103,41 +103,48 @@ export function cancelSummary(s: CollisionSummary): CollisionSummary {
     notes: ['已取消，分析未完成。仅保留已执行的结果。', ...s.notes] };
 }
 
-export async function runCollisionBatch(
-  rule: DraftRule,
-  mapping: ModelInputMapping,
-  bridge: ModelBridge,
-  candidates: readonly Binding[] | CandidatePlan,
-  mode: ConflictMode,
-  opts: RunControl & { maxCases?: number; isExhaustive?: boolean; onProgress?: (done: number, total: number) => void } = {},
-): Promise<CollisionSummary> {
+export interface BatchOptions extends RunControl {
+  maxCases?: number;
+  isExhaustive?: boolean;
+  onProgress?: (done: number, total: number) => void;
+}
+
+/** Check the input domain once across all targets, including distinctness of the supplied tuples. */
+export function trackDomain(rule: DraftRule, plannedCount: number, requested?: boolean) {
+  let full = !!requested && rule.vars.every(v => v.type === 'tri') && 3 ** rule.vars.length === plannedCount;
+  const tuples = new Set<number>();
+  let last = -1;
+  function record(index: number, input: Binding) {
+    if (!full || index === last) return;
+    last = index;
+    if (Object.keys(input).length !== rule.vars.length) { full = false; return; }
+    let tuple = 0;
+    for (const v of rule.vars) {
+      const value = input[v.id];
+      if (!isTri(value)) { full = false; return; }
+      tuple = tuple * 3 + (value === 'negated' ? 0 : value === 'undetermined' ? 1 : 2);
+    }
+    if (tuples.has(tuple)) full = false;
+    else tuples.add(tuple);
+  }
+  return { record, exhaustive: () => full && tuples.size === plannedCount };
+}
+
+/** One rollup per comparison. Multi-target execution can stop partway through a scene. */
+export function comparisonLog(rule: DraftRule, mode: ConflictMode, plannedCount: number, opts: BatchOptions,
+  domain = trackDomain(rule, plannedCount, opts.isExhaustive)) {
   if (!Object.hasOwn(conflictLabels, mode)) throw new Error('请选择有效的比较口径。');
-  const spec = await bridge.getModelSpec(mapping.modelId);
-  const issue = mappingIssue(rule, mapping, spec);
-  if (issue) throw new Error(issue);
-  const inputs = 'plannedCount' in candidates ? candidates : uniqueCandidates(candidates);
-  const plannedCount = 'plannedCount' in inputs ? inputs.plannedCount : inputs.length;
   const maxCases = opts.maxCases ?? 200;
   const failures: CollisionSummary['failures'] = [];
   let validCount = 0, unknownCount = 0, extractionFailureCount = 0, executionFailureCount = 0;
-  let startedCount = 0, completedCount = 0, conflictCount = 0, uncoveredCount = 0;
+  let completedCount = 0, conflictCount = 0, uncoveredCount = 0;
   const cases: CollisionCase[] = [];
   const otherDifferences: CollisionCase[] = [];
   const relationCounts: Record<Relation, number> = {
     'same': 0, 'draft-yes-model-no': 0, 'draft-no-model-yes': 0, 'more-certain': 0, 'less-certain': 0,
   };
-  // A caller's request to exhaust a domain is not evidence that the domain was exhausted.
-  let fullDomain = !!opts.isExhaustive && rule.vars.every(v => v.type === 'tri') && 3 ** rule.vars.length === plannedCount;
-  const iterator = inputs[Symbol.iterator]();
-  while (startedCount < plannedCount && !opts.shouldCancel?.()) {
-    if (opts.yieldControl && startedCount % 64 === 0) await opts.yieldControl();
-    if (opts.shouldCancel?.()) break;
-    const next = iterator.next();
-    if (next.done) break;
-    const index = startedCount++;
-    const input = next.value;
-    if (fullDomain && (Object.keys(input).length !== rule.vars.length || !rule.vars.every(v => isTri(input[v.id])))) fullDomain = false;
-    const c = await evaluateComparison(rule, mapping, bridge, spec, input);
+  function add(index: number, input: Binding, c: CollisionCase | Failure) {
+    domain.record(index, input);
     if ('kind' in c) {
       if (c.kind === 'extraction') extractionFailureCount++;
       else if (c.kind === 'execution') executionFailureCount++;
@@ -155,27 +162,60 @@ export async function runCollisionBatch(
       }
     }
     completedCount++;
-    opts.onProgress?.(completedCount, plannedCount);
   }
-  const complete = validCount > 0 && validCount === plannedCount;
-  const exhaustive = fullDomain && complete;
-  const evidenceLevel = conflictCount > 0 ? 'counterexample-confirmed'
-    : !validCount ? 'no-valid-comparison' : !complete ? 'incomplete' : exhaustive ? 'exhaustive' : 'no-conflict-found';
-  const notes: string[] = [];
-  if (!complete) notes.push('存在未完成的比较，不能给出全域无冲突结论。');
-  if (failures.length) notes.push('错误示例最多列出 20 项，编号按独立输入顺序从零开始。');
-  if (conflictCount > cases.length) notes.push(`已确认 ${conflictCount} 组冲突，仅列出前 ${cases.length} 组。`);
-  const oppositeCount = relationCounts['draft-yes-model-no'] + relationCounts['draft-no-model-yes'];
-  const differenceCount = validCount - relationCounts.same;
-  if (differenceCount > conflictCount + otherDifferences.length) {
-    notes.push(`其他差异按类别最多各列 ${maxCases} 组，统计包含所有有效比较。`);
+  function summaryFor(cancelled: boolean): CollisionSummary {
+    const startedCount = completedCount;
+    const complete = validCount > 0 && validCount === plannedCount;
+    const exhaustive = domain.exhaustive() && complete;
+    const evidenceLevel = conflictCount > 0 ? 'counterexample-confirmed'
+      : !validCount ? 'no-valid-comparison' : !complete ? 'incomplete' : exhaustive ? 'exhaustive' : 'no-conflict-found';
+    const notes: string[] = [];
+    if (!complete) notes.push('存在未完成的比较，不能给出全域无冲突结论。');
+    if (failures.length) notes.push('错误示例最多列出 20 项，编号按独立输入顺序从零开始。');
+    if (conflictCount > cases.length) notes.push(`已确认 ${conflictCount} 组冲突，仅列出前 ${cases.length} 组。`);
+    const oppositeCount = relationCounts['draft-yes-model-no'] + relationCounts['draft-no-model-yes'];
+    const differenceCount = validCount - relationCounts.same;
+    if (differenceCount > conflictCount + otherDifferences.length) {
+      notes.push(`其他差异按类别最多各列 ${maxCases} 组，统计包含所有有效比较。`);
+    }
+    if (!exhaustive && mode === 'strict-equivalence') notes.push('未穷举有效全域，不能由本轮结果推出三值等价。');
+    const summary: CollisionSummary = { conflictMode: mode, relationCounts, oppositeCount, differenceCount, otherDifferences,
+      evidenceLevel, exhaustive, testedCount: completedCount, validCount, unknownCount,
+      plannedCount, startedCount, completedCount, notRunCount: plannedCount - startedCount, executionFailureCount,
+      extractionFailureCount, failures, conflictCount, uncoveredCount, cases, notes, cancelled: false };
+    return cancelled ? cancelSummary(summary) : summary;
   }
-  if (!exhaustive && mode === 'strict-equivalence') notes.push('未穷举有效全域，不能由本轮结果推出三值等价。');
-  const summary: CollisionSummary = { conflictMode: mode, relationCounts, oppositeCount, differenceCount, otherDifferences,
-    evidenceLevel, exhaustive, testedCount: completedCount, validCount, unknownCount,
-    plannedCount, startedCount, completedCount, notRunCount: plannedCount - startedCount, executionFailureCount,
-    extractionFailureCount, failures, conflictCount, uncoveredCount, cases, notes, cancelled: false };
-  return opts.shouldCancel?.() ? cancelSummary(summary) : summary;
+  return { add, summaryFor };
+}
+
+export async function runCollisionBatch(
+  rule: DraftRule,
+  mapping: ModelInputMapping,
+  bridge: ModelBridge,
+  candidates: readonly Binding[] | CandidatePlan,
+  mode: ConflictMode,
+  opts: BatchOptions = {},
+): Promise<CollisionSummary> {
+  if (!Object.hasOwn(conflictLabels, mode)) throw new Error('请选择有效的比较口径。');
+  const spec = await bridge.getModelSpec(mapping.modelId);
+  const issue = mappingIssue(rule, mapping, spec);
+  if (issue) throw new Error(issue);
+  const inputs = 'plannedCount' in candidates ? candidates : uniqueCandidates(candidates);
+  const plannedCount = 'plannedCount' in inputs ? inputs.plannedCount : inputs.length;
+  const log = comparisonLog(rule, mode, plannedCount, opts);
+  let startedCount = 0;
+  const iterator = inputs[Symbol.iterator]();
+  while (startedCount < plannedCount && !opts.shouldCancel?.()) {
+    if (opts.yieldControl && startedCount % 64 === 0) await opts.yieldControl();
+    if (opts.shouldCancel?.()) break;
+    const next = iterator.next();
+    if (next.done) break;
+    const input = next.value;
+    const c = await evaluateComparison(rule, mapping, bridge, spec, input);
+    log.add(startedCount++, input, c);
+    opts.onProgress?.(startedCount, plannedCount);
+  }
+  return log.summaryFor(!!opts.shouldCancel?.());
 }
 
 export function generateTriCartesian(vars: readonly VarDecl[], maxCombos = 20_000) {

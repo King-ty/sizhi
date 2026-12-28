@@ -111,7 +111,7 @@ export function App() {
         {tab !== 'home' && tab !== 'start' && tab !== 'workbench' && (
           <TaskView key={tab} name={tab} active requested={null} onUseModel={handleUseModel} query={query} builder={builder} />
         )}
-        {opened && <TaskView name="workbench" active={tab === 'workbench'} requested={requested} onUseModel={handleUseModel} />}
+        {opened && <TaskView name="workbench" builder={builder} active={tab === 'workbench'} requested={requested} onUseModel={handleUseModel} />}
       </main>
       <footer className="footer">
         司直 Sizhi · MITNC-1.1（署名 King-ty） · 结果适用于给定模型和输入。事实与法律适用仍需人工核对。

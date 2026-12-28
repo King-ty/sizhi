@@ -1,3 +1,10 @@
+import { runTargetSet } from '../../lib/collide/multi.ts';
+import { multiHeadline, multiReport, renderMultiReport } from '../../lib/collide/multi-report.ts';
+import type { TargetSet } from '../../lib/collide/target-set.ts';
+import type { LogicEvalFn } from '../../lib/bridge/logic-eval.ts';
+import { draftIssue } from '../../lib/ir/validate.ts';
+import type { BuilderSession } from '../useBuilderGraph.ts';
+import { TargetSetEditor } from './TargetSetEditor.tsx';
 import { RuleBranches } from './RuleBranches.tsx';
 import { ModelSelect, useModelPicker } from './ModelPicker.tsx';
 import { modelTarget, targetIssue, type ModelTarget } from '../../lib/collide/model-target.ts';
@@ -17,7 +24,7 @@ import { mappingIssue } from '../../lib/collide/mapping.ts';
 import { conflictLabels, relationLabels, cancelSummary, evaluateComparison, runCollisionBatch, type CollisionSummary, type ConflictMode } from '../../lib/collide/engine.ts';
 import { planRuleBindings, type CandidatePlan } from '../../lib/collide/candidates.ts';
 import { simplifyConfirmed } from '../../lib/collide/minimize.ts';
-import { buildReport, comparisonLine, countLine, renderMarkdownReport, type CollisionReport } from '../../lib/collide/report.ts';
+import { buildReport, comparisonLine, countLine, renderMarkdownReport } from '../../lib/collide/report.ts';
 import { z3Targets, type Z3Target } from '../../lib/z3/smt-term.ts';
 import { generateZ3Bindings } from '../../lib/z3/generate.ts';
 import type { Z3WorkerClient } from '../../lib/z3/client.ts';
@@ -26,10 +33,15 @@ import type { WorkspaceSnapshot } from '../state.ts';
 import { ParamMappingRow } from './ParamMappingRow.tsx';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 import { ConditionEditor } from './ConditionEditor.tsx';
-import { downloadTextFile } from './ReportPage.tsx';
+import { downloadTextFile, type WorkbenchReport } from './ReportPage.tsx';
 
 interface Props {
   draftId: string;
+  builder?: BuilderSession;
+  logicEval: LogicEvalFn;
+  targets?: TargetSet;
+  setTargets: (next: TargetSet) => void;
+  migrateTargets: (next: TargetSet) => void;
   target?: ModelTarget;
   onMigrate: (target: ModelTarget, mapping: ModelInputMapping) => void;
   bridge: ModelBridge;
@@ -43,7 +55,7 @@ interface Props {
   forkDraft: (draft: DraftRule) => void;
   mapping: ModelInputMapping | null;
   setMapping: (m: ModelInputMapping) => void;
-  onReport: (r: CollisionReport | null, markdown: string) => void;
+  onReport: (r: WorkbenchReport | null, markdown: string) => void;
   z3ClientRef: { current: Z3WorkerClient | null };
   z3InitRef: { current: boolean };
 }
@@ -65,7 +77,9 @@ export function WorkbenchPage(props: Props) {
   const checked = !switchingTo && check?.id === selectedModelId && check.attempt === attempt ? check : undefined;
   const review = checked?.problem ?? (checked?.actual ? targetIssue(props.target, checked.actual, mapping) : null);
   const spec = review ? null : checked?.loaded ?? null;
-  const issue = spec && mapping ? mappingIssue(draft, mapping, spec) : '请先核对模型并完成映射。';
+  const multi = props.targets && props.targets.mode !== 'single' ? props.targets : undefined;
+  const issue = multi ? draftIssue(draft) || (multi.mode === 'combined' && !multi.formula ? '组合关系尚未选择。' : null)
+    : spec && mapping ? mappingIssue(draft, mapping, spec) : '请先核对模型并完成映射。';
   const [runMode, setRunMode] = useState<'exhaustive' | 'sample' | 'z3'>('exhaustive');
   const [conflictMode, setConflictMode] = useState<ConflictMode>('both-opposite');
   const [z3Target, setZ3Target] = useState<Z3Target>('draft-any');
@@ -91,7 +105,7 @@ export function WorkbenchPage(props: Props) {
     setProgress('尚未运行');
     setZ3UsedLast(false);
     return () => cancelRef.current?.abort();
-  }, [props.draftId, checked, beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
+  }, [props.draftId, props.targets, checked, beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
 
   useEffect(() => {
     let cancelled = false;
@@ -136,7 +150,7 @@ export function WorkbenchPage(props: Props) {
     const current = beginRun();
     setSummary(null);
     onReport(null, '');
-    if (!mapping || !spec || issue) {
+    if (issue || (!multi && (!mapping || !spec))) {
       setRunError(issue || '请先选择模型并完成映射');
       return;
     }
@@ -152,7 +166,7 @@ export function WorkbenchPage(props: Props) {
     try {
       const upstreamCommit = await bridge.getUpstreamCommit?.().catch(() => 'unknown') ?? 'unknown';
       if (!current()) return;
-      const article = articleForReport(spec, upstreamCommit, controller.signal);
+      const article = spec && !multi ? articleForReport(spec, upstreamCommit, controller.signal) : null;
       let candidates: CandidatePlan | Binding[] = [];
       let isExhaustive = false;
       let methodLabel = '';
@@ -201,14 +215,26 @@ export function WorkbenchPage(props: Props) {
       const planned = Array.isArray(candidates) ? candidates.length : candidates.plannedCount;
       setProgress(`开始对撞 0 / ${planned}…`);
       setProgressRatio({ done: 0, total: Math.max(1, planned) });
-      const rawSummary = await runCollisionBatch(draft, mapping, bridge, candidates, conflictMode, {
+      const options = {
         isExhaustive, maxCases: 200, shouldCancel, yieldControl,
-        onProgress: (done, total) => {
+        onProgress: (done: number, total: number) => {
           if (shouldCancel() || (done % 64 !== 0 && done !== total)) return;
           setProgress(`已运行 ${done} / ${total}`);
           setProgressRatio({ done, total: Math.max(1, total) });
         },
-      });
+      };
+      if (multi) {
+        const result = await runTargetSet(draft, multi, bridge, props.logicEval, candidates, conflictMode, {
+          ...options, simplify: true, article: (model, commit) => articleForReport(model, commit, controller.signal),
+        });
+        if (!current()) return;
+        const report = multiReport(result, methodLabel, z3Used);
+        props.onReport(report, renderMultiReport(report));
+        setProgress(multiHeadline(report));
+        return;
+      }
+      if (!mapping || !spec || !article) throw new Error('请核对模型与参数映射。');
+      const rawSummary = await runCollisionBatch(draft, mapping, bridge, candidates, conflictMode, options);
 
       if (!current()) return;
       if (!shouldCancel() && rawSummary.cases.length) setProgress('正在复核简化的反例…');
@@ -260,6 +286,7 @@ export function WorkbenchPage(props: Props) {
   const currentSnapshot: WorkspaceSnapshot = makeBackup({
     selectedModelId,
     target: props.target,
+    targets: props.targets,
     engine,
     rule: draft,
     mapping,
@@ -283,48 +310,70 @@ export function WorkbenchPage(props: Props) {
       <div className="page-grid">
         <section className="panel">
           <h2>1. 上游模型与法源原文</h2>
-          <div className="toolbar">
-            <ModelSelect picker={picker} kind="workbench" selected={switchingTo || selectedModelId} onSelect={props.onSelectModel} />
+          <div className="toolbar wrap">
+            <label>对照方式
+              <select value={props.targets?.mode ?? 'single'} data-testid="target-mode"
+                onChange={e => {
+                  const mode = e.target.value as TargetSet['mode'];
+                  if (props.targets) props.setTargets({ ...props.targets, mode });
+                  else if (checked?.actual && mapping) props.setTargets({ version: 1, mode, models: [
+                    { id: 'm1', target: checked.actual, mapping: structuredClone(mapping) },
+                  ] });
+                }}>
+                <option value="single">单模型</option>
+                <option value="separate" disabled={!props.targets && (!spec || !mapping)}>逐模型对撞</option>
+                <option value="combined" disabled={!props.targets && (!spec || !mapping)}>整体组合对撞</option>
+              </select>
+            </label>
+          </div>
+          {multi ? <>
+            <TargetSetEditor key={props.draftId} draft={draft} bridge={bridge} builder={props.builder}
+              targets={multi} change={props.setTargets} migrate={props.migrateTargets} />
+            {issue && <p className="error-text" role="alert">{issue}</p>}
+          </> : <>
+            <div className="toolbar">
+              <ModelSelect picker={picker} kind="workbench" selected={switchingTo || selectedModelId} onSelect={props.onSelectModel} />
+              {spec && (
+                <button type="button" className="btn" data-testid="regen-starter-btn" onClick={() => props.onSelectModel(spec.id)}>
+                  另建此模型的示例草案
+                </button>
+              )}
+            </div>
+            {review && <TargetReview key={props.draftId} bridge={bridge} selectedId={selectedModelId}
+              saved={props.target} mapping={mapping} reason={review} onConfirm={props.onMigrate} retry={() => setAttempt(n => n + 1)} />}
             {spec && (
-              <button type="button" className="btn" data-testid="regen-starter-btn" onClick={() => props.onSelectModel(spec.id)}>
-                另建此模型的示例草案
-              </button>
+              <>
+                <div className="row-between">
+                  <span className="mono small">{spec.id}</span>
+                  <span className={spec.sourceStatus === 'verified' ? 'tag tag-ok' : 'tag tag-warn'} data-testid="workbench-quote-status">
+                    {spec.sourceStatus === 'verified' ? '构建时引文与声明出处一致' : spec.quoteVerbatim ? '引文逐字 · 该版该条原文尚未核实' : '模型说明，未标为逐字引文'}
+                  </span>
+                </div>
+                <p className="small">模型声明《{spec.lawTitle || spec.lawId}》{spec.edition} 第 {spec.article} 条。报告会单独核对锁定原文。</p>
+                <blockquote className="law-quote" id="workbench-law-quote" data-testid="workbench-model-quote">{spec.quote}</blockquote>
+                <details>
+                  <summary>作者结论口径与外部事实说明</summary>
+                  <p>{spec.conclusion}</p>
+                  {spec.externalFacts && <p className="muted">外部事实：{spec.externalFacts}</p>}
+                  <p className="muted">预计算方式：{spec.precomputeMode === 'exhaustive' ? '全域穷举表' : '边界样本表'}；当前引擎：{engine === 'wasm' ? 'WASM 现场直调' : '预计算表'}</p>
+                </details>
+              </>
             )}
-          </div>
-          {review && <TargetReview key={props.draftId} bridge={bridge} selectedId={selectedModelId}
-            saved={props.target} mapping={mapping} reason={review} onConfirm={props.onMigrate} retry={() => setAttempt(n => n + 1)} />}
-          {spec && (
-            <>
-              <div className="row-between">
-                <span className="mono small">{spec.id}</span>
-                <span className={spec.sourceStatus === 'verified' ? 'tag tag-ok' : 'tag tag-warn'} data-testid="workbench-quote-status">
-                  {spec.sourceStatus === 'verified' ? '构建时引文与声明出处一致' : spec.quoteVerbatim ? '引文逐字 · 该版该条原文尚未核实' : '模型说明，未标为逐字引文'}
-                </span>
-              </div>
-              <p className="small">模型声明《{spec.lawTitle || spec.lawId}》{spec.edition} 第 {spec.article} 条。报告会单独核对锁定原文。</p>
-              <blockquote className="law-quote" id="workbench-law-quote" data-testid="workbench-model-quote">{spec.quote}</blockquote>
-              <details>
-                <summary>作者结论口径与外部事实说明</summary>
-                <p>{spec.conclusion}</p>
-                {spec.externalFacts && <p className="muted">外部事实：{spec.externalFacts}</p>}
-                <p className="muted">预计算方式：{spec.precomputeMode === 'exhaustive' ? '全域穷举表' : '边界样本表'}；当前引擎：{engine === 'wasm' ? 'WASM 现场直调' : '预计算表'}</p>
-              </details>
-            </>
-          )}
 
-          <h3>2. 变量映射（草案变量 ↔ 模型参数）</h3>
-          <p className="muted small">参数框旁的口径对应上方作者说明；数值可设 ×系数（如元→分填 100）。</p>
-          <div data-testid="mapping-list">
-            {spec && mapping && spec.params.map((p) => (
-              <div key={p.index}>
-                <ParamMappingRow param={p} pending={!mapping.bindings.some(b => b.argIndex === p.index)} binding={updateParamBindingFor(p.index)} draftVars={draft.vars} onChange={(next) => updateMappingBinding(p.index, next)} />
-                <div className="muted small param-hint">提示：{spec.conclusion.slice(0, 90)}…</div>
-              </div>
-            ))}
-          </div>
-          {mapping && spec && <ResultConversionEditor result={spec.result} vars={draft.vars} value={mapping.resultExtract}
-            onChange={resultExtract => setMapping({ ...mapping, resultExtract })} />}
-          {issue && spec && <p className="error-text" role="alert" data-testid="mapping-issue">{issue}</p>}
+            <h3>2. 变量映射（草案变量 ↔ 模型参数）</h3>
+            <p className="muted small">参数框旁的口径对应上方作者说明；数值可设 ×系数（如元→分填 100）。</p>
+            <div data-testid="mapping-list">
+              {spec && mapping && spec.params.map((p) => (
+                <div key={p.index}>
+                  <ParamMappingRow param={p} pending={!mapping.bindings.some(b => b.argIndex === p.index)} binding={updateParamBindingFor(p.index)} draftVars={draft.vars} onChange={(next) => updateMappingBinding(p.index, next)} />
+                  <div className="muted small param-hint">提示：{spec.conclusion.slice(0, 90)}…</div>
+                </div>
+              ))}
+            </div>
+            {mapping && spec && <ResultConversionEditor result={spec.result} vars={draft.vars} value={mapping.resultExtract}
+              onChange={resultExtract => setMapping({ ...mapping, resultExtract })} />}
+            {issue && spec && <p className="error-text" role="alert" data-testid="mapping-issue">{issue}</p>}
+          </>}
         </section>
 
         <section className="panel">
@@ -395,7 +444,7 @@ export function WorkbenchPage(props: Props) {
           {progressRatio && <progress data-testid="run-progress-bar" value={progressRatio.done} max={progressRatio.total} style={{ width: '100%' }} />}
           {runError && <div className="error-text" data-testid="run-error">{runError}</div>}
 
-          {spec && <ManualDirectPanel key={props.draftId + spec.id} spec={spec} bridge={bridge} engine={engine} />}
+          {!multi && spec && <ManualDirectPanel key={props.draftId + spec.id} spec={spec} bridge={bridge} engine={engine} />}
         </section>
       </div>
 
@@ -468,7 +517,7 @@ export function WorkbenchPage(props: Props) {
 
       <section className="panel" data-testid="backup-panel">
         <h2>草稿备份与恢复</h2>
-        <p className="muted small">本机自动保存状态见工作区。备份仅包含当前草案，JSON 未加密，导入时另建一份。</p>
+        <p className="muted small">本机自动保存状态见工作区。备份包含当前草案、目标与映射，JSON 未加密。导入备份或多模型报告时另建一份，只恢复输入，结论需重新运行。</p>
         <div className="toolbar">
           <button type="button" className="btn" data-testid="export-backup-btn" onClick={() => downloadTextFile('rule-sandbox-backup.json', backupJsonText, 'application/json')}>下载备份 JSON</button>
         </div>
