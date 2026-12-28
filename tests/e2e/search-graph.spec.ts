@@ -1,0 +1,85 @@
+import { test, expect } from '@playwright/test';
+
+const GAPS_SEED_MODEL = 'CnLaw.Semantics.FirstHireDoubleWage.firstHireRule';
+
+test.describe('双引擎全文检索与内存图关系查漏（本地真实分包）', () => {
+  test('默认 scan 全文检索「哺乳」命中法条/模型，原 lib-search 仍兼容，模型卡片可载入表单试算', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await page.getByTestId('nav-library').click();
+
+    await page.getByTestId('ft-search-input').fill('哺乳');
+    await page.getByTestId('ft-search-btn').click();
+
+    await expect(page.getByTestId('ft-search-results')).toBeVisible();
+    await expect(page.getByTestId('ft-search-engine-badge')).toHaveText('引擎：原文精确扫描');
+    await expect(page.locator('[data-testid="ft-article-item"]').first()).toBeVisible();
+    expect(await page.locator('[data-testid="ft-article-item"]', { hasText: '哺乳' }).count()).toBeGreaterThan(0);
+    await expect(page.getByTestId('ft-search-fallback-notice')).toHaveCount(0);
+
+    const firstModelCard = page.locator('[data-testid="ft-model-item"]').first();
+    await expect(firstModelCard).toBeVisible();
+    const modelId = await firstModelCard.getAttribute('data-model-id');
+    expect(modelId).toBeTruthy();
+    await firstModelCard.getByTestId('ft-load-model-btn').click();
+    await expect(page.getByTestId('lib-model-id')).toHaveText(modelId!);
+
+    // Original lib-search + lib-model-item unchanged
+    await page.getByTestId('lib-search').fill('art42GeneralTimeLimit');
+    await expect(page.locator('[data-testid="lib-model-item"]').first()).toBeVisible();
+  });
+
+  test('中文条号归一化：「第42条」命中第四十二条正文，组合词精确命中行政许可法第42条', async ({ page }) => {
+    await page.goto('/#library');
+    await page.getByTestId('ft-search-input').fill('第42条');
+    await page.getByTestId('ft-search-btn').click();
+    await expect(page.locator('[data-testid="ft-article-item"]').first()).toBeVisible();
+    const allTexts = await page.locator('[data-testid="ft-article-item"]').allInnerTexts();
+    expect(allTexts.some((t) => t.includes('42') || t.includes('第四十二'))).toBeTruthy();
+
+    await page.getByTestId('ft-search-input').fill('第42条 行政许可');
+    await page.getByTestId('ft-search-btn').click();
+    await expect(page.locator('[data-testid="ft-article-item"]', { hasText: '行政许可' }).first()).toBeVisible();
+    const licensingTexts = await page.locator('[data-testid="ft-article-item"]').allInnerTexts();
+    expect(licensingTexts.some((t) => t.includes('行政许可') && (t.includes('42') || t.includes('第四十二')))).toBeTruthy();
+  });
+
+  test('关联查漏：默认非严格仅提示 strictOk=null，开启 strict 后显示严格判定与未覆盖缺口/候选模型', async ({ page }) => {
+    await page.goto('/#library');
+    await page.getByTestId('gaps-model-input').fill(GAPS_SEED_MODEL);
+    await expect(page.getByTestId('gaps-strict-checkbox')).not.toBeChecked();
+    await page.getByTestId('run-gaps-btn').click();
+
+    await expect(page.getByTestId('gaps-status')).toContainText('仅作关联缺漏提示（未启用严格判定）');
+    await expect(page.locator('[data-testid="gap-item"]').first()).toBeVisible();
+    expect(await page.locator('[data-testid="gap-candidate"]').count()).toBeGreaterThan(0);
+
+    await page.getByTestId('gaps-strict-checkbox').check();
+    await page.getByTestId('run-gaps-btn').click();
+    await expect(page.getByTestId('gaps-status')).toContainText('严格模式（strict=true）：strictOk = false');
+  });
+
+  test('网页一键安装启用 SQLite FTS5：按钮初始化就绪后用 sqlite-fts5 搜出结果', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.goto('/#library');
+    await page.getByTestId('ft-search-engine').selectOption('sqlite-fts5');
+    await expect(page.getByTestId('sqlite-install-panel')).toBeVisible();
+    await page.getByTestId('install-sqlite-btn').click();
+    await expect(page.getByTestId('sqlite-engine-status')).toContainText('SQLite FTS5 引擎已就绪（已缓存）', { timeout: 60_000 });
+    await expect(page.getByTestId('sqlite-engine-error')).toHaveCount(0);
+
+    await page.getByTestId('ft-search-input').fill('哺乳');
+    await page.getByTestId('ft-search-btn').click();
+    await expect(page.getByTestId('ft-search-engine-badge')).toHaveText('引擎：SQLite FTS5');
+    expect(await page.locator('[data-testid="ft-article-item"]').count() + await page.locator('[data-testid="ft-model-item"]').count()).toBeGreaterThan(0);
+  });
+
+  test('旧站点未发布原文检索包时：scan 自动回退基础模型名检索并展示提示、不白屏', async ({ page }) => {
+    await page.route('**/model-data/search-packs/**', (route) => route.abort());
+    await page.goto('/#library');
+    await page.getByTestId('ft-search-input').fill('art42GeneralTimeLimit');
+    await page.getByTestId('ft-search-btn').click();
+    await expect(page.getByTestId('ft-search-fallback-notice')).toBeVisible();
+    await expect(page.locator('[data-testid="ft-model-item"]').first()).toBeVisible();
+  });
+});

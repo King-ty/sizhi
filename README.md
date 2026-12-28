@@ -125,7 +125,7 @@ npm run verify:exe       # 打包后单文件二进制端到端验收
 - **编译层**：`build:models` 生成原生桥接可执行与模型/语料数据（`BridgeMeta.lean` 只做元数据提取与包装生成；`BridgeRuntime.lean` 含纯 Lean 参数编解码与 K3 求值器）；`build:wasm` 把可算模型编成多个懒加载 `.wasm` 分包（首包为 `bridge_models.wasm`，其余 `bridge_models_pN.wasm`），每个分包导出 `bridge_call_c`（跑模型）与 `logic_eval_c`（跑 Lean 公式求值）；`build:z3-wasm` 编 Z3 WASM。
 - **网页打包层**：`npm run build`（Vite）只把 `public/` 拷贝进 `dist-web/` 并打包前端代码，不编译 `.wasm`。
 - **分层与运行时层**（L4 宿主 → L3 用例 → L2 纯函数端口 → L1 适配 → L0 Lean/WASM）：
-  - `lib/`（L2/L3 纯函数核心）零 `node:*`、零浏览器 DOM 全局、零 `web/` 与 `adapters/` 反向依赖：`lib/bridge/` 定义 `ModelBridge`、`ResourceSource` 端口与 `IndexModelBridge`（只读 `models-index.json` + 按需读对应 `spec-pack`），`lib/selfcheck/` 为自证内核（报告新增只读 `reproducibility` 与 `reportHash` 复现指纹字段，由纯 TS 同步 SHA-256 `lib/selfcheck/sha256.ts` 计算；不证明法律解释本身正确），`lib/logic-builder/` 为搭建器纯函数图转 AST 模块，`lib/app/usecases.ts` 为 L3 共享用例编排。
+  - `lib/`（L2/L3 纯函数核心）零 `node:*`、零浏览器 DOM 全局、零 `web/` 与 `adapters/` 反向依赖（含 `lib/search/` 双引擎检索纯函数与 `lib/graph/` 图分桶编解码与查漏纯函数）：`lib/bridge/` 定义 `ModelBridge`、`ResourceSource` 端口与 `IndexModelBridge`（只读 `models-index.json` + 按需读对应 `spec-pack`），`lib/selfcheck/` 为自证内核（报告新增只读 `reproducibility` 与 `reportHash` 复现指纹字段，由纯 TS 同步 SHA-256 `lib/selfcheck/sha256.ts` 计算；不证明法律解释本身正确），`lib/logic-builder/` 为搭建器纯函数图转 AST 模块，`lib/app/usecases.ts` 为 L3 共享用例编排。
   - `adapters/`（L1 适配层）实现 `ResourceSource`（`LocalFsSource`、`CachedHttpSource`（SHA-256 校验、原子写磁盘缓存、`--offline`）、`FetchResourceSource`、纯内存哈希校验源 `HashVerifyingMemorySource`），并提供跨端共享的 **`WasmModelBridge`**（通过 `ResourceSource` 取 `.wasm` 字节实例化模型分包，LRU 上限统一 8，`logicEval` 走包 0 的 `logic_eval_c`）与共享语料解析器。Node 专属实现放 `adapters/node-*.ts`。
   - 宿主薄适配：`web/wasm-loader.ts` 与 `cli/node-runtime.mjs` 只负责组装 `ResourceSource` 与加载环境对应的 glue 工厂（网页动态 URL `import()`；源码 Node 从本地/缓存路径加载；打包单文件通过构建期静态 `glueRegistry` 内嵌全部 84 个 glue 工厂，无需外部 `.mjs`）。因此网页、CLI、MCP、`serve` 与打包二进制运行同一套 `.wasm` 分包，均不需要安装 Lean。
 
@@ -144,4 +144,16 @@ npm run verify:claim -- selfcheck <bundle.json> --text      # 直接打印编译
 cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 ```
 
-MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。仅 4 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。
+全文检索、关系图查漏与可选 SQLite FTS5 引擎一键安装（详细设计与口径见 [`docs/search-and-graph.md`](docs/search-and-graph.md)）：
+
+```sh
+./sizhi search 哺乳 --limit 5                    # 默认 scan 原文精确扫描（支持中文条号归一化、--json、--scope、--law-title）
+./sizhi gaps --model <modelId> --json           # 关系图查漏：默认 strict=false 仅提示（strictOk=null）
+./sizhi gaps --model <modelId> --strict         # 严格模式：仅未覆盖的已映射 supporting 计严格缺口（strictOk=false 退 1）
+./sizhi search-engine status                   # 查看默认 scan 包与可选 SQLite FTS5 引擎状态
+./sizhi search-engine install sqlite --dry-run  # 预览在线一键安装计划；确认后加 --yes 执行（交互终端可直接确认）
+./sizhi search-engine install sqlite --from-file release-dist/sizhi-sqlite-search-pack.tar.gz --yes  # 离线包一键导入（免手动解压/复制）
+./sizhi search-engine remove sqlite --yes       # 卸载已安装 SQLite 索引（保留目录内其他文件）
+```
+
+MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。共 6 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）、`legal_search`（全文检索，默认 `scan`，可选 `sqlite-fts5`）、`legal_check_gaps`（关系图查漏，默认 `strict: false` 时 `strictOk` 为 `null`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。

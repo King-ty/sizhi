@@ -17,6 +17,8 @@ import { buildCorpusRegistry } from './build-corpus-packs.mjs';
 import { loadUpstreamLawRegistries, resolveLawTitlesOrThrow, quoteVerbatimCorpusCandidates } from './law-source-titles.mjs';
 import { exportRuntimeModelData, stripFactHintDeep, SPEC_PACK_SIZE } from './runtime-model-export.mjs';
 import { writeResourceHashes } from './runtime-hashes.mjs';
+import { buildSearchTextPacks, buildSqliteFts5Packs, buildModelTextRows, collectCorpusArticleRows } from './build-search-packs.mjs';
+import { buildLawGraphPacks } from './build-law-graph.mjs';
 
 export { SPEC_PACK_SIZE, exportRuntimeModelData };
 import { generateInputCombinations, generateSchemaSamples, cartesian, domainForParam } from './schema-samples.mjs';
@@ -832,8 +834,16 @@ export async function buildModelData(opts = {}) {
     files: corpusFiles,
   }), 'utf8');
 
-  buildCorpusRegistry(subRoot, cfg, outDir);
-  writeResourceHashes(path.join(ROOT, 'public'));
+  const corpusRegistry = buildCorpusRegistry(subRoot, cfg, outDir);
+  const publicDir = path.join(ROOT, 'public');
+  const articleRows = collectCorpusArticleRows(publicDir, corpusRegistry);
+  const modelTextRows = buildModelTextRows(cleanCatalogModels);
+  const textPackInfo = buildSearchTextPacks({ publicDir, upstreamCommit: cfg.commit, articleRows, modelRows: modelTextRows });
+  console.log(`[search-packs] 原文扫描包完成：法条 ${(textPackInfo.articles.gzipBytes / 1024 / 1024).toFixed(2)} MB gz（${textPackInfo.articles.count} 条），模型说明 ${(textPackInfo.models.gzipBytes / 1024 / 1024).toFixed(2)} MB gz（${textPackInfo.models.count} 条）`);
+  const ftsInfo = await buildSqliteFts5Packs({ publicDir, upstreamCommit: cfg.commit, articleRows, modelRows: modelTextRows });
+  console.log(`[search-packs] SQLite FTS5 可选索引包完成：法条 ${(ftsInfo.index.articles.gzipBytes / 1024 / 1024).toFixed(2)} MB gz，模型 ${(ftsInfo.index.models.gzipBytes / 1024 / 1024).toFixed(2)} MB gz，sqlite3.wasm ${(ftsInfo.index.sqliteWasm.bytes / 1024 / 1024).toFixed(2)} MB`);
+  buildLawGraphPacks({ publicDir, subRoot, upstreamCommit: cfg.commit, models: cleanCatalogModels, corpusRegistry, registries: lawRegistries, overrideTitles: cfg.lawTitles || {} });
+  writeResourceHashes(publicDir);
 
   fs.writeFileSync(path.join(cacheDir, 'supported-models.json'), JSON.stringify(supportedModels, null, 2), 'utf8');
   const report = {

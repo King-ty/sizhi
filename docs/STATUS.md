@@ -15,7 +15,10 @@
   - `models-index.json`：精简检索索引，实测约 **6.52MB**（≤8MB 硬门禁，24,503 条记录）；
   - `spec-packs/`：**123 个**参数说明分包，按需懒加载，含完整 `params`/`result` 与模型级上游说明原文（`conclusion`、`scopeNote`、`externalFacts`/`externalFactsArr`、`assumptions`）；
   - 锁定全语料注册表 `corpus-registry.json` 与 **428 个语料分包**（覆盖上游 428 个法律/规范实体、21,082 个 `.md` 文件，构建期 SHA-256 锁定核对）；
-  - `resource-hashes.json`：运行时资源哈希清单，供 HTTP/CDN 客户端下载后做 fail-closed 校验。
+  - `resource-hashes.json`：运行时资源哈希清单，供 HTTP/CDN 客户端下载后做 fail-closed 校验；
+  - `search-packs/`：默认 `scan` 原文内存扫描包 `articles-text.json.gz`（约 2.79MB gzip，21,082 条）与 `models-text.json.gz`（约 3.04MB gzip，24,503 条）；
+  - `graph-pack-index.json` 与 `graph-packs/`：64+64 桶紧凑二进制关系图分包（合计约 7.47MB，主法条精确连接 22,179/24,503 模型（90.5%），supporting 映射语料边 6,520 条、外部提示边 1,109 条，按需拉取分片并做 SHA-256 校验）；
+  - `search-sqlite/`：可选 `sqlite-fts5` 引擎资源（`sqlite3.wasm` 约 0.87MB 与两个 FTS5 `contentless` 索引库 `.sqlite.gz` 分别约 10.86MB / 11.05MB，默认不自动下载，经 CLI/网页一键安装）。
 - **独立验收目录 `qa-data/`**（gitignore）：只存放 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json`，仅供 CI/验收脚本与开发者显式 `precompute` 调试使用。`dist-web/`、小首包与全量离线包均反向断言**不包含任何 `qa-data` 或胖清单文件**。
 - **参数与模型说明展示口径**：参数 `name` 保持 `p0`/`p1` 位置名；上游说明作为模型级原文在参数表单上方、`ModelSpec` 与 `legal_get_model_spec` 完整返回，旧逐参数位置硬贴字段已从桥接、类型、网页、MCP 描述与文档中移除。
 - **引文标记诚实**：上游模型自带 `quote` 逐字（去空白）命中锁定语料的标 `quoteVerbatim: true` 并记录来源文件与 SHA-256；非逐字 `quote` 标 `quoteVerbatim: false` 仅作摘要参考。给用户展示的法条原文与引文核验统一走锁定全语料核验器。
@@ -26,14 +29,14 @@
 - **四项硬指标（只有 `pass` / `rejected` 两态）**：① 原版模型实算值与声称预期一致；② Lean 公式代入结果等于 `conclusion` 且非 `undetermined`；③ 引文逐字命中锁定语料且法名/条号/版次一致；④ 非 `undetermined`/`null` 参数的证据摘录在卷宗原文去空白逐字存在（≥6 字）且数值出现在摘录数字中。任一不过即 `rejected`，附中文 `reason` 与可执行 `help`。
 - **通过后自动消元**：逐个把可标未知的参数改为未知（`tri`→`undetermined`，`option-int`/`option`→`null`）重跑模型与公式，产出 `keyFacts.irrelevant`（无需核对）与 `keyFacts.critical`（关键前提，附原话与出处）。
 - **报告与复现字段**：机器可读 JSON 报告 + 同对象生成的编译器风纯文本 `textDiagnostic`；含只读 `reproducibility`（上游 commit、语料内容哈希、模型实算输出）与 `reportHash`（纯 TS 同步 SHA-256，载荷不含 `textDiagnostic` 与 `reportHash` 自身）。
-- **Agent 接口**：MCP 仅 4 个只读工具（`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`），`rejected` 作为正常结果返回（不标 `isError`）；CLI `selfcheck`（别名 `verify`）退出码为 `0`（pass）/`1`（rejected）/`2`（请求格式或运行错误），支持 `--stdin`/`--compact`/`--text`；Skill `skills/legal-verifier/SKILL.md` 写明「自证 → 按 help 修正重试 → 如实说明关键前提」闭环与常见打回速查。核验器自身不做自动重试、不调用外部大模型 API。
+- **Agent 接口**：MCP 共 6 个只读工具（原 4 个 `legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck` 不变，新增 `legal_search` 全文检索与 `legal_check_gaps` 关系图查漏，详见 [`search-and-graph.md`](search-and-graph.md)）；`selfcheck` 的 `rejected` 与 `legal_check_gaps` 的 `strictOk=false` 作为正常结果返回（不标 `isError`）；`legal_check_gaps` 默认 `strict=false` 时 `strictOk=null` 仅提示，`strict=true` 只把已映射锁定语料且未覆盖的作者显式 `supporting` 计入 `strictGapCount`，不证明法律要件无遗漏；CLI `selfcheck`（别名 `verify`）退出码为 `0`（pass）/`1`（rejected）/`2`（请求格式或运行错误），支持 `--stdin`/`--compact`/`--text`；Skill `skills/legal-verifier/SKILL.md` 写明「自证 → 按 help 修正重试 → 如实说明关键前提」闭环与常见打回速查。核验器自身不做自动重试、不调用外部大模型 API。
 
 ## 4. 网页、本地二进制与服务形态
 
 - **网页四个画面**（纯静态 Vite 构建，浏览器本地 WASM 计算，无后端依赖）：
   1. `Agent 自证演示`（默认首页）：产品定位与本地安装/接入命令卡片、两个由真实 WASM 实跑生成并校验的演示故事、手动 JSON 论据包自证；
   2. `草案对撞`：草案 IR 映射上游模型找冲突反例（支持 Z3 单线程 WASM 在 Worker 中帮出题）与同页报告导出；
-  3. `法条与模型库`：全库检索、锁定语料原文、中文友好参数控件（覆盖全部 `ParamKind`，含 `fn-expr` 公式预设与内联校验提示）、模型说明原文与审阅报告卡（复制 Markdown / 打印）、单句法条核对；
+  3. `法条与模型库`：顶部新增全文检索卡片（默认 `scan`、网页一键安装 SQLite FTS5、旧资源自动回退）与关联查漏卡片，下方保留全库检索、锁定语料原文、中文友好参数控件（覆盖全部 `ParamKind`，含 `fn-expr` 公式预设与内联校验提示）、模型说明原文与审阅报告卡（复制 Markdown / 打印）、单句法条核对；
   4. `逻辑搭建`：可视化 DAG 组合搭建器（模型/常量/且/或/非/蕴含节点，防环与端口约束），所有逻辑角标与总结论只调 Lean `evalLogic`，支持画布 JSON 导入导出与 Markdown 组合审阅单，不冒充论据包自证 `pass`。
 - **Node SEA 单文件可执行程序**：`scripts/build-exe.mjs` 用 esbuild 打单 bundle（约 4.35MB）并经 Node SEA + `postject` 生成单二进制（macOS arm64 实测约 120.6MB，内嵌全部 84 个分包 glue 工厂与 `SKILL.md`），在无系统 Node 的干净 `PATH` 下可运行 CLI、stdio MCP、`install`/`uninstall`、`serve` 与 `remote`。早期对比 PoC 中 Bun `--compile` 也可跑通，Node SEA 因体积更小约 19MB 且复用 Node 运行时入选；选型实测数据见 [`local-execution-and-cdn.md`](local-execution-and-cdn.md)。
 - **两种资源包与双资源模式**：
@@ -44,8 +47,8 @@
 
 ## 5. 已执行的自动化验收与平台边界
 
-- `npm run verify`：在本地全量构建资源下实测退出码 0，覆盖隐私工作区与全历史扫描、`tsc --noEmit`、`oxlint --deny-warnings`、全部单元测试（含架构分层断言、运行时元数据检查、CDN 客户端测试与搭建器真实 WASM/Lean 求值测试）、引文哈希冒烟、原生 vs 现场 WASM 全量 196,024 组向量 100% 一致对拍、Lean 公式对拍、CLI 通过/打回示例与 Vite 静态构建检查。
-- `npm run test:e2e`：Playwright 浏览器端到端 15/15 通过（无 skip），覆盖自证演示、中文表单与审阅卡、法条核对、逻辑搭建器防环与 Lean 真值、`serve` 本地服务等路径。
+- `npm run verify`：在本地全量构建资源下实测退出码 0，覆盖隐私工作区与全历史扫描、`tsc --noEmit`、`oxlint --deny-warnings`、全部单元测试（含双引擎检索、图编解码与查漏、新分包真实产物断言、6 个 MCP 工具与 serve 新端点断言、架构分层断言、运行时元数据检查、CDN 客户端测试与搭建器真实 WASM/Lean 求值测试）、引文哈希冒烟、原生 vs 现场 WASM 全量 196,024 组向量 100% 一致对拍、Lean 公式对拍、CLI 通过/打回示例与 Vite 静态构建检查。
+- `npm run test:e2e`：Playwright 浏览器端到端 20/20 通过（无 skip，含新增全文检索、关联查漏、网页一键安装 SQLite FTS5 与旧资源回退 5 个用例），覆盖自证演示、中文表单与审阅卡、法条核对、逻辑搭建器防环与 Lean 真值、`serve` 本地服务等路径。
 - `npm run verify:exe` / `npm run verify:cdn`：均实测通过（无 Node PATH 二进制自证与 MCP、`install`→MCP→`uninstall` 闭环、按需只下载实际用到的 WASM 分包、SHA-256 篡改拒绝、断网 `--offline` 复跑；CDN 磁盘缓存与纯内存模式全流程及零 `qa-data` 访问）。
 - **平台验证边界与跨平台实机覆盖**：日常本地数字以 macOS arm64（Node 24）为主；GitHub Actions `CI` 工作流在 PR 与 `main` 上于 Linux（ubuntu-24.04 x64）从源码构建原生桥接与 WASM 并独立跑完整 `npm run verify` 与 Playwright e2e；`.github/workflows/build-exe.yml`（`workflow_dispatch` 手动触发）在 Linux x64 / Windows x64 / macOS arm64 三平台原生 runner 打包后、上传前各自运行 `npm run verify:exe`。`v0.4.1` 起另完成了三平台本地/虚拟机实机交叉复测（Windows 11 UTM `--disposable` 虚拟机、macOS arm64 本机、Ubuntu 24.04 ARM64 Linux 虚拟机），具体口径、Windows Session 0 GUI 限制与实测矩阵记录见 [`docs/testing.md`](testing.md)。
 

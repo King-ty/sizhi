@@ -89,6 +89,17 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     assert.equal(apiRej.overall, 'rejected');
     assert.deepEqual(apiRej, cliJson(['selfcheck', rejFile]));
 
+    assert.equal((await fetch(base + '/api/search?q=哺乳')).status, 401);
+    const apiSearch = await (await fetch(base + '/api/search?q=哺乳&scope=articles', { headers: authHeaders })).json();
+    assert.equal(apiSearch.engine, 'scan');
+    assert.ok(apiSearch.articleHits.length > 0);
+    const apiGaps = await (await fetch(base + '/api/gaps', {
+      method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelIds: ['CnLaw.Semantics.FirstHireDoubleWage.firstHireRule'] }),
+    })).json();
+    assert.equal(apiGaps.strictOk, null);
+    assert.ok(apiGaps.totalGaps >= 1);
+
     // 官方 MCP SDK Streamable HTTP Client 握手与工具调用
     const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
       requestInit: { headers: authHeaders },
@@ -98,7 +109,19 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     try {
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.deepEqual(names, ['legal_get_model_spec', 'legal_list_models', 'legal_run_model', 'legal_selfcheck']);
+      assert.deepEqual(names, ['legal_check_gaps', 'legal_get_model_spec', 'legal_list_models', 'legal_run_model', 'legal_search', 'legal_selfcheck']);
+
+      const mcpSearch = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', scope: 'articles', limit: 3 } });
+      assert.notEqual(mcpSearch.isError, true);
+      const mcpSearchData = JSON.parse(mcpSearch.content[0].text);
+      assert.equal(mcpSearchData.engine, 'scan');
+      assert.ok(mcpSearchData.articleHits.length > 0);
+
+      const mcpGaps = await client.callTool({ name: 'legal_check_gaps', arguments: { modelIds: ['CnLaw.Semantics.FirstHireDoubleWage.firstHireRule'] } });
+      assert.notEqual(mcpGaps.isError, true);
+      const mcpGapsData = JSON.parse(mcpGaps.content[0].text);
+      assert.equal(mcpGapsData.strictOk, null);
+      assert.equal(typeof mcpGapsData.strictGapCount, 'number');
 
       const mcpRej = await client.callTool({ name: 'legal_selfcheck', arguments: { request: rejBody } });
       assert.notEqual(mcpRej.isError, true, 'rejected 不得标 isError');

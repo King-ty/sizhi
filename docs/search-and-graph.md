@@ -1,0 +1,123 @@
+# 双引擎全文检索与关系图查漏（search / gaps）设计说明
+
+本文是司直（`sizhi`）第一期「双引擎全文检索 + 内存图关系查漏」的正式长期说明文档，描述接口契约、算法与打分、可选 SQLite FTS5 一键安装、图分桶格式与诚实边界。它与 `legal_selfcheck` 完全解耦：检索和查漏只帮助人和 Agent **找线索、查遗漏**，不改变论据自证的四项硬指标、`pass`/`rejected` 二态或 `reportHash` 载荷。
+
+## 1. 定位与边界（先读）
+
+- **检索解决「去哪找」**：输入法律概念、口语词、法名或条号（如 `哺乳`、`第42条`），从锁定全语料 21,082 个 `.md` 文件和全库 24,503 个模型的说明文字里找到候选条文与候选 `modelId`。
+- **查漏解决「有没有明显漏掉已知关联」**：给定已选模型 ID，沿着上游作者显式登记的 `Reading.supporting`、模型说明提及条号和法条引用关系，提示可能遗漏的关联条文并给出目标条文下的候选补充模型。
+- **不做什么**：
+  - 不替 Agent 做自然语言断案，不按中文关键词猜结论；
+  - 不证明「法律要件无遗漏」：图只覆盖文本与上游元数据里已知的确定性关系，法源之外的法理要件、法官裁量、未建模规范不在图中；
+  - 不打包任何向量模型，不在运行时做 embedding 推理，不对外暴露当前不可用的向量参数。
+
+## 2. 双引擎全文检索（`SearchEngine` 窄接口）
+
+统一接口位于 `lib/search/types.ts`：
+
+- `SearchEngine.kind`：`'scan' | 'sqlite-fts5'`（内部实现可扩展，对外 MCP/CLI 只暴露这两个可用引擎）；
+- `search(req: SearchRequest): Promise<SearchResponse>`：
+  - `SearchRequest`：`{ query, scope?: 'all'|'models'|'articles', lawTitle?, limit? (1..200，默认20), offset? (默认0) }`；
+  - `SearchResponse`：`{ engine, query, scope, articleHits: ArticleHit[], modelHits: ModelHit[], stats }`，其中 `ArticleHit` 含 `ref/lawTitle/article/edition?/snippet/score/matchReason`，`ModelHit` 含 `modelId/lawTitle/article/snippet/score/matchReason`。
+
+### 2.1 默认引擎 `scan`（原文内存精确扫描，零安装）
+
+- **数据包**：构建脚本 `scripts/build-search-packs.mjs` 生成两个 gzip JSON 包（放在 `public/model-data/search-packs/`）：
+  - `articles-text.json.gz`（实测 gzip 约 2.66MB）：`{ format: 'sizhi-search-text-pack', version: 1, upstreamCommit, kind: 'articles', records: [{ ref, lawTitle, article, edition, text }] }`；
+  - `models-text.json.gz`（实测 gzip 约 2.90MB）：`kind: 'models'`，`records: [{ modelId, lawTitle, article, text }]`（`text` 为法名、结论说明 `conclusion`、`scopeNote` 与 `externalFacts` 拼接）。
+- **加载与校验**（`adapters/search-text-packs.ts`）：`ResourceSource.readBytes` 读字节 → 对照 `model-data/resource-hashes.json` 对 `.json.gz` 压缩字节做 SHA-256 校验（fail-closed）→ 标准 `DecompressionStream('gzip')` 解压（`lib/search/gzip.ts`，浏览器与 Node ≥18 原生支持）→ 核对 `format`/`version`/两包 `upstreamCommit` 一致 → 预归一化文本后缓存复用（懒加载 Promise 单例，失败自动清缓存允许重试）。若资源源未发布这两个包，抛出带 `code = 'SEARCH_PACK_UNAVAILABLE'` 的错误，网页自动优雅回退基础模型名检索，绝不白屏。
+- **归一化**（`lib/search/normalize.ts`）：去除空白/全角空格/零宽字符，英文转小写；把 `第<中文数字或阿拉伯数字>条` 统一改写为 `第<阿拉伯整数>条`（如「第四十二条」「第一百零五条」与「第42条」「第105条」互配）。
+- **匹配规则**：按空格拆词（最多取前 20 个词），多词之间是 **AND** 关系；每个词若精确子串命中（归一化后的正文或法名任一）才算该条命中。`lawTitle` 参数额外限定法律名称子串。
+- **透明打分公式**（可解释、跨环境无 ICU 漂移）：
+  - 每个词在正文中出现次数 `c`（上限计 50 次封顶）贡献 `4 * c`，且若命中再贡献位置加权 `8 * (1 - min(firstIndex / 4000, 1))`（越靠前越相关）；
+  - 命中法律名称的词每个额外加 `40` 分；
+  - 完整归一化查询短语在正文中连续命中额外加 `60` 分；
+  - 分数保留两位小数；同分按法名/引用路径/模型 ID 稳定排序（`'en'` 固定码元序），保证每次结果顺序确定；
+  - `matchReason` 用中文写明「法律名称命中关键词 / 原文完整连续命中查询短语 / 原文共命中关键词 N 处」，`snippet` 定位原始文本真实出现位置（正确处理中文数字长度变化）截取前后上下文。
+
+### 2.2 可选引擎 `sqlite-fts5`（官方 SQLite WASM + FTS5 `bm25()`，一键安装）
+
+- **运行库**：`@sqlite.org/sqlite-wasm@3.55.0-build1`（精确版本锁定）。适配器 `adapters/sqlite-fts5-runtime.ts` 通过 Emscripten 官方 `instantiateWasm(imports, cb)` 钩子**直接用内存字节 `WebAssembly.instantiate` 实例化**，完全不依赖 glue 旁磁盘 `.wasm` 路径（这对 Node SEA 单文件 CJS bundle、网页 Vite 打包与内网隔离环境都至关重要）。
+- **索引库构建与加载**：
+  - 构建期用同一个官方 SQLite WASM 建内存库（保证建库与运行库版本完全一致），执行 `FTS5_DDL_SQL` 后用 `sqlite3_serialize` 导出标准 SQLite 文件字节并 `gzipSync` 压缩：
+    - `model-data/search-sqlite/sqlite3.wasm`（约 0.87MB）；
+    - `model-data/search-sqlite/articles-fts.sqlite.gz`、`models-fts.sqlite.gz`（分别约 10.86MB / 11.05MB gzip，合计下载约 22.8MB）；
+    - `model-data/search-sqlite/pack-index.json`：记录 `upstreamCommit`、`schemaVersion`、各文件相对 `model-data/` 路径、`sha256`、压缩/解压后字节数。
+  - **FTS5 表结构**：`fts USING fts5(lawTitle, body, content='', tokenize='unicode61')`（contentless 无内容表，避免与 `meta` 重复存原文）；`meta(rowid, ref, lawTitle, article, edition, content)` 存展示用原文与元数据；`pack_info(k, v)` 存 `schemaVersion='1'`、`upstreamCommit`。
+  - **中文分词**（`lib/search/bigram.ts`）：纯 TS 确定性的「去重中文相邻二字 bigram + ASCII/数字词」分词，构建期写入 `fts` 前与运行期查询时**调用同一个函数**，不受不同操作系统 ICU/分词库差异影响。
+  - **查询构造**（`lib/search/sqlite-fts5-engine.ts`）：
+    - `ftsMatchExpressionFromQuery` 把长度 ≥2 的词元用双引号包裹（内部 `"` 替换为 `""`）以 `AND` 连接为 `"t1" AND "t2"`，通过 `?` 参数绑定传给 `fts MATCH ?`——用户输入永远只是绑定参数，不可能拼接进 SQL 语法（防注入）；
+    - 排序用 `bm25(fts, 4.0, 1.0)`（法名 bigram 命中权重 4 倍于正文）；
+    - 取回后在内存里用与 `scan` 相同的归一化规则复核原文/法名精确包含所有空格分词（消除 bigram 交叉或顺序差异造成的假阳性）；
+    - 单字查询（如「税」，长度 1 的词元不入 bigram 索引）自动退化为参数化 `meta.content LIKE ?` 子串检索并复核；
+    - `lawTitle` 过滤走 `LIKE ? ESCAPE '\'`（转义 `%`、`_`、`\`）。
+  - **只读反序列化与版本 fail-closed**：下载的 `.gz` 与 `.wasm` 字节先按 `pack-index.json` 做 SHA-256 核对 → `gunzip` → `sqlite3_malloc` 拷贝进 WASM 堆 → `sqlite3_deserialize(..., flags=FREEONCLOSE|READONLY)` 打开内存只读库。首次查询前核对 `pack_info.schemaVersion`，并核对库内 `upstreamCommit` 与 `pack-index.json` 一致；若指定了期望语料 `upstreamCommit` 不一致，直接抛中文错拒绝混用。
+
+## 3. 一键安装三种方式（绝不叫用户手动复制文件）
+
+1. **CLI 在线一键安装**：`sizhi search-engine install sqlite [--install-dir <目录>] [--yes] [--dry-run]`
+   - 先打印中文计划：来源资源基 URL/资源源、目标目录、4 个文件清单、预计下载大小、SHA-256 校验说明；
+   - 交互 TTY 询问确认（`--yes`/`-y` 跳过）；**非交互必须显式 `--yes`，否则打印计划并以退出码 `1` 拒绝且零写入**；`--dry-run` 只预览退出码 `0`；
+   - 通过 `ResourceSource` 下载 `pack-index.json`、`sqlite3.wasm` 与两个 `.sqlite.gz`，同时核对 `pack-index.json` 哈希与 `resource-hashes.json`（在线源）哈希，原子写入 `<installRoot>/model-data/search-sqlite/`（临时文件 + `rename`），最后写完成标记 `<installRoot>/installed.json`（记录 `upstreamCommit`、各文件 `sha256` 与字节数）。
+2. **CLI 离线包一键导入**：`sizhi search-engine install sqlite --from-file <sizhi-sqlite-search-pack.tar.gz> [--install-dir <目录>] [--yes]`
+   - 本地打包 `npm run package:local`（或单独 `node scripts/package-search-sqlite.mjs`）产出 `release-dist/sizhi-sqlite-search-pack.tar.gz`（含 4 个文件与顶层 `SHA256SUMS`）；
+   - 命令自动解到系统临时目录 → 校验每个文件 `SHA256SUMS` 且文件名不得含路径分隔符 → 复核 `pack-index.json` 内部哈希 → 原子复制进目标目录并写 `installed.json`，全程无需用户手动解压或复制文件；
+   - 同样遵守 `--dry-run` / 交互确认 / 非交互强制 `--yes` 规则。
+3. **网页一键安装按钮**：「法条与模型库」→「全文检索」卡片把引擎下拉切到 `SQLite FTS5`，即出现 `sqlite-install-panel` 与「一键安装并启用 SQLite FTS5」按钮；点击后通过 `ResourceSource` 拉取、SHA-256 校验并在浏览器本地完成 WASM 实例化与 `deserialize`，状态区显示「SQLite FTS5 引擎已就绪（已缓存）」。下载字节额外缓存进浏览器 Cache Storage（`sizhi-web-sqlite-engine-v1`），`localStorage` **只写**布尔偏好键 `sizhi.webSqliteEngineReady='1'`，**绝不记录任何搜索词或案情内容**。
+
+管理命令：
+- `sizhi search-engine status [--install-dir <目录>] [--json]`：查看默认 `scan` 包可用性、SQLite 是否安装完整、安装目录、已安装语料 `upstreamCommit` 与占用字节数，退出码恒 `0`（运行正常时）。
+- `sizhi search-engine remove sqlite [--install-dir <目录>] [--yes]`：只删除 `installed.json` 记录且路径位于安装目录内的文件和 `installed.json`，空目录用非递归 `rmdir` 尝试清理，**绝不触碰同目录下用户的其他文件**。
+
+**运行时查找优先级**：显式 `--install-dir` 或环境变量 `SIZHI_SEARCH_SQLITE_DIR` 最优先（显式指定了目录但没装时直接报清晰中文安装指引，不偷偷去别处找）；未显式指定时先查默认目录 `<SIZHI_CACHE_DIR 或 ~/.cache/sizhi>/search-sqlite-installed`，其次回退主 `ResourceSource`（本地全量离线包内置 `resources/model-data/search-sqlite/`，所以离线包开箱即可断网使用 `sqlite-fts5`）。安装后 `--offline` 直接读本地安装目录，零网络访问。
+
+## 4. 关系图（`LawGraphEngine`）与边定义
+
+### 4.1 图节点与边来源（`scripts/build-law-graph.mjs`）
+
+- **法条节点 `articleKey`**：锁定语料 `.md` 文件相对路径（即 `corpus-registry` / `corpus-packs` 使用的 `corpus/...` 路径，与运行时逐字引文核验 100% 对齐）。共 21,082 个节点；对于民法典整编单文件 `.md`（如 `corpus/civil_code_general.md`），节点代表该编文档，但**每条边和每个缺口都携带精确条号 `targetArticle`**，候选模型按条号过滤，不会把整编几千个模型都当成某一条的候选。
+- **4 类边（`EdgeKind`）**：
+  1. `model-main`（模型主法条）：模型 `m` → 主法条语料节点。优先使用逐字引文精确来源 `m.quoteSourceFile`（19,350 个模型直接精确对齐）；其余用 `lawId` 目录/身份关联/引文语料作用域 + 条号匹配，多候选时以去空白逐字 `quote` 与版次日期 `edition` 消歧，仍不唯一则不硬连（计入 `unlinkedMainModels` 统计）。出链进入模型分桶，同时把 `modelId` 加入目标 `ArticleNodeInfo.mainModelIds` 供反查候选。
+  2. `model-supporting`（**强关系，唯一计入 strict 的边类型**）：来自上游 `Reading.supporting` 数组（`BridgeMeta.lean` 提取字段 `{ lawId, lawOfficialTitle, edition, article, paragraph, quote, role, scopeNote }`）。`role` 为上游四种取值：`relatedProvision`（关联条文）、`companionNorm`（配套规范）、`authoritativeInterpretation`（权威解释）、`historicalText`（历史文本），外加无角色时的 `'none'`。目标通过作用域 + 条号 + `quote` 逐字包含 + `edition` 消歧映射到锁定 `.md`；映射不到的（例如上游仅存 `.txt` 的宪法正文、未收录的 `pending:` 规范）诚实标 `targetArticleKey = 'external:<lawId>#<article>'` 并填中文 `targetLawTitle`（不伪造语料路径），`evidence` 取 `scopeNote` 或引文摘要。
+  3. `scope-note-mention`（弱提示）：从模型 `scopeNote` 提取「第 X 条」中文/阿拉伯数字，在模型主法条所属法律作用域内定位条号 X 的目标文件，**排除自指**（目标等于主法条本身的不连），`evidence` 取 `scopeNote` 命中处前后片段。
+  4. `article-cites`（法条 → 法条引用）：法条节点之间的 `citesOut` / `citedBy`（双向索引）。来源：① 上游 `reports/citation_index.json` `incoming` 中 `status === 'resolved'` 项——注意方向：外层键是「被引目标」、`item.source.file` 是「引用源」，连边方向为「引用源 → 被引目标」；② 确定性正文补充「本法第 X 条」（同语料包内唯一匹配）和「《完整书名》第 X 条」（书名在注册表唯一匹配法律实体才连，多义跳过），去重并排除自引用。
+- **同一模型出链去重**：同一模型对同一 `(targetArticleKey, targetArticle)` 只保留一条出链，`model-supporting` 优先于 `scope-note-mention`。
+
+### 4.2 紧凑二进制分桶与哈希校验
+
+- 用 `hashBucketKey(key, 64)`（FNV-1a 变种取字符高/低字节异或）把模型节点和法条节点分别分成 **64 个桶**。
+- 每桶编码为 `graph-packs/model-b00.bin`…`model-b63.bin` 与 `article-b00.bin`…`article-b63.bin`（总计约 7.47MB，每桶平均约百 KB，按需拉取不整库加载）。
+- 编码格式（`lib/graph/codec.ts`，纯 TS 无依赖）：魔数 `SZGB`（4B）+ 版本 `u8=1` + 桶类型 `u8`（1=模型，2=法条）+ 字符串池（varuint 计数 + 每个字符串 varuint 长度 + UTF-8 字节）+ 记录区（LEB128 varuint 下标与计数）。解码器严格拒绝坏 magic、不支持版本、越界截断、非法 varuint 与多余尾部字节。
+- 清单 `model-data/graph-pack-index.json`（避开保留名 `manifest.json`）记录 `upstreamCommit`、`bucketCount: 64`、每桶 `{ file: 'graph-packs/...', sha256, bytes }` 和构建 `stats`；所有分片 SHA-256 对 `.bin` 原字节计算并纳入 `resource-hashes.json`。
+- 运行时 `lib/graph/law-graph.ts` 的 `ShardedLawGraphEngine` 实现 `LawGraphEngine`：`getModelLinks` / `getArticleNodes` 只读涉及桶（Promise 缓存，失败清缓存）且每次读取都校验 `sha256Hex`；`findArticlePaths(fromArticleKeys, maxDepth, limit)` 使用 **graphology** 的 `MultiDirectedGraph` 建当前深度内子图做无重复节点 BFS（天然抗环，深度上限钳制 ≤3，单跳跨路径查询有 `limit` 封顶）。
+
+### 4.3 查漏算法与 `strict` 口径（`lib/graph/gaps.ts` `checkGraphGaps`）
+
+- **输入**：`modelIds`（也可由 MCP `bundle.claims[].modelId` 合并，去重后非空且 ≤200 个，超过报错提示分批）、`strict`（默认 `false`）、`maxDepth`（默认 1，1..3）、`limit`（默认 30，上限 200）、`perGapModelLimit`（默认 5，上限 20）。
+- **未覆盖关联来源**：
+  - 模型出链中的 `model-supporting`（优先级 100，`kind='supporting-source'`）、`scope-note-mention`（50，`kind='scope-note-mention'`）；非主法条的其他模型链接（30，`article-citation`）；
+  - 加上模型主法条节点的 `citesOut`（前 12 个，`article-citation` 优先级 30）与 `maxDepth > 1` 时的多跳引用路径（优先级 20）；
+  - 按 `(targetArticleKey, targetArticle)` 聚合成缺口项（避免民法典整编文档不同条互相吞并）。
+- **候选模型**：取目标 `ArticleNodeInfo.mainModelIds` 排除输入已选 `modelIds`；当 `targetArticle` 已知且注入了 `describeModel` 时按模型真实 `article` 精确过滤（确保整编 `.md` 下的候选仍属于目标第 X 条），再按 `perGapModelLimit` 截断展示，同时返回真实 `totalCandidateModels`。
+- **覆盖判定（供 `strictGapCount` 与 `strictRelevant` 使用）**：某 mapped supporting 目标条文已被输入模型覆盖，当且仅当输入模型中有模型的 `model-main` 指向同一 `targetArticleKey` 且条号匹配（或出现在目标 `mainModelIds` 且条号匹配）。
+- **`strictOk` 与 `strictGapCount`**：
+  - 默认 `strict: false`：返回全部缺漏提示报告，`strictOk` **固定为 `null`**（明确「未作严格判定」），`strictGapCount` 仍统计全量未覆盖的 mapped supporting 数供参考；
+  - `strict: true`：**只有「`model-supporting` 边且目标非 `external:`（已映射锁定语料）且未被输入模型覆盖」的缺口**计入 `strictGapCount`；`article-citation`（法条引用）与 `scope-note-mention`（说明提及）**即使 `strict: true` 也只提示、不计入严格失败**；`strictOk = (strictGapCount === 0)`。
+  - `strictGapCount`、`totalGaps`、`truncated` 均按**全部未截断缺口集合**计算，`limit` 只截断返回展示用的 `gaps` 数组。
+  - 在 MCP 中，`strictOk === false` 属于正常业务判定结果（`isError !== true`）；只有请求参数非法、模型列表为空/超 200 或运行资源异常才返回 `isError: true`。
+
+## 5. 对外接口与页面入口汇总
+
+- **MCP（6 个只读工具，`cli/mcp-server.mjs`）**：原 4 个不变，新增：
+  - `legal_search`：`{ query, scope?, engine?, lawTitle?, limit?, offset? }`；空查询、未安装却请求 `sqlite-fts5` 等返回 `isError: true` 并附中文安装指引（提示 `sizhi search-engine install sqlite` 或改用 `--engine scan`）。
+  - `legal_check_gaps`：`{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`；返回 `CheckGapsResponse`。
+- **CLI（`cli/search-cli.mjs`）**：
+  - `sizhi search <词...> | --query <词>`：`--engine`、`--scope`、`--law-title`、`--limit`、`--offset`、`--install-dir`、`--cache-dir`、`--base-url`、`--offline`、`--json`；`--json` 时 stdout 只输出纯 JSON，退出码 `0` 正常（含 0 命中）/`2` 参数或运行错误。
+  - `sizhi gaps --model <id>`（可重复）/`--bundle <论据包.json>`/`--stdin`：`--strict`、`--max-depth`、`--limit`、`--per-gap-limit` 与通用资源参数；退出码非严格正常 `0`，`--strict` 下 `strictOk=true` 退 `0`、`strictOk=false` 退 `1`，参数/运行错误退 `2`。
+- **HTTP API 与 `serve`**：`serve` 的 `/mcp` 自动暴露全部 6 个工具；另提供带 token 鉴权的 `GET|POST /api/search` 与 `POST /api/gaps`（缺 token 401，参数/配置错误 400，`strictOk=false` 为 HTTP 200 正常结论）。
+- **网页「法条与模型库」**：顶部新增独立「全文检索」卡片（`data-testid="fulltext-search-card"`）与「关联查漏」卡片（`data-testid="graph-gaps-card"`），保留原有 `lib-search` / `lib-model-item` 按 ID/法名快筛完全不变；全文检索命中模型可一键「载入下方表单试算」。
+
+## 6. 未来扩展位置（本期未实现）
+
+- `SearchEngine` 接口允许未来新增向量/混合检索后端（如向量 cosine 召回 + scan 复核），届时只需实现同接口并在宿主显式选择；本期货架**不打包向量模型、不接推理**。
+- `LawGraphEngine` 窄接口（`getModelLinks`/`getArticleNodes`/`findArticlePaths`）屏蔽底层存储：将来若数据规模大到内存分桶不够用，可另写持久化图后端适配同一接口，而不改动 `checkGraphGaps` 纯函数逻辑或 MCP 工具契约。

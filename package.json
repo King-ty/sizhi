@@ -22,7 +22,7 @@
     "test": "node --experimental-strip-types --test tests/unit/*.test.mjs",
     "test:e2e": "playwright test --project=chromium",
     "privacy:check": "node scripts/check-source-privacy.mjs",
-    "build:models": "node scripts/build-model-data.mjs",
+    "build:models": "node --experimental-strip-types scripts/build-model-data.mjs",
     "build:wasm": "node scripts/build-wasm.mjs",
     "build:z3-wasm": "node scripts/build-z3-wasm.mjs",
     "upstream:sync": "node scripts/sync-upstream.mjs",
@@ -33,10 +33,13 @@
     "package:local": "node scripts/package-local.mjs",
     "verify:exe": "node --experimental-strip-types --no-warnings scripts/verify-exe.mjs",
     "sizhi": "node --experimental-strip-types --no-warnings cli/sizhi.mjs",
-    "verify:cdn": "node --experimental-strip-types --no-warnings scripts/verify-cdn.mjs"
+    "verify:cdn": "node --experimental-strip-types --no-warnings scripts/verify-cdn.mjs",
+    "package:sqlite-search": "node scripts/package-search-sqlite.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "graphology": "0.26.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^4.6.7"

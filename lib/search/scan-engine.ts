@@ -1,0 +1,148 @@
+import type {
+  ArticleHit,
+  ArticleTextRecord,
+  ModelHit,
+  ModelTextRecord,
+  SearchEngine,
+  SearchRequest,
+  SearchResponse,
+  SearchScope,
+} from './types.ts';
+import { findBestRawSnippet, normalizeSearchText, splitQueryTerms } from './normalize.ts';
+
+interface PreparedItem<T> {
+  raw: T;
+  ref: string;
+  lawTitle: string;
+  article: string;
+  edition?: string;
+  ntext: string;
+  ntitle: string;
+}
+
+export function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let cnt = 0;
+  let pos = haystack.indexOf(needle);
+  while (pos !== -1) {
+    cnt += 1;
+    if (cnt >= 50) break;
+    pos = haystack.indexOf(needle, pos + needle.length);
+  }
+  return cnt;
+}
+
+export function transparentScore(ntext: string, ntitle: string, terms: string[], fullNormQuery: string): { score: number; reasons: string[] } {
+  let score = 0;
+  const reasons: string[] = [];
+  let titleHits = 0;
+  let totalCnt = 0;
+  for (const t of terms) {
+    if (ntitle.includes(t)) titleHits += 1;
+    const c = countOccurrences(ntext, t);
+    totalCnt += c;
+    const first = ntext.indexOf(t);
+    score += c * 4 + (c > 0 ? 8 * (1 - Math.min(first / 4000, 1)) : 0);
+  }
+  if (titleHits > 0) {
+    score += titleHits * 40;
+    reasons.push(titleHits === terms.length ? '法律名称命中关键词' : '法律名称部分命中关键词');
+  }
+  if (fullNormQuery && terms.length > 0 && ntext.includes(fullNormQuery)) {
+    score += 60;
+    reasons.push('原文完整连续命中查询短语');
+  } else {
+    reasons.push(`原文共命中关键词 ${totalCnt} 处`);
+  }
+  return { score: Math.round(score * 100) / 100, reasons };
+}
+
+export function extractSnippetFromRaw(rawText: string, ntext: string, terms: string[], fullNormQuery: string): string {
+  void ntext;
+  return findBestRawSnippet(rawText, terms, fullNormQuery);
+}
+
+function toScope(s?: SearchScope): SearchScope {
+  return s === 'models' || s === 'articles' ? s : 'all';
+}
+
+export class ScanSearchEngine implements SearchEngine {
+  readonly kind = 'scan' as const;
+  private readonly articles: PreparedItem<ArticleTextRecord>[];
+  private readonly models: PreparedItem<ModelTextRecord>[];
+
+  constructor(data: { articles: ArticleTextRecord[]; models: ModelTextRecord[] }) {
+    this.articles = data.articles.map((a) => {
+      const ntext = normalizeSearchText(a.text);
+      return { raw: a, ref: a.ref, lawTitle: a.lawTitle, article: a.article, edition: a.edition, ntext, ntitle: normalizeSearchText(a.lawTitle) };
+    });
+    this.models = data.models.map((m) => {
+      const ntext = normalizeSearchText(m.text);
+      return { raw: m, ref: m.modelId, lawTitle: m.lawTitle, article: m.article, ntext, ntitle: normalizeSearchText(m.lawTitle) };
+    });
+  }
+
+  async search(req: SearchRequest): Promise<SearchResponse> {
+    const terms = splitQueryTerms(req.query);
+    const scope = toScope(req.scope);
+    const limit = Math.min(Math.max(1, Math.floor(req.limit ?? 20)), 200);
+    const offset = Math.max(0, Math.floor(req.offset ?? 0));
+    const fullNormQuery = normalizeSearchText(terms.join(''));
+    const lawFilter = req.lawTitle ? normalizeSearchText(req.lawTitle) : '';
+
+    const articleHits: ArticleHit[] = [];
+    const modelHits: ModelHit[] = [];
+    let scannedRecords = 0;
+    let matchedRecords = 0;
+
+    if (scope !== 'models') {
+      for (const item of this.articles) {
+        scannedRecords += 1;
+        if (lawFilter && !item.ntitle.includes(lawFilter)) continue;
+        if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
+        const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
+        matchedRecords += 1;
+        articleHits.push({
+          ref: item.ref,
+          lawTitle: item.lawTitle,
+          article: item.article,
+          edition: item.edition,
+          snippet: extractSnippetFromRaw(item.raw.text, item.ntext, terms, fullNormQuery),
+          score,
+          matchReason: reasons.join('；'),
+        });
+      }
+    }
+
+    if (scope !== 'articles') {
+      for (const item of this.models) {
+        scannedRecords += 1;
+        if (lawFilter && !item.ntitle.includes(lawFilter)) continue;
+        if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
+        const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
+        matchedRecords += 1;
+        modelHits.push({
+          modelId: item.ref,
+          lawTitle: item.lawTitle,
+          article: item.article,
+          snippet: extractSnippetFromRaw(item.raw.text, item.ntext, terms, fullNormQuery),
+          score,
+          matchReason: reasons.join('；'),
+        });
+      }
+    }
+
+    const sortFn = <T extends { score: number }>(a: T, b: T, ka: string, kb: string) => (b.score - a.score) || ka.localeCompare(kb, 'en');
+    articleHits.sort((a, b) => sortFn(a, b, `${a.lawTitle}#${a.ref}`, `${b.lawTitle}#${b.ref}`));
+    modelHits.sort((a, b) => sortFn(a, b, a.modelId, b.modelId));
+
+    return {
+      engine: 'scan',
+      query: req.query,
+      scope,
+      articleHits: articleHits.slice(offset, offset + limit),
+      modelHits: modelHits.slice(offset, offset + limit),
+      stats: { scannedRecords, matchedRecords },
+    };
+  }
+}

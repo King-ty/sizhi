@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { build as viteBuild } from 'vite';
 import { buildJsBundle, buildWithNodeSea } from './build-exe.mjs';
+import { buildSqliteOfflineImportPack } from './package-search-sqlite.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -164,7 +165,13 @@ export async function buildLocalPackages(opts = {}) {
   execFileSync('tar', ['-czf', path.basename(smallTar), '-C', stageRoot, smallName], { cwd: outDir, stdio: 'pipe', timeout: 180_000 });
   execFileSync('tar', ['-czf', path.basename(offlineTar), '-C', stageRoot, offlineName], { cwd: outDir, stdio: 'pipe', timeout: 300_000 });
 
+  const sqliteImportPack = buildSqliteOfflineImportPack({ publicDir: path.join(ROOT, 'public'), outDir: path.join(ROOT, 'release-dist') });
+  console.log(`[package:local] SQLite 离线一键导入包：${sqliteImportPack.path}（${(sqliteImportPack.bytes / 1048576).toFixed(2)} MB）`);
+
   const summary = {
+    sqliteSearchPackTar: sqliteImportPack.path,
+    sqliteSearchPackSha256: sqliteImportPack.sha256File,
+    sqliteSearchPackBytes: sqliteImportPack.bytes,
     platformTarget,
     binName,
     bundleBytes,

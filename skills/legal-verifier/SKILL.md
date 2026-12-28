@@ -1,6 +1,6 @@
 ---
 name: legal-verifier
-description: 法律/断案 Agent 的「论据自证」核验层。当你基于中国法律条文、许可/处罚期限、构成要件等事实向用户下法律结论时，先把「结论 C + 模型论据 + 三值连接公式 + 法条引文 + 卷宗原话」交给司直做硬核验（原版 Lean 模型真算、Lean 公式求值、全语料逐字核对、卷宗原话锚点与自动消元），被打回（rejected）时按每项 help 自主修正重试，通过后如实向用户说明关键前提。也适用于单独核对一段法条原文引用真伪或用上游 Lean 模型真算参数。
+description: 法律/断案 Agent 的「论据自证」核验层。当你基于中国法律条文、许可/处罚期限、构成要件等事实向用户下法律结论时，先把「结论 C + 模型论据 + 三值连接公式 + 法条引文 + 卷宗原话」交给司直做硬核验（原版 Lean 模型真算、Lean 公式求值、全语料逐字核对、卷宗原话锚点与自动消元），被打回（rejected）时按每项 help 自主修正重试，通过后如实向用户说明关键前提。也适用于先用全文检索找法条与候选模型、用图查漏提示遗漏的关联条文，再单独核对一段法条原文引用真伪或用上游 Lean 模型真算参数。
 ---
 
 # legal-verifier —— 论据自证闭环（司直 sizhi）
@@ -90,12 +90,13 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 - 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。
 - 手动配置 stdio MCP 时命令就是 `<sizhi可执行绝对路径>`，参数 `["mcp"]`（在源码仓库内也可 `npm run mcp` 或 `node --experimental-strip-types cli/mcp-server.mjs`）。
-- 4 个只读工具：
-  1. `legal_list_models` `{ query?, limit?, includeUnsupported? }`：默认列出可现场真算的模型（含 `id`、`lawTitle`、`article`、`quoteVerbatim`、`conclusion`）。设 `includeUnsupported: true` 可检索全库目录（含暂不可算项及 `skipReason`）。
-  2. `legal_get_model_spec` `{ modelId }`：读取 `params`（`index`、`name`（通常为 `p0/p1`）、`kind`、`typeLabel`、`leanType`、`unit`、结构体 `fields` / `item` / `element` / `items`）、`result`（`triField` 提示等）、完整上游说明原文 `conclusion`、`scopeNote`、`externalFacts` / `externalFactsArr`（需外部认定的事实数组）、`assumptions`（建模约定数组）、`quote` 与 `quoteVerbatim`。
-  3. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。
-  4. `legal_selfcheck` `{ request }`：核心自证工具。返回完整报告 JSON（`overall: "pass"|"rejected"`、`checks[]`、`keyFacts.irrelevant/critical`、`textDiagnostic`、`stats`、`reportHash`、`reproducibility` 与 `boundaryNotes`）。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；只有 schema 不合法才返回 `isError: true`。
-
+- 6 个只读工具：
+  1. `legal_search` `{ query, scope?, engine?, lawTitle?, limit?, offset? }`：全文检索找法条正文与候选模型（案情口语/概念第一步线索来源，不判结论对错）。`engine` 默认 `"scan"`（原文内存精确子串扫描、中文条号数字归一化如「第四十二条」↔「第42条」、空格分词 AND、透明打分与 `matchReason`，零安装开箱即用）；`scope` 默认 `"all"`（可 `"articles"` 仅法条或 `"models"` 仅模型说明）。`engine: "sqlite-fts5"` 为可选 BM25 索引，须先用 `sizhi search-engine install sqlite` 一键安装（或网页一键安装按钮）；若报未安装错误，按错误提示运行安装命令或改用 `scan`，不要反复盲试。
+  2. `legal_list_models` `{ query?, limit?, includeUnsupported? }`：按模型名/法名子串列出模型（保留原行为）。设 `includeUnsupported: true` 可检索全库目录（含暂不可算项及 `skipReason`）。
+  3. `legal_get_model_spec` `{ modelId }`：读取 `params`（`index`、`name`（通常为 `p0/p1`）、`kind`、`typeLabel`、`leanType`、`unit`、结构体 `fields` / `item` / `element` / `items`）、`result`（`triField` 提示等）、完整上游说明原文 `conclusion`、`scopeNote`、`externalFacts` / `externalFactsArr`（需外部认定的事实数组）、`assumptions`（建模约定数组）、`quote` 与 `quoteVerbatim`。
+  4. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。
+  5. `legal_check_gaps` `{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`：关系图查漏（提示可能遗漏的关联条文与候选补充模型）。`modelIds` 与 `bundle.claims[].modelId` 合并去重（为空或超 200 个报 `isError: true`）。**默认 `strict: false` 仅返回提示报告，`strictOk` 为 `null`（未作严格判定），不判失败**；`strict: true` 时也只把「作者显式 `supporting`（`model-supporting` 边）且目标已映射到锁定语料法条节点」的未覆盖关联计入 `strictGapCount`，`strictOk = (strictGapCount === 0)`，法条引用与说明提及即使 strict 也只提示。`strictOk: false` 属正常业务结果（不标 `isError`）。
+  6. `legal_selfcheck` `{ request }`：核心自证工具。返回完整报告 JSON（`overall: "pass"|"rejected"`、`checks[]`、`keyFacts.irrelevant/critical`、`textDiagnostic`、`stats`、`reportHash`、`reproducibility` 与 `boundaryNotes`）。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；只有 schema 不合法才返回 `isError: true`。
 ### 方式二：免装本地 exe，直接用静态站 WASM（CDN 模式，适合可联网的沙箱 Agent）
 
 Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13，Node 22 需加 `--experimental-strip-types`）且能访问静态资源站 URL 时，可以直接拉取公网静态站的 `.wasm` 分包、参数分包与法条语料在沙箱本地计算（静态站只出静态文件，无后端服务器）：
@@ -122,13 +123,13 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 
 - 本地 CLI（需本机有运行资源或配 `--base-url` 按需拉取；退出码 `0`=pass、`1`=rejected、`2`=格式/运行错误）：
   - 源码内：`node --experimental-strip-types cli/verify.mjs selfcheck <bundle.json>`（或单文件 `./sizhi selfcheck <bundle.json>`）。加 `--text` 打印 `textDiagnostic`，`--stdin` 从管道读，`--compact` 压缩 JSON，`--offline` / `--base-url` / `--cache-dir` 控制按需缓存。
-  - 其他子命令：`list [关键词] [--all]`、`spec <modelId>`、`run <modelId> '<argsJson>'`。
+  - 其他子命令：`list [关键词] [--all]`、`spec <modelId>`、`run <modelId> '<argsJson>'`；检索与查漏 `./sizhi search <关键词> [--engine scan|sqlite-fts5] [--json]`、`./sizhi gaps --model <modelId> [--strict] [--json]`（非严格退 0，strict 下 `strictOk=false` 退 1），SQLite 引擎一键安装 `./sizhi search-engine install sqlite [--from-file <离线包.tar.gz>] --yes`（以及 `status` / `remove sqlite --yes`）。
   - 内置示例（真实通过 / 打回 / 消元）：`skills/legal-verifier/examples/` 下 `selfcheck.example.json`、`selfcheck.reject.example.json`、`selfcheck.elimination.example.json`。
 - 人类专业用户直接上手：`sizhi serve`（只监听本机回环地址，API/MCP 需带 token，页面网址 `http://127.0.0.1:<端口>/?token=<启动打印的token>`）或公网静态网页：在「法条与模型库」用中文表单试算、导出 Markdown 审阅单，在「逻辑搭建」可视化组合多模型规则，或在本页手动粘贴论据包 JSON 自证。
 
 ## 四、推荐工作流
 
-1. 听懂用户案情 → 用 `legal_list_models` / `legal_get_model_spec` 找合适 `modelId` 与参数口径（结合 `externalFacts`/`externalFactsArr` 原文清单、`assumptions`、`conclusion`、`scopeNote`、参数 `typeLabel`/`unit` 与结构体字段名综合理解每个参数填什么，不做逐参数位置硬猜；注意单位是分/元、工作日/自然日、是否扣除法定不计入期间等）。先在工具列表里选定 `modelId`，绝不凭印象拼 `modelId`。
+1. 听懂用户案情 → 先用 `legal_search`（默认 `engine: "scan"`）按案情关键词/法律概念搜锁定法条正文与候选模型（`legal_list_models` 按模型名/法名子串快筛作为补充）→ 必要时调 `legal_check_gaps` 查漏，对每条提示缺口核实是否需要补充模型或说明不涉及原因（记住：非严格模式 `strictOk` 为 `null` 仅代表未作判定，即使 `strict=true` 且 `strictOk=true` 也只说明图内已知显式 supporting 已覆盖，**绝不向用户宣称「法律要件已穷尽/绝无遗漏」**）→ 用 `legal_get_model_spec` 读候选 `modelId` 的参数口径（结合 `externalFacts`/`externalFactsArr` 原文清单、`assumptions`、`conclusion`、`scopeNote`、参数 `typeLabel`/`unit` 与结构体字段名综合理解每个参数填什么，不做逐参数位置硬猜；注意单位是分/元、工作日/自然日、是否扣除法定不计入期间等）。先在工具列表里选定 `modelId`，绝不凭印象拼 `modelId`。
 2. 把案情事实映射成 `args`；有原话依据的填实值并附 `evidence`（摘录卷宗连续原话、数值要对上），没把握的填 `undetermined`/`null`。
 3. 组装 `conclusion`、`logic`、`quotes`、`caseMaterials` 调 `legal_selfcheck`。
 4. 若 `rejected`：逐项读 `reason`/`help` 修正后由你决定是否再提交；不要为骗过检查而篡改模型输出含义或编造引文/原话。

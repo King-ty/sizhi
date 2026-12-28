@@ -4,7 +4,7 @@
 
 ## 1. 单文件可执行路线对比 PoC（限时实测）
 
-构建方式：`scripts/build-exe.mjs` 先用 esbuild 将统一入口 `cli/sizhi.mjs` 与静态生成的 `glue-registry.mjs`（import 全部 84 个分包 glue 工厂）打成单个 CJS bundle（`platform: 'node'`、`format: 'cjs'`、minify），通过 esbuild `define` 注入版本号、打包标记与内嵌 `SKILL.md` 文本，并将 `import.meta.url` 替换为 `banner` 提供的 `__filename` file URL。`.wasm` 模型字节一律经共享 `WasmModelBridge` 从 `ResourceSource` 读入并传 `wasmBinary` 给 glue 工厂实例化（glue 不自行找 `.wasm` 路径）。
+构建方式：`scripts/build-exe.mjs` 先用 esbuild 将统一入口 `cli/sizhi.mjs` 与静态生成的 `glue-registry.mjs`（import 全部 84 个分包 glue 工厂）打成单个 CJS bundle（`platform: 'node'`、`format: 'cjs'`、minify），通过 esbuild `define` 注入版本号、打包标记与内嵌 `SKILL.md` 文本（可选 SQLite FTS5 运行时 `@sqlite.org/sqlite-wasm` 同样内联进单 bundle，并在运行时通过 `instantiateWasm` 钩子用从资源源读取的字节直接 `WebAssembly.instantiate`，绝不依赖二进制旁的 `.wasm` 文件路径；`graphology` 内存图也一并静态打包），并将 `import.meta.url` 替换为 `banner` 提供的 `__filename` file URL。`.wasm` 模型字节一律经共享 `WasmModelBridge` 从 `ResourceSource` 读入并传 `wasmBinary` 给 glue 工厂实例化（glue 不自行找 `.wasm` 路径）。
 
 两种候选路线均实测（把二进制单独拷入 `/tmp` 隔离目录，`env` 仅给 `PATH=/usr/bin:/bin`、`HOME` 与本地 `SIZHI_RESOURCES_DIR`）：
 
@@ -14,7 +14,7 @@
 | 二进制大小 | **139.55 MB** | **120.60 MB** |
 | 干净无 Node PATH `--version` | 退出码 0，输出 `0.3.0` | 退出码 0，输出 `0.3.0` |
 | CLI `selfcheck` pass / reject | 退出码 0（`pass`） / 1（`rejected`） | 退出码 0（`pass`） / 1（`rejected`） |
-| stdio MCP 官方 Client 握手 + `legal_run_model` | 通过（4 工具，`status:"ok"`） | 通过（4 工具，`status:"ok"`） |
+| stdio MCP 官方 Client 握手 + `legal_run_model` | 通过（6 工具，`status:"ok"`） | 通过（6 工具，`status:"ok"`） |
 
 **选型结论**：两者均跑通 WASM 与 MCP，按用户 Q4 规则选体积更小约 19MB、且直接使用 Node 官方运行时（与项目工具链一致）的 **Node SEA 单文件**作为正式路线，无需启用「内置 Node 便携包」兜底。代码仍保留对相邻 `resources/` 目录与标准 `../share/sizhi/resources` 的原生查找能力，供全量离线包直接使用单二进制。
 
@@ -33,7 +33,7 @@
 - 小首包指向只含运行时资源的本地静态 HTTP 源：在线 `selfcheck` pass 退出码 0 / reject 退出码 1，`list`/`spec` 正常（`spec` 返回 `assumptions` 与 `externalFactsArr`）；
 - **按需缓存**：缓存目录里只缓存了 **2/84** 个 `.wasm` 分包（首次自证实际发起 2 次 `.wasm` HTTP 请求），未一次性下载全部 84 个分包；客户端从未请求任何胖清单/预计算/向量 URL；
 - **SHA-256 篡改拒绝**：HTTP 源篡改某个 `.wasm` 返回字节后，独立干净缓存目录下的模型运行以非零退出码失败并报告 `SHA-256` 校验失败（fail-closed，不写入坏缓存）；
-- **离线缓存复跑**：关闭 HTTP 源（`server.listening === false`）后，`--offline` 用已缓存资源跑 `selfcheck` 仍 `pass`；同离线缓存环境（含无效 base URL）下官方 MCP stdio Client 完成握手、列出 4 工具并自证 `pass`；
+- **离线缓存复跑**：关闭 HTTP 源（`server.listening === false`）后，`--offline` 用已缓存资源跑 `selfcheck` 仍 `pass`；同离线缓存环境（含无效 base URL）下官方 MCP stdio Client 完成握手、列出 6 个只读工具并自证 `pass`（同时验证离线缓存下 `legal_search`/`legal_check_gaps` 与已安装 `sqlite-fts5` 调用）；
 - **真实二进制 `install` → MCP → `uninstall`**：二进制 `install` 写出的配置 `command` 为二进制绝对路径、保留原有其他 MCP 条目，写入 `SKILL.md`；直接拿该配置中的 `command`/`args` 用官方 MCP stdio Client 拉起服务并调用 `legal_run_model` 成功；`uninstall` 移除我方条目并清理 `SKILL.md`，保留用户原有条目；
 - **全量离线包 `--offline`**：把离线包目录整体复制到新的隔离目录，断网环境带 `--offline` 跑 `selfcheck` 得 `overall: 'pass'` 且 `quote-verbatim` 检查 `ok:true`（法条原文逐字核验通过）；启动包内 `serve` 实测无 token 返回 401、带 token `/api/run` 正常返回模型真值。
 

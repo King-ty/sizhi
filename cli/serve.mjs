@@ -9,6 +9,7 @@ import path from 'node:path';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createVerifierMcpServer } from './mcp-server.mjs';
 import { getNodeRuntimeDeps, resolveNodeResourceSource, REPO_ROOT } from './node-runtime.mjs';
+import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
 import {
   getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase, verifyQuoteUseCase,
 } from '../lib/app/usecases.ts';
@@ -106,6 +107,19 @@ export async function startSizhiServe(opts = {}) {
       || base === 'verification-vectors.json' || base.startsWith('precompute-');
   };
 
+  let searchGraphRtPromise = null;
+  const getSearchGraphRt = () => {
+    if (!searchGraphRtPromise) {
+      searchGraphRtPromise = Promise.resolve(getResourceSource()).then((resources) => createSearchGraphRuntime({
+        root,
+        resources,
+        bridgeOpts: opts.bridgeOpts || {},
+        ...(opts.installDir ? { installDir: opts.installDir } : {}),
+      }));
+    }
+    return searchGraphRtPromise;
+  };
+
   const token = opts.token || process.env.SIZHI_SERVE_TOKEN || crypto.randomBytes(24).toString('hex');
   const getDeps = opts.getDeps || (() => {
     let p = getDeps._cache;
@@ -139,7 +153,7 @@ export async function startSizhiServe(opts = {}) {
           }
         }
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-        const mcpServer = createVerifierMcpServer('wasm', { root, getDeps });
+        const mcpServer = createVerifierMcpServer('wasm', { root, getDeps, getSearchGraphRuntime: getSearchGraphRt });
         res.on('close', () => {
           Promise.resolve(transport.close()).catch(() => {});
           Promise.resolve(mcpServer.close()).catch(() => {});
@@ -202,6 +216,62 @@ export async function startSizhiServe(opts = {}) {
           if (!quotes) { sendJson(res, 400, { ok: false, error: 'quotes 必须为数组' }); return; }
           const r = await verifyQuoteUseCase(deps, quotes);
           sendJson(res, 200, r);
+          return;
+        }
+        if (pathname === '/api/search' && (method === 'GET' || method === 'POST')) {
+          let params = {};
+          if (method === 'POST') {
+            try { params = JSON.parse(await readRawBody(req) || '{}'); } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
+          } else {
+            params = {
+              query: urlObj.searchParams.get('query') || urlObj.searchParams.get('q') || '',
+              engine: urlObj.searchParams.get('engine') || undefined,
+              scope: urlObj.searchParams.get('scope') || undefined,
+              lawTitle: urlObj.searchParams.get('lawTitle') || undefined,
+              limit: urlObj.searchParams.get('limit') ? Number(urlObj.searchParams.get('limit')) : undefined,
+              offset: urlObj.searchParams.get('offset') ? Number(urlObj.searchParams.get('offset')) : undefined,
+            };
+          }
+          const engineKind = params.engine || 'scan';
+          if (engineKind !== 'scan' && engineKind !== 'sqlite-fts5') { sendJson(res, 400, { ok: false, error: 'engine 仅支持 scan 或 sqlite-fts5' }); return; }
+          const scope = params.scope || 'all';
+          if (!['all', 'models', 'articles'].includes(scope)) { sendJson(res, 400, { ok: false, error: 'scope 仅支持 all、models、articles' }); return; }
+          try {
+            const rt = await getSearchGraphRt();
+            const searchRes = await rt.runSearch({
+              query: String(params.query ?? ''),
+              scope,
+              ...(params.lawTitle ? { lawTitle: String(params.lawTitle) } : {}),
+              limit: params.limit !== undefined ? Number(params.limit) : 20,
+              offset: params.offset !== undefined ? Number(params.offset) : 0,
+            }, engineKind);
+            sendJson(res, 200, { ok: true, ...searchRes });
+          } catch (e) {
+            sendJson(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) });
+          }
+          return;
+        }
+        if (pathname === '/api/gaps' && method === 'POST') {
+          let body;
+          try { body = JSON.parse(await readRawBody(req) || '{}'); } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
+          const ids = new Set();
+          if (Array.isArray(body.modelIds)) for (const x of body.modelIds) if (typeof x === 'string' && x.trim()) ids.add(x.trim());
+          if (body.bundle && typeof body.bundle === 'object' && Array.isArray(body.bundle.claims)) {
+            for (const c of body.bundle.claims) if (c && typeof c.modelId === 'string' && c.modelId.trim()) ids.add(c.modelId.trim());
+          }
+          try {
+            const rt = await getSearchGraphRt();
+            const gapsRes = await rt.runCheckGaps({
+              modelIds: [...ids],
+              strict: Boolean(body.strict),
+              maxDepth: body.maxDepth !== undefined ? Number(body.maxDepth) : 1,
+              limit: body.limit !== undefined ? Number(body.limit) : 30,
+              perGapModelLimit: body.perGapModelLimit !== undefined ? Number(body.perGapModelLimit) : 5,
+            });
+            sendJson(res, 200, gapsRes);
+          } catch (e) {
+            sendJson(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) });
+          }
           return;
         }
         sendJson(res, 404, { ok: false, error: `未知 API 路径：${pathname}` });
