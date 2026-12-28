@@ -1971,12 +1971,33 @@ private def lawOfficialTitleOf (l : CnLaw.LawSource.LawIdentity) : String :=
   | .registered _ => ""
   | .pending _ officialTitle => officialTitle
 
+private def supportRoleStr (r : CnLaw.Interpretation.SupportRole) : String :=
+  match r with
+  | .relatedProvision => "relatedProvision"
+  | .companionNorm => "companionNorm"
+  | .authoritativeInterpretation => "authoritativeInterpretation"
+  | .historicalText => "historicalText"
+
 private def artStrOf (a : CnLaw.ArticleId) : String :=
   toString a.base ++ (
     match a.extension with
     | .plain => ""
     | .inserted n _ => "_" ++ toString n
     | .dotted d _ => "." ++ d)
+
+private def supportEntryJson (s : CnLaw.Interpretation.InterpretiveSupport CnLaw.LawSource.SourceText) : Lean.Json :=
+  let pr := s.source.provision
+  Lean.Json.mkObj [
+    ("lawId", Lean.Json.str (lawStrOf pr.law)),
+    ("lawRegKind", Lean.Json.str (lawRegKindOf pr.law)),
+    ("lawOfficialTitle", Lean.Json.str (lawOfficialTitleOf pr.law)),
+    ("edition", Lean.Json.str pr.edition),
+    ("article", Lean.Json.str (artStrOf pr.article)),
+    ("paragraph", Lean.Json.str pr.paragraph),
+    ("quote", Lean.Json.str s.source.quotation),
+    ("role", Lean.Json.str (supportRoleStr s.role)),
+    ("scopeNote", Lean.Json.str s.scopeNote)
+  ]
 
 def metaJsonOfModel {α : Type} (m : CnLaw.LegalModel α) : String :=
   let src := m.reading.source
@@ -1993,7 +2014,8 @@ def metaJsonOfModel {α : Type} (m : CnLaw.LegalModel α) : String :=
     ("scopeNote", Json.str m.reading.scopeNote),
     ("externalFactsArr", Json.arr (m.reading.externalFacts.toArray.map Json.str)),
     ("externalFacts", Json.str (String.intercalate "；" m.reading.externalFacts)),
-    ("assumptions", Json.arr (m.reading.assumptions.toArray.map Json.str))
+    ("assumptions", Json.arr (m.reading.assumptions.toArray.map Json.str)),
+    ("supporting", Json.arr (m.reading.supporting.toArray.map supportEntryJson))
   ])
 
 def namespaceNameOf (batchTag : String) : String :=
@@ -2105,6 +2127,7 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
   let metaExpr ← mkAppM `RuleSandbox.BridgeMeta.metaJsonOfModel #[mkConst n]
   let metaRes ← Lean.Meta.evalExpr String (mkConst ``String) metaExpr
   let metaParsed := match Lean.Json.parse metaRes with | .ok j => j | .error _ => Json.mkObj []
+  let supportingJson := match metaParsed with | .obj o => (match o.get? "supporting" with | some j => j | _ => Json.arr #[]) | _ => Json.arr #[]
   let (lawId, lawRegKind, lawOfficialTitle, edition, article, paragraph, quote, conclusion, scopeNote, extFacts, extArr, assumpArr) :=
     match metaParsed with
     | .obj o =>
@@ -2189,6 +2212,7 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
       ("externalFacts", Json.str extFacts),
       ("externalFactsArr", Json.arr extArr),
       ("assumptions", Json.arr assumpArr),
+      ("supporting", supportingJson),
       ("typeSupported", Json.bool true),
       ("params", paramsJson),
       ("result", resultJson)
@@ -2202,6 +2226,7 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
       ("lawRegKind", Json.str lawRegKind),
       ("lawOfficialTitle", Json.str lawOfficialTitle),
       ("article", Json.str article),
+      ("supporting", supportingJson),
       ("typeSupported", Json.bool false),
       ("skipReason", Json.str reason)
     ], none)

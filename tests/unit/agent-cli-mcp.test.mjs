@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { LocalFsSource } from '../../adapters/node-resource-sources.ts';
+import { installSqliteFromSource } from '../../cli/search-engine-install.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const CLI = path.join(ROOT, 'cli/verify.mjs');
@@ -76,19 +79,23 @@ test('CLI selfcheck：通过退 0（含 --text），打回退 1 且文本带 hel
   assert.equal(JSON.parse(runRes.stdout).status, 'ok');
 });
 
-test('官方 MCP SDK stdio 客户端：仅 4 个自证工具，pass/rejected 均正常返回，schema 错标 isError', async () => {
+test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正常返回，检索与查漏可用，schema 错标 isError', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-mcp-test-'));
+  const emptyInstallDir = path.join(tmpRoot, 'empty-sqlite');
+  fs.mkdirSync(emptyInstallDir, { recursive: true });
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [...NODE_FLAGS, path.join(ROOT, 'cli/mcp-server.mjs')],
     cwd: ROOT,
     stderr: 'pipe',
+    env: { ...process.env, SIZHI_SEARCH_SQLITE_DIR: emptyInstallDir, SIZHI_CACHE_DIR: path.join(tmpRoot, 'cache') },
   });
   const client = new Client({ name: 'sizhi-selfcheck-test', version: '1.0.0' }, { capabilities: {} });
   try {
     await client.connect(transport);
     const tools = await client.listTools();
     const names = tools.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['legal_get_model_spec', 'legal_list_models', 'legal_run_model', 'legal_selfcheck']);
+    assert.deepEqual(names, ['legal_check_gaps', 'legal_get_model_spec', 'legal_list_models', 'legal_run_model', 'legal_search', 'legal_selfcheck']);
 
     const listRes = await client.callTool({ name: 'legal_list_models', arguments: { query: '行政许可法', limit: 5 } });
     const listData = JSON.parse(listRes.content[0].text);
@@ -121,7 +128,65 @@ test('官方 MCP SDK stdio 客户端：仅 4 个自证工具，pass/rejected 均
     const runRes = await client.callTool({ name: 'legal_run_model', arguments: { modelId: req.claims[0].modelId, args: req.claims[0].args } });
     assert.ok(!runRes.isError);
     assert.equal(JSON.parse(runRes.content[0].text).run.status, 'ok');
+
+    const sRes = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', scope: 'articles', limit: 5 } });
+    assert.ok(!sRes.isError, 'legal_search scan 正常调用不应 isError');
+    const sData = JSON.parse(sRes.content[0].text);
+    assert.equal(sData.engine, 'scan');
+    assert.ok(sData.articleHits.length > 0);
+
+    const s42 = JSON.parse((await client.callTool({ name: 'legal_search', arguments: { query: '第42条', lawTitle: '行政许可', limit: 5 } })).content[0].text);
+    assert.ok(s42.articleHits.some((h) => h.lawTitle.includes('行政许可') && h.article === '42'));
+
+    const emptyQ = await client.callTool({ name: 'legal_search', arguments: { query: '   ' } });
+    assert.equal(emptyQ.isError, true);
+
+    const notInstalled = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', engine: 'sqlite-fts5' } });
+    assert.equal(notInstalled.isError, true, '指定未安装目录请求 sqlite-fts5 必须 isError=true');
+    assert.ok(JSON.parse(notInstalled.content[0].text).error.includes('search-engine install sqlite'));
+
+    const gSeed = 'CnLaw.Semantics.FirstHireDoubleWage.firstHireRule';
+    const gRes = await client.callTool({ name: 'legal_check_gaps', arguments: { modelIds: [gSeed] } });
+    assert.ok(!gRes.isError);
+    const gData = JSON.parse(gRes.content[0].text);
+    assert.equal(gData.strictEnabled, false);
+    assert.equal(gData.strictOk, null);
+    assert.ok(gData.strictGapCount >= 1);
+    assert.ok(Array.isArray(gData.notes) && gData.notes.length > 0);
+
+    const gStrict = await client.callTool({ name: 'legal_check_gaps', arguments: { modelIds: [gSeed], strict: true, limit: 5 } });
+    assert.ok(!gStrict.isError, 'strictOk=false 在 MCP 中作为正常判定结果返回，不标 isError');
+    const gsData = JSON.parse(gStrict.content[0].text);
+    assert.equal(gsData.strictEnabled, true);
+    assert.equal(typeof gsData.strictOk, 'boolean');
+    assert.ok(gRes.isError !== true);
+
+    const gEmpty = await client.callTool({ name: 'legal_check_gaps', arguments: { modelIds: [] } });
+    assert.equal(gEmpty.isError, true);
+
+    // Real sqlite-fts5 path over MCP stdio after installing into isolated temp directory
+    const installedDir = path.join(tmpRoot, 'installed-sqlite');
+    installSqliteFromSource({ installRoot: installedDir, source: new LocalFsSource(path.join(ROOT, 'public')) });
+    const transport2 = new StdioClientTransport({
+      command: process.execPath,
+      args: [...NODE_FLAGS, path.join(ROOT, 'cli/mcp-server.mjs')],
+      cwd: ROOT,
+      stderr: 'pipe',
+      env: { ...process.env, SIZHI_SEARCH_SQLITE_DIR: installedDir, SIZHI_CACHE_DIR: path.join(tmpRoot, 'cache2') },
+    });
+    const client2 = new Client({ name: 'sizhi-sqlite-mcp-test', version: '1.0.0' }, { capabilities: {} });
+    await client2.connect(transport2);
+    try {
+      const sqlRes = await client2.callTool({ name: 'legal_search', arguments: { query: '行政处罚', engine: 'sqlite-fts5', limit: 5 } });
+      assert.ok(!sqlRes.isError, `安装后 sqlite-fts5 MCP 搜索不应报错：${sqlRes.content?.[0]?.text?.slice(0, 200)}`);
+      const sqlData = JSON.parse(sqlRes.content[0].text);
+      assert.equal(sqlData.engine, 'sqlite-fts5');
+      assert.ok(sqlData.articleHits.length + sqlData.modelHits.length > 0);
+    } finally {
+      await client2.close();
+    }
   } finally {
     await client.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

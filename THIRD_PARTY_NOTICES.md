@@ -30,6 +30,11 @@
 - 项目：Emscripten SDK（`emscripten-core/emsdk`）
 - 许可证：MIT / UIUC 双许可（以 emsdk 仓库内 `LICENSE` 为准）。仅用于构建阶段，不作为运行时依赖分发到最终网页产物之外的宿主环境。
 
+## 5A. 全文检索与内存图依赖
+
+- `graphology`（0.26.0，精确锁定）：许可证 **MIT**，用于内存图 `MultiDirectedGraph` 构建与深度受限路径查询。
+- `@sqlite.org/sqlite-wasm`（3.55.0-build1，精确锁定）：npm 包装代码许可证为 **Apache-2.0**，其内嵌的 SQLite 引擎本体属于 **公有领域（Public Domain）**，详见 `node_modules/@sqlite.org/sqlite-wasm/LICENSE.md`。仅在用户一键安装/启用 SQLite FTS5 检索引擎时加载，默认 `scan` 检索引擎不使用它。
+
 ## 6. Agent 协议与校验依赖（CLI / MCP 工具侧）
 
 - `@modelcontextprotocol/sdk`（Model Context Protocol 官方 TypeScript SDK）：许可证 **MIT**，仅在本地 CLI/MCP stdio 服务端使用，不打包进浏览器网页产物。

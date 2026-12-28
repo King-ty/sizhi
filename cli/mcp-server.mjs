@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// MCP server exposing upstream model lookup/execution and legal argument selfcheck tools (4 read-only tools).
+// MCP server exposing upstream model lookup/execution, selfcheck, fulltext search and graph gap check tools (6 read-only tools).
 // Supports stdio (sizhi mcp / direct run) and Streamable HTTP (sizhi serve) via shared server factory.
 
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { selfCheckUseCase } from '../lib/app/usecases.ts';
 import { getNodeRuntimeDeps, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
+import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
 
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
 
@@ -32,6 +33,24 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
   const modelEngine = engine === 'native' ? 'native' : 'wasm';
   const root = opts.root || REPO_ROOT;
   const bridgeOpts = opts.bridgeOpts || {};
+  let cachedSearchGraphRtPromise = null;
+  const ensureSearchGraphRt = () => {
+    if (opts.getSearchGraphRuntime) return Promise.resolve(opts.getSearchGraphRuntime());
+    if (!cachedSearchGraphRtPromise) {
+      try {
+        cachedSearchGraphRtPromise = Promise.resolve(createSearchGraphRuntime({
+          root,
+          bridgeOpts: opts.searchBridgeOpts || bridgeOpts,
+          ...(opts.installDir ? { installDir: opts.installDir } : {}),
+          ...(opts.resources ? { resources: opts.resources } : {}),
+        }));
+      } catch (e) {
+        cachedSearchGraphRtPromise = Promise.reject(e);
+        cachedSearchGraphRtPromise.catch(() => { cachedSearchGraphRtPromise = null; });
+      }
+    }
+    return cachedSearchGraphRtPromise;
+  };
   let cachedDepsPromise = null;
   const ensureDeps = () => {
     if (opts.getDeps) return opts.getDeps();
@@ -141,6 +160,81 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
       return textResult(report);
     } catch (e) {
       return textResult({ ok: false, error: `请求格式或执行错误：${errText(e)}` }, true);
+    }
+  });
+
+  server.registerTool('legal_search', {
+    title: '法律全文检索（法条正文与模型说明，默认原文精确扫描）',
+    description: [
+      '在锁定全语料法条正文与上游模型说明中做全文检索，帮助从案情口语/法律概念找到相关法条原文和候选 modelId（再配 legal_get_model_spec 看参数、legal_selfcheck 自证）。',
+      '默认 engine="scan"：对锁定原文做内存精确子串扫描，支持中文条号数字归一化（“第四十二条”等价“第42条”）、空格分词 AND、透明打分与命中原因，零安装开箱即用。',
+      '可选 engine="sqlite-fts5"：使用官方 SQLite FTS5 bm25 索引（需先通过 sizhi search-engine install sqlite 一键安装，或网页一键安装按钮）；未安装或索引版本不匹配时返回明确中文错误（isError=true），请按提示安装或改用 scan，不要反复盲试。',
+      '注意：本工具只做文本检索找线索，不判断结论对错，也不改变 legal_selfcheck 的四关与 pass/rejected。',
+    ].join('\n'),
+    inputSchema: z.object({
+      query: z.string().describe('检索关键词（必填非空；空格分隔多个词表示同时命中；支持“第42条”或“第四十二条”）'),
+      scope: z.enum(['all', 'models', 'articles']).optional().describe('检索范围：all 全部（默认）、models 仅模型说明、articles 仅法条正文'),
+      engine: z.enum(['scan', 'sqlite-fts5']).optional().describe('检索引擎：scan 默认原文精确扫描；sqlite-fts5 可选 BM25 索引（需先一键安装）'),
+      lawTitle: z.string().optional().describe('可选限定法律名称子串（如“劳动合同法”）'),
+      limit: z.number().int().min(1).max(200).optional().describe('每类最多返回条数，默认 20，最大 200'),
+      offset: z.number().int().min(0).optional().describe('跳过前 N 条结果用于翻页，默认 0'),
+    }),
+    annotations: READ_ONLY_ANNOTATIONS,
+  }, async ({ query, scope, engine, lawTitle, limit, offset }) => {
+    try {
+      if (typeof query !== 'string' || !query.trim()) throw new Error('搜索关键词不能为空（query 须为非空字符串）');
+      const rt = await ensureSearchGraphRt();
+      const res = await rt.runSearch({
+        query,
+        scope: scope || 'all',
+        ...(lawTitle ? { lawTitle } : {}),
+        limit: limit || 20,
+        offset: offset || 0,
+      }, engine || 'scan');
+      return textResult({ ok: true, ...res });
+    } catch (e) {
+      return textResult({ ok: false, error: errText(e) }, true);
+    }
+  });
+
+  server.registerTool('legal_check_gaps', {
+    title: '关系图查漏（检查论据包是否遗漏上游显式支撑条文/相关条文模型）',
+    description: [
+      '给定一组已选 modelIds（或含 claims[].modelId 的草稿论据包 bundle），基于上游 Reading.supporting 显式支撑关系、模型说明条文提及与法条引用图检查可能遗漏的关联条文并给出候选补充模型。',
+      '默认 strict=false：只返回关联缺漏提示报告（advisory），strictOk 返回 null 表示未作严格判定，不判失败。',
+      'strict=true 时也只把「作者显式 supporting（model-supporting 边）且目标已映射到锁定语料法条节点」的未覆盖关联计入 strictGapCount，strictOk=(strictGapCount===0)；法条引用与说明提及即使 strict 也只提示。',
+      '诚实边界：图关系只覆盖已知文本/法源关联，strictOk=true 或 strictGapCount=0 均不代表法律要件无遗漏，最终论据仍须通过 legal_selfcheck 四关核验。',
+    ].join('\n'),
+    inputSchema: z.object({
+      modelIds: z.array(z.string()).optional().describe('已选模型 ID 数组（与 bundle.claims[].modelId 合并去重，单次最多 200 个）'),
+      bundle: z.record(z.string(), z.unknown()).optional().describe('可选草稿论据包 JSON，自动提取其中 claims[].modelId'),
+      strict: z.boolean().optional().describe('是否启用严格口径判定，默认 false（仅提示）'),
+      maxDepth: z.number().int().min(1).max(3).optional().describe('法条引用关系提示的最大跳数，默认 1'),
+      limit: z.number().int().min(1).max(200).optional().describe('最多返回缺口条数，默认 30（strictGapCount/totalGaps 始终按未截断全量计算）'),
+      perGapModelLimit: z.number().int().min(1).max(20).optional().describe('每个缺口最多列出候选补充模型数，默认 5'),
+    }),
+    annotations: READ_ONLY_ANNOTATIONS,
+  }, async ({ modelIds, bundle, strict, maxDepth, limit, perGapModelLimit }) => {
+    try {
+      const merged = new Set((Array.isArray(modelIds) ? modelIds : []).filter((x) => typeof x === 'string' && x.trim()));
+      if (bundle && typeof bundle === 'object' && Array.isArray(bundle.claims)) {
+        for (const c of bundle.claims) {
+          if (c && typeof c === 'object' && typeof c.modelId === 'string' && c.modelId.trim()) merged.add(c.modelId.trim());
+        }
+      }
+      if (merged.size === 0) throw new Error('请提供非空 modelIds 或包含 claims[].modelId 的 bundle 参数');
+      if (merged.size > 200) throw new Error(`单次查漏模型数量过多（${merged.size} > 200），请分批提交`);
+      const rt = await ensureSearchGraphRt();
+      const res = await rt.runCheckGaps({
+        modelIds: [...merged],
+        strict: Boolean(strict),
+        maxDepth: maxDepth || 1,
+        limit: limit || 30,
+        perGapModelLimit: perGapModelLimit || 5,
+      });
+      return textResult(res);
+    } catch (e) {
+      return textResult({ ok: false, error: errText(e) }, true);
     }
   });
 

@@ -15,15 +15,27 @@ export function computeResourceHashes(publicDir) {
     if (fs.existsSync(p) && fs.statSync(p).isFile()) hashes[rel] = sha256File(p);
   };
 
-  for (const rel of ['model-data/models-index.json', 'model-data/corpus-bundle.json', 'model-data/corpus-registry.json', 'wasm/wasm-packs.json']) {
+  for (const rel of [
+    'model-data/models-index.json',
+    'model-data/corpus-bundle.json',
+    'model-data/corpus-registry.json',
+    'model-data/graph-pack-index.json',
+    'wasm/wasm-packs.json',
+  ]) {
     addIfFile(rel);
   }
 
-  for (const sub of ['model-data/spec-packs', 'model-data/corpus-packs']) {
+  for (const sub of ['model-data/spec-packs', 'model-data/corpus-packs', 'model-data/search-packs', 'model-data/search-sqlite', 'model-data/graph-packs']) {
     const dir = path.join(publicDir, sub);
     if (!fs.existsSync(dir)) continue;
     for (const fn of fs.readdirSync(dir).sort()) {
-      if (fn.endsWith('.json')) addIfFile(`${sub}/${fn}`);
+      if (fn.startsWith('.')) continue;
+      if (fn.endsWith('.tmp.sqlite') || fn.endsWith('.sqlite')) continue;
+      if (sub === 'model-data/spec-packs' || sub === 'model-data/corpus-packs') {
+        if (fn.endsWith('.json')) addIfFile(`${sub}/${fn}`);
+      } else {
+        addIfFile(`${sub}/${fn}`);
+      }
     }
   }
 

@@ -15,13 +15,13 @@
 
 | 命令 | 真实覆盖内容 | 前置条件 |
 | --- | --- | --- |
-| `npm test` | 全部 `tests/unit/*.test.mjs`（当前 20 个文件、64 个顶层测试）：架构分层红线、自证四关/消元/`reportHash`、IR 与对撞、逻辑搭建器、元数据 spec 不拆句贴参数、`install/uninstall` 隔离、serve 鉴权、CDN 资源源与缓存、Z3 术语与 WASM 等 | `npm ci`；部分用例需要已准备运行时资源（见下行） |
+| `npm test` | 全部 `tests/unit/*.test.mjs`：架构分层红线、自证四关/消元/`reportHash`、IR 与对撞、逻辑搭建器、元数据 spec 不拆句贴参数、`install/uninstall` 隔离、serve 鉴权、CDN 资源源与缓存、Z3 术语与 WASM，以及检索纯函数/SQLite 参数化与版本校验、图编解码/分桶按需拉取/查漏 strict 口径、真实构建分包（`search-packs`/`graph-packs`/`search-sqlite`）端到端查询等 | `npm ci`；部分用例需要已准备运行时资源（见下行） |
 | `npm run check` / `npm run lint` | `tsc --noEmit` 类型检查、`oxlint --deny-warnings` 静态检查 | `npm ci` |
 | `npm run privacy:check` | 工作区敏感信息扫描（个人绝对路径、令牌等）；`verify` 内还会跑 `--history` 全历史扫描 | 无 |
 | `npm run verify` | **提交/交付前总门禁**（`scripts/verify.mjs`）：`prepare-vendor --include-qa` → 隐私全历史检查 → `tsc` → `oxlint` → 全部单测 → `smoke-bridge.mjs`（引文哈希与桥接冒烟）→ `check-wasm-native.mjs`（原生 vs 现场 WASM 全量 196,024 组向量 100% 对拍与 Lean 公式对拍）→ `npm run build` → 构建产物存在性与 `qa-data` 零泄漏/模型 JSON ≤8MB 瘦身断言 → CLI 正例退出码 0 与打回示例退出码 1 + `help` 契约 | 需完整运行时资源与 `qa-data`、原生桥接和 WASM 已构建（见 README「开发者从源码全量构建与验证」；只想快速拉取锁定预编译资源可先 `npm run fetch:artifacts`） |
-| `npm run test:e2e` | Playwright（chromium 项目，独立端口 `4185`，自动 `vite build` 并起 `serve-dist.mjs`）：`selfcheck.spec.ts`、`human-form.spec.ts`、`logic-builder.spec.ts`、`serve.spec.ts`、`workbench.spec.ts`（当前 15 项） | `npx playwright install --with-deps chromium` + 已构建运行时资源 |
+| `npm run test:e2e`（20 个用例：原 15 + 新增 `search-graph.spec.ts` 5 个全文检索/关联查漏/网页一键安装 SQLite/旧资源回退用例） | Playwright（chromium 项目，独立端口 `4185`，自动 `vite build` 并起 `serve-dist.mjs`）：`selfcheck.spec.ts`、`human-form.spec.ts`、`logic-builder.spec.ts`、`serve.spec.ts`、`workbench.spec.ts`（当前 15 项） | `npx playwright install --with-deps chromium` + 已构建运行时资源 |
 | `npm run build:exe` / `npm run package:local` | esbuild 静态打包并生成 Node SEA 单文件二进制，打出小首包（`small`）与全量离线包（`offline`）到 `release-dist/` 与 `.cache/sizhi-packages/` | 需本机平台工具链与 `postject`（CI 用 `npm install --no-save --package-lock=false postject`） |
-| `npm run verify:exe` | 在干净（无 Node PATH）环境实跑打包二进制：包内哈希与 QA 零泄漏、`--version` 纯净输出、CLI 自证 pass/rejected、`mcp` stdio 工具、`serve`（含发行包内置 `web-ui` 网页与模型索引、API 鉴权）、小首包 HTTP 按需拉取缓存与 `reportHash` 复跑一致、SHA-256 篡改拒绝、`--offline` 断网复跑、全量离线包 `--offline` 自证与 `serve`、`install`→MCP→`uninstall` 隔离闭环 | 已执行打包 |
+| `npm run verify:exe` | 在干净（无 Node PATH）环境实跑打包二进制：包内哈希与 QA 零泄漏、`--version` 纯净输出、CLI 自证 pass/rejected、`mcp` stdio 工具、`serve`（含发行包内置 `web-ui` 网页与模型索引、API 鉴权）、小首包 HTTP 按需拉取缓存与 `reportHash` 复跑一致、SHA-256 篡改拒绝、`--offline` 断网复跑、全量离线包 `--offline` 自证与 `serve`、`install`→MCP→`uninstall` 隔离闭环；另含 6 个 MCP 工具断言、小首包 `search`（scan `--json`/人类可读与 `--offline` 缓存复跑）与 `gaps`（默认 `strictOk=null`、`--strict` 退出码口径）、SQLite 一键安装全流程（未安装报错提示、非交互无 `--yes` 退出码 1 零写入、在线安装与 `status`、离线安装后 `--offline` 检索、`--from-file` 离线包导入与卸载）、stdio MCP 与 `serve` API 的新工具/新端点真实调用 | 已执行打包（先 `npm run package:local` 产出 `release-dist/sizhi-sqlite-search-pack.tar.gz`） |
 | `npm run verify:cdn` | 免装 exe 的远程客户端（`client/`）直连仅含运行时资源的静态 HTTP 源：磁盘缓存与纯内存模式全流程、自证 pass/rejected、离线缓存、零 `qa-data` 访问 | 已构建运行时资源与打包 bundle |
 
 日常改代码最小门禁：`npm run privacy:check && npm run check && npm run lint && npm test`；合并前必须通过 CI 的完整 `npm run verify` 与 `npm run test:e2e`。
@@ -62,11 +62,11 @@
    - 分别篡改制造 ① 模型真值不符（`model-truth`）、② 公式/结论不符或 `undetermined` 结论（`logic-entailment`）、③ 引文错字或条号错配（`quote-verbatim`）、④ 卷宗不存在摘录（`evidence-anchor`，且文案含「不等于」事实已证明提示）→ 对应 check `ok:false`、`reason`/`help` 非空、退出码 `1`；
    - 消元样例断言 `pass` 且 `keyFacts.irrelevant` 与 `keyFacts.critical` 均非空并带原话/出处。
 5. **CLI 契约**：`--stdin` 管道输入 pass 包退出码 `0`；非法 JSON 退出码 **`2`**；`--compact` 单行可 `JSON.parse` 且不混入第二份 JSON。
-6. **MCP stdio 官方 SDK 契约**：`tools/list` 恰为 `legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck` 4 个工具；逐个真调用结果正确；`legal_selfcheck` 对 pass 和 rejected 均 `isError !== true`，对非法 schema 请求 `isError === true`；关闭 stdin（EOF）后进程以退出码 `0` 结束且 stdout 每行都是合法 JSON-RPC。
+6. **MCP stdio 官方 SDK 契约**：`tools/list` 恰为 `legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`、`legal_search`、`legal_check_gaps` 6 个工具；逐个真调用结果正确（含 `legal_search` 默认 scan 命中、指定未安装目录请求 `sqlite-fts5` 返回中文安装提示 `isError=true`、安装后真跑 `sqlite-fts5` 成功，`legal_check_gaps` 非严格 `strictOk === null`）；`legal_selfcheck` 对 pass 和 rejected 均 `isError !== true`，对非法 schema 请求 `isError === true`；关闭 stdin（EOF）后进程以退出码 `0` 结束且 stdout 每行都是合法 JSON-RPC。
 7. **`serve` 全功能**（带 token）：
    - 安全：无 token 请求 `/api/models`、`/api/run`、`/mcp` 均 `401`；`--host 0.0.0.0` 拒绝启动；
    - REST：`/api/health`、`/api/models`、`/api/spec`、`/api/run` 正常；`/api/selfcheck` 对 pass 与 rejected **均返回 HTTP 200**，JSON 与本地 CLI 输出 `deepEqual`；`/api/quotes/verify` 真引文通过、篡改引文不通过；
-   - Streamable HTTP `/mcp`：官方 `StreamableHTTPClientTransport` 带 `Authorization: Bearer` 握手、`listTools` 为 4 个、`callTool` 自证 pass/rejected 均 `isError !== true`；
+   - Streamable HTTP `/mcp`：官方 `StreamableHTTPClientTransport` 带 `Authorization: Bearer` 握手、`listTools` 为 6 个、`callTool` 自证 pass/rejected 与 `legal_search`/`legal_check_gaps` 调用均 `isError !== true`；HTTP `/api/search` 与 `/api/gaps` 同样鉴权并返回一致口径结果；
    - 网页与资源：`/` 返回含 `<script` 的 HTML，`/assets/*.js` 200 且 Content-Type 为 JS，`/model-data/models-index.json` 200 且 `models.length === 24503`。
 8. **在线/离线缓存口径**：
    - `small`：在线自证 pass 与离线（`--offline --base-url http://127.0.0.1:1`）缓存复跑 `reportHash` 完全一致；

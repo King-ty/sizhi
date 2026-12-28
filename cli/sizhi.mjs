@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unified `sizhi` entry: --version | mcp | install | uninstall | serve | selfcheck(list/spec/run...).
+// Unified `sizhi` entry: --version | mcp | install | uninstall | search | gaps | search-engine | serve | selfcheck(list/spec/run...).
 
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { runVerifyCli } from './verify.mjs';
 import { runInstallCli } from './install.mjs';
 import { runServeCli } from './serve.mjs';
 import { runRemoteCli } from '../client/index.mjs';
+import { runGapsCli, runSearchCli, runSearchEngineManageCli } from './search-cli.mjs';
 
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
 
@@ -55,6 +56,15 @@ export async function runSizhiMain(argv = process.argv.slice(2)) {
   if (cmd === 'serve') {
     await runServeCli(sub);
     return undefined; // keep process alive on HTTP listen
+  }
+  if (cmd === 'search') {
+    return runSearchCli(sub);
+  }
+  if (cmd === 'gaps') {
+    return runGapsCli(sub);
+  }
+  if (cmd === 'search-engine') {
+    return runSearchEngineManageCli(sub);
   }
 
   return runVerifyCli(argv);

@@ -57,6 +57,8 @@ test.describe('sizhi serve 本地服务模式端到端（无跳过）', () => {
       try {
         const tools = await client.listTools();
         expect(tools.tools.map((t) => t.name)).toContain('legal_selfcheck');
+        expect(tools.tools.map((t) => t.name)).toContain('legal_search');
+        expect(tools.tools.map((t) => t.name)).toContain('legal_check_gaps');
 
         const passRes = await client.callTool({ name: 'legal_selfcheck', arguments: { request: passExample } });
         expect(passRes.isError).not.toBe(true);

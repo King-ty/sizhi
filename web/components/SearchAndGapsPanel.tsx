@@ -1,0 +1,343 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ModelBridge } from '../../lib/bridge/types.ts';
+import type { SearchResponse } from '../../lib/search/types.ts';
+import { formatArticleDisplay, type CheckGapsResponse, type GapKind } from '../../lib/graph/types.ts';
+import {
+  getWebSqliteReadyFlag,
+  installOrGetWebSqliteEngine,
+  runWebCheckGaps,
+  searchWithWebEngine,
+} from '../search-graph-client.ts';
+
+interface Props {
+  bridge: ModelBridge;
+  currentModelId: string;
+  onLoadModel: (modelId: string) => void;
+}
+
+const GAP_KIND_LABEL: Record<GapKind, string> = {
+  'supporting-source': '显式支撑法源',
+  'scope-note-mention': '说明提及条文',
+  'article-citation': '法条引用关联',
+};
+
+export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Props) {
+  const [ftQuery, setFtQuery] = useState('');
+  const [ftScope, setFtScope] = useState<'all' | 'models' | 'articles'>('all');
+  const [ftEngine, setFtEngine] = useState<'scan' | 'sqlite-fts5'>('scan');
+  const [ftLoading, setFtLoading] = useState(false);
+  const [ftResult, setFtResult] = useState<SearchResponse | null>(null);
+  const [fallbackModels, setFallbackModels] = useState<Array<{ modelId: string; lawTitle: string; article: string }> | null>(null);
+  const [ftError, setFtError] = useState('');
+
+  const [sqliteReady, setSqliteReady] = useState(false);
+  const [sqliteInstalling, setSqliteInstalling] = useState(false);
+  const [sqliteProgress, setSqliteProgress] = useState('');
+  const [sqliteError, setSqliteError] = useState('');
+
+  const [gapsInput, setGapsInput] = useState('');
+  const [gapsStrict, setGapsStrict] = useState(false);
+  const [gapsLoading, setGapsLoading] = useState(false);
+  const [gapsResult, setGapsResult] = useState<CheckGapsResponse | null>(null);
+  const [gapsError, setGapsError] = useState('');
+  const gapsTouched = useRef(false);
+
+  useEffect(() => {
+    if (!gapsTouched.current && !gapsInput && currentModelId) setGapsInput(currentModelId);
+  }, [currentModelId, gapsInput]);
+
+  const installSqlite = async (): Promise<boolean> => {
+    setSqliteError('');
+    setSqliteInstalling(true);
+    setSqliteProgress('正在准备 SQLite FTS5 一键安装…');
+    try {
+      await installOrGetWebSqliteEngine((stage) => setSqliteProgress(stage));
+      setSqliteReady(true);
+      return true;
+    } catch (e) {
+      setSqliteReady(false);
+      setSqliteError(`${e instanceof Error ? e.message : String(e)}（可切回默认原文精确扫描引擎）`);
+      return false;
+    } finally {
+      setSqliteInstalling(false);
+    }
+  };
+
+  const runSearch = async () => {
+    const q = ftQuery.trim();
+    if (!q) {
+      setFtError('请输入搜索关键词（例如：哺乳、第42条、不可抗力）');
+      return;
+    }
+    setFtError('');
+    setFallbackModels(null);
+    if (ftEngine === 'sqlite-fts5' && !sqliteReady) {
+      const ok = await installSqlite();
+      if (!ok) return;
+    }
+    setFtLoading(true);
+    try {
+      const out = await searchWithWebEngine({ query: q, scope: ftScope, limit: 20 }, ftEngine, bridge);
+      if (out.response) {
+        setFtResult(out.response);
+        setFallbackModels(null);
+      } else {
+        setFtResult(null);
+        setFallbackModels(out.fallbackModels);
+      }
+    } catch (e) {
+      setFtError(e instanceof Error ? e.message : String(e));
+      setFtResult(null);
+    } finally {
+      setFtLoading(false);
+    }
+  };
+
+  const runGaps = async () => {
+    setGapsError('');
+    const raw = gapsInput.trim() || currentModelId;
+    const ids = [...new Set(raw.split(/[\s,，、]+/).map((s) => s.trim()).filter(Boolean))];
+    if (ids.length === 0) {
+      setGapsError('请先在下方选择一个模型，或在输入框填入至少一个模型 ID');
+      setGapsResult(null);
+      return;
+    }
+    setGapsLoading(true);
+    try {
+      const res = await runWebCheckGaps({ modelIds: ids, strict: gapsStrict, maxDepth: 1, limit: 30, perGapModelLimit: 5 }, bridge);
+      setGapsResult(res);
+    } catch (e) {
+      setGapsResult(null);
+      setGapsError(`图资源或查漏计算不可用：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setGapsLoading(false);
+    }
+  };
+
+  const hasSearchOutput = ftResult !== null || fallbackModels !== null;
+
+  return (
+    <div className="search-graph-wrap" style={{ marginBottom: 16 }}>
+      <section className="panel" data-testid="fulltext-search-card" style={{ marginBottom: 16 }}>
+        <div className="row-between">
+          <h2>全文检索（法条正文与模型说明）</h2>
+          <span className="tag">默认原文精确扫描 · 中文条号数字归一化</span>
+        </div>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          按关键词检索锁定语料 2 万余条文正文与全库模型说明（支持「第42条」自动等价「第四十二条」）。找到目标后可一键载入下方中文表单试算，或用关联查漏看是否遗漏相关条文。
+        </p>
+        <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <input
+            type="search"
+            data-testid="ft-search-input"
+            placeholder="输入关键词（如 哺乳、第42条、不可抗力）"
+            value={ftQuery}
+            onChange={(e) => setFtQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void runSearch(); }}
+            style={{ flex: '1 1 260px', minWidth: 220 }}
+          />
+          <select data-testid="ft-search-scope" value={ftScope} onChange={(e) => setFtScope(e.target.value as 'all' | 'models' | 'articles')}>
+            <option value="all">范围：法条+模型</option>
+            <option value="articles">范围：仅法条正文</option>
+            <option value="models">范围：仅模型说明</option>
+          </select>
+          <select data-testid="ft-search-engine" value={ftEngine} onChange={(e) => {
+            const v = e.target.value as 'scan' | 'sqlite-fts5';
+            setFtEngine(v);
+            if (v === 'scan') setSqliteError('');
+          }}>
+            <option value="scan">引擎：原文精确扫描（默认）</option>
+            <option value="sqlite-fts5">引擎：SQLite FTS5（可选）</option>
+          </select>
+          <button type="button" className="btn btn-primary" data-testid="ft-search-btn" disabled={ftLoading || sqliteInstalling} onClick={() => void runSearch()}>
+            {ftLoading ? '检索中…' : '搜索'}
+          </button>
+        </div>
+
+        {ftEngine === 'sqlite-fts5' && (
+          <div className="preset-panel" data-testid="sqlite-install-panel" style={{ marginTop: 8 }}>
+            {sqliteReady || getWebSqliteReadyFlag() ? null : (
+              <div className="small" style={{ marginBottom: 6 }}>
+                SQLite FTS5 为可选专业索引引擎：首次一键安装将在浏览器本地拉取 <code>sqlite3.wasm</code> 与法条/模型索引分包（合计约 22.8MB），逐文件核对 SHA-256 后在内存中只读加载，之后可在本机缓存复用。司直只记录「引擎已就绪」布尔标记，绝不记录任何搜索词或案情内容。
+              </div>
+            )}
+            <div className="toolbar" style={{ gap: 8, alignItems: 'center' }}>
+              <button type="button" className="btn btn-primary" data-testid="install-sqlite-btn" disabled={sqliteInstalling} onClick={() => void installSqlite()}>
+                {sqliteInstalling ? '正在安装/加载…' : sqliteReady ? '重新校验并加载' : '一键安装并启用 SQLite FTS5'}
+              </button>
+              <button type="button" className="btn-small" onClick={() => setFtEngine('scan')}>切回默认 scan 引擎</button>
+              {sqliteProgress && <span className="small muted">{sqliteProgress}</span>}
+            </div>
+            {sqliteReady && (
+              <div className="small" style={{ color: '#15803d', marginTop: 6, fontWeight: 600 }} data-testid="sqlite-engine-status">
+                SQLite FTS5 引擎已就绪（已缓存）
+              </div>
+            )}
+            {sqliteError && (
+              <div className="error-text small" data-testid="sqlite-engine-error" style={{ marginTop: 6 }}>{sqliteError}</div>
+            )}
+          </div>
+        )}
+
+        {ftError && <div className="error-text small" style={{ marginTop: 8 }} data-testid="ft-search-error">{ftError}</div>}
+
+        <div data-testid="ft-search-results" style={{ marginTop: 10 }}>
+          {hasSearchOutput && (
+            <div className="row-between" style={{ marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+              {ftResult ? (
+                <>
+                  <span className="tag tag-ok" data-testid="ft-search-engine-badge">
+                    {ftResult.engine === 'sqlite-fts5' ? '引擎：SQLite FTS5' : '引擎：原文精确扫描'}
+                  </span>
+                  <span className="muted small">
+                    法条展示 {ftResult.articleHits.length} 条、模型展示 {ftResult.modelHits.length} 条（匹配候选统计 {ftResult.stats.matchedRecords}）
+                  </span>
+                </>
+              ) : (
+                <span className="tag">基础模型名检索结果</span>
+              )}
+            </div>
+          )}
+          {fallbackModels !== null && (
+            <div className="warn-banner" data-testid="ft-search-fallback-notice">
+              全文检索原文包未发布到当前站点，已自动回退到基础模型名检索
+            </div>
+          )}
+
+          {ftResult && ftResult.articleHits.length > 0 && (
+            <>
+              <h3 style={{ marginTop: 4 }}>法条正文命中</h3>
+              <div className="model-list" style={{ maxHeight: 360 }}>
+                {ftResult.articleHits.map((h) => (
+                  <div key={h.ref} className="model-item" data-testid="ft-article-item" data-ref={h.ref} style={{ cursor: 'default' }}>
+                    <div className="row-between">
+                      <strong>{h.lawTitle}{h.article ? ` · 第 ${h.article} 条` : ''}</strong>
+                      <span className="muted small">得分 {h.score}</span>
+                    </div>
+                    <div className="small" style={{ margin: '4px 0' }}>{h.snippet}</div>
+                    <div className="muted small">{h.matchReason} · {h.ref}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {ftResult && ftResult.modelHits.length > 0 && (
+            <>
+              <h3>模型说明命中</h3>
+              <div className="model-list" style={{ maxHeight: 360 }}>
+                {ftResult.modelHits.map((m) => (
+                  <div key={m.modelId} className="model-item" data-testid="ft-model-item" data-model-id={m.modelId}>
+                    <div className="row-between">
+                      <strong>{m.lawTitle}{m.article ? ` · 第 ${m.article} 条` : ''}</strong>
+                      <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={() => onLoadModel(m.modelId)}>载入下方表单试算</button>
+                    </div>
+                    <div className="mono small">{m.modelId}</div>
+                    <div className="small" style={{ marginTop: 4 }}>{m.snippet}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {fallbackModels !== null && (
+            <div className="model-list" style={{ maxHeight: 360 }}>
+              {fallbackModels.map((m) => (
+                <div key={m.modelId} className="model-item" data-testid="ft-model-item" data-model-id={m.modelId}>
+                  <div className="row-between">
+                    <strong>{m.lawTitle}{m.article ? ` · 第 ${m.article} 条` : ''}</strong>
+                    <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={() => onLoadModel(m.modelId)}>载入下方表单试算</button>
+                  </div>
+                  <div className="mono small">{m.modelId}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {hasSearchOutput && ftResult && ftResult.articleHits.length === 0 && ftResult.modelHits.length === 0 && (
+            <div className="muted small">未检索到匹配内容（可换关键词或调整范围）。</div>
+          )}
+        </div>
+      </section>
+
+      <section className="panel" data-testid="graph-gaps-card" style={{ marginBottom: 16 }}>
+        <div className="row-between">
+          <h2>关联查漏（法源关系图提示）</h2>
+          <span className="tag">默认仅提示 · strict 仅看显式 supporting</span>
+        </div>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          基于上游作者显式 <code>supporting</code> 法源、条文引用与模型说明提及关系，检查所选论据模型是否漏掉了关联条文，并给出可补充模型候选。注意：图只覆盖已知关系，不构成法律要件无遗漏证明。
+        </p>
+        <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <input
+            type="text"
+            data-testid="gaps-model-input"
+            value={gapsInput}
+            placeholder="模型 ID（多个用逗号或空格分隔；留空取当前详情模型）"
+            onChange={(e) => { gapsTouched.current = true; setGapsInput(e.target.value); }}
+            style={{ flex: '1 1 320px', minWidth: 240 }}
+          />
+          <label className="inline-label small">
+            <input type="checkbox" data-testid="gaps-strict-checkbox" checked={gapsStrict} onChange={(e) => setGapsStrict(e.target.checked)} />
+            严格模式（strict）
+          </label>
+          <button type="button" className="btn btn-primary" data-testid="run-gaps-btn" disabled={gapsLoading} onClick={() => void runGaps()}>
+            {gapsLoading ? '检查中…' : '检查关联漏项'}
+          </button>
+        </div>
+
+        <div data-testid="graph-gaps-result" style={{ marginTop: 10 }}>
+          {gapsError && <div className="error-text small" data-testid="gaps-error">{gapsError}</div>}
+          {gapsResult && (
+            <>
+              <div className={`tag ${!gapsResult.strictEnabled ? '' : gapsResult.strictOk ? 'tag-ok' : 'tag-warn'}`} data-testid="gaps-status" style={{ marginBottom: 6 }}>
+                {gapsResult.strictEnabled
+                  ? `严格模式（strict=true）：strictOk = ${String(gapsResult.strictOk)}，strictGapCount = ${gapsResult.strictGapCount}`
+                  : '仅作关联缺漏提示（未启用严格判定），strictOk = null'}
+              </div>
+              <div className="small muted" style={{ marginBottom: 8 }}>
+                输入 {gapsResult.inputModelCount} 个模型，共 {gapsResult.totalGaps} 项关联提示（本次显示 {gapsResult.gapCount} 项{gapsResult.truncated ? '，已截断' : ''}）；严格口径缺口 {gapsResult.strictGapCount} 项。
+              </div>
+              {gapsResult.gaps.map((g) => (
+                <div key={g.gapId} className="model-item" data-testid="gap-item" style={{ cursor: 'default', marginBottom: 8 }}>
+                  <div className="row-between">
+                    <strong>[{GAP_KIND_LABEL[g.kind]}] {g.targetLawTitle}{formatArticleDisplay(g.targetArticle) ? ` · ${formatArticleDisplay(g.targetArticle)}` : ''}</strong>
+                    <span className={`tag ${g.strictRelevant ? 'tag-warn' : ''}`}>{g.strictRelevant ? '严格口径未覆盖' : '仅提示'}</span>
+                  </div>
+                  {g.edges[0]?.evidence && <div className="small muted" style={{ marginTop: 4 }}>说明/证据：{g.edges[0].evidence}</div>}
+                  {g.candidateModels.length > 0 ? (
+                    <div style={{ marginTop: 6 }}>
+                      <div className="small muted">可补充候选模型（候选总数 {g.totalCandidateModels}，点选可载入下方查看）：</div>
+                      {g.candidateModels.map((c) => (
+                        <div
+                          key={c.modelId}
+                          className="small"
+                          data-testid="gap-candidate"
+                          data-model-id={c.modelId}
+                          onClick={() => onLoadModel(c.modelId)}
+                          style={{ cursor: 'pointer', padding: '4px 0', borderBottom: '1px dashed #eef2f7' }}
+                        >
+                          <span className="mono">{c.modelId}</span>
+                          {c.lawTitle ? ` · 《${c.lawTitle}》${formatArticleDisplay(c.article)}` : ''}
+                          {c.summary ? ` — ${c.summary}` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="small muted" style={{ marginTop: 4 }}>无未选候选模型（候选总数 {g.totalCandidateModels}，或目标为未收录外部法源）。</div>
+                  )}
+                </div>
+              ))}
+              {gapsResult.gaps.length === 0 && (
+                <div className="small" data-testid="gaps-empty">未在图已知关系内发现未覆盖关联（不代表法律要件已穷尽）</div>
+              )}
+              <ul className="muted small" style={{ paddingLeft: 18, marginTop: 8, marginBottom: 0 }}>
+                {gapsResult.notes.map((n, i) => <li key={i}>{n}</li>)}
+              </ul>
+            </>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

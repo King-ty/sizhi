@@ -10,6 +10,7 @@ import { articleMatchesFile, parseArticleNumber, resolveLawInRegistry } from '..
 import { runQuoteChecks } from '../../lib/verify/quote-check.ts';
 import { getWebCorpusResolver, loadWebCorpusBundle } from '../corpus-loader.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
+import { SearchAndGapsPanel } from './SearchAndGapsPanel.tsx';
 
 interface Props {
   bridge: ModelBridge;
@@ -292,6 +293,11 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
 
   return (
     <div data-testid="library-page">
+      <SearchAndGapsPanel
+        bridge={bridge}
+        currentModelId={selected?.id || ''}
+        onLoadModel={(id) => { void selectModel(id); }}
+      />
       <div className="page-grid">
         <section className="panel">
           <h2>法条与模型库</h2>
