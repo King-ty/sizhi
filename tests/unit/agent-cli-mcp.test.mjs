@@ -104,6 +104,8 @@ test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正�
     const listRes = await client.callTool({ name: 'legal_list_models', arguments: { query: '行政许可法', limit: 5 } });
     const listData = JSON.parse(listRes.content[0].text);
     assert.ok(listData.total >= 5);
+    assert.equal(listData.detail, 'summary');
+    assert.ok(listData.models.every(m => typeof m.conclusion === 'string' && !('quote' in m)));
     assert.ok(listData.models.every((m) => m.supported === true));
 
     const allList = JSON.parse((await client.callTool({ name: 'legal_list_models', arguments: { query: '', limit: 5, includeUnsupported: true } })).content[0].text);

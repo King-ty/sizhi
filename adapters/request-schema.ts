@@ -13,6 +13,7 @@ function exact<T extends z.ZodRawShape>(shape: T) {
 const nonempty = z.string().refine(s => s.trim().length > 0, '不能为空');
 
 export const listSchema = exact({
+  detail: z.enum(['basic', 'summary', 'full']).optional().describe('basic 只读基础定位，默认 summary 附上游结论，full 再查引文和来源'),
   query: z.string().optional().describe('可选搜索词（法名、条号或模型名）'),
   limit: z.number().int().min(1).max(200).optional().describe('最多返回条数，默认 50'),
   includeUnsupported: z.boolean().optional().describe('是否同时返回暂不可算的全库目录模型，默认 false'),

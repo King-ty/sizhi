@@ -1,3 +1,4 @@
+import { parseModelsIndex } from '../lib/bridge/model-index.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,7 +57,7 @@ export function buildInventory(root: string, options: Options, profile?: Profile
   const index = (component: Component, format: string, offset = 0) => {
     const file = anchors[component][offset];
     const info = JSON.parse(fs.readFileSync(resourceFile(root, file), 'utf8'));
-    if (info.format !== format || (info.version ?? (format === 'rule-sandbox-corpus-bundle' ? 1 : 0)) !== 1) {
+    if (info.format !== format || (component !== 'models' && (info.version ?? (format === 'rule-sandbox-corpus-bundle' ? 1 : 0)) !== 1)) {
       throw new Error(`资源索引格式不兼容 ${file}`);
     }
     if (info.upstreamCommit !== upstreamCommit) throw new Error(`资源上游提交不匹配（fail-closed）${file}`);
@@ -64,7 +65,7 @@ export function buildInventory(root: string, options: Options, profile?: Profile
   };
   for (const c of selected) for (const file of anchors[c]) add(c, file);
   if (selected.has('models')) {
-    const data = index('models', 'sizhi-models-index');
+    const data = parseModelsIndex(index('models', 'sizhi-models-index'));
     if (!data.models?.length || !data.specPacks?.length
       || data.models.some((row: { specPackIndex: number }) => !Number.isInteger(row.specPackIndex) || !data.specPacks[row.specPackIndex])) {
       throw new Error('参数分包引用不完整。');

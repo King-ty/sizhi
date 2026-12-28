@@ -1,3 +1,4 @@
+import { parseModelsIndex } from '../../lib/bridge/model-index.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -52,7 +53,7 @@ test('installModelDataFromStage 兼容旧格式包：转精简运行时资源、
       assert.equal(fs.existsSync(path.join(pubModel, fat)), false, `运行时目录不得含 ${fat}`);
     }
     assert.equal(fs.existsSync(qaDir), false, 'includeQa=false 时不得写入 qa-data');
-    const idx = JSON.parse(fs.readFileSync(path.join(pubModel, 'models-index.json'), 'utf8'));
+    const idx = parseModelsIndex(JSON.parse(fs.readFileSync(path.join(pubModel, 'models-index.json'), 'utf8')));
     assert.equal(idx.models.length, 1);
 
     installModelDataFromStage({ stageDir, destDir: publicDir, qaDir, includeQa: true, upstreamCommit: 'c1' });

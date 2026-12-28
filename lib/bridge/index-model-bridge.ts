@@ -2,44 +2,14 @@ import { parseArticleNumber } from '../verify/citation.ts';
 import { sharedLoad } from './shared-load.ts';
 import type { ResourceSource } from './resource-source.ts';
 import { joinRelPath } from './resource-source.ts';
-import type { JsonValue, ModelBridge, ModelSpec, ModelSource, ModelSummary, ParamSpec, ResultSpec, RunResult } from './types.ts';
-
-export interface ModelsIndexEntry extends ModelSource {
-  id: string;
-  lawId: string;
-  lawTitle?: string;
-  article: string;
-  paragraph?: string;
-  edition: string;
-  supported: boolean;
-  paramCount: number;
-  specPackIndex: number;
-  sourceEdition?: string;
-  quoteVerbatim?: boolean;
-  skipReason?: string;
-}
-
-export interface ModelsIndexFile {
-  format: 'sizhi-models-index';
-  version: 1;
-  upstreamCommit: string;
-  specPacks: string[];
-  models: ModelsIndexEntry[];
-}
+import type { JsonValue, ModelBridge, ModelSpec, ModelSummary, ParamSpec, ResultSpec, RunResult } from './types.ts';
+import { parseModelsIndex, type ModelsIndexEntry } from './model-index.ts';
+export { parseModelsIndex, type ModelsIndexEntry, type ModelsIndexFile } from './model-index.ts';
 
 export type SpecPackExtra = {
   params: ParamSpec[];
   result: ResultSpec;
 } & Partial<Omit<ModelSpec, 'params' | 'result'>>;
-
-export function parseModelsIndex(raw: unknown): ModelsIndexFile {
-  if (!raw || typeof raw !== 'object') throw new Error('models-index.json 格式不正确');
-  const j = raw as Partial<ModelsIndexFile>;
-  if (j.format !== 'sizhi-models-index' || !Array.isArray(j.models) || !Array.isArray(j.specPacks)) {
-    throw new Error('models-index.json 格式不正确（期望 format=sizhi-models-index）');
-  }
-  return raw as ModelsIndexFile;
-}
 
 export function modelIndexEntryToSummary(e: ModelsIndexEntry): ModelSummary {
   return {
@@ -51,6 +21,8 @@ export function modelIndexEntryToSummary(e: ModelsIndexEntry): ModelSummary {
     paragraph: e.paragraph ?? '',
     edition: e.edition || '',
     supported: e.supported !== false,
+    ...(e.conclusion !== undefined ? { conclusion: e.conclusion } : {}),
+    ...(e.precomputeMode ? { precomputeMode: e.precomputeMode } : {}),
     paramCount: e.paramCount ?? 0,
     quoteVerbatim: Boolean(e.quoteVerbatim),
     sourceStatus: e.sourceStatus ?? 'unverified',
@@ -166,6 +138,9 @@ export class IndexModelBridge implements ModelBridge {
     if (!extra) throw new Error(`参数分包 ${packFile} 中未找到模型：${modelId}`);
     if (!Array.isArray(extra.params) || extra.params.length !== entry.paramCount) {
       throw new Error(`参数分包 ${packFile} 的签名与运行目录不一致`);
+    }
+    if (idx.version === 2 && (typeof extra.quote !== 'string' || extra.conclusion !== entry.conclusion)) {
+      throw new Error(`参数分包 ${packFile} 缺少引文或与模型目录的结论不一致`);
     }
     const summary = modelIndexEntryToSummary(entry);
     const dot = modelId.lastIndexOf('.');
