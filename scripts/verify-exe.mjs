@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import { localInventory, checkResources } from '../adapters/node-resource-inventory.ts';
 import { verifyInstall } from './verify-runtime.mjs';
+import { parseModelsIndex } from '../lib/bridge/model-index.ts';
 import { inventoryPath } from '../lib/resources/manifest.ts';
 import { currentRelease } from './runtime-hashes.mjs';
 import http from 'node:http';
@@ -314,8 +315,8 @@ async function verifySmall({ tmp, summary, binName, report }) {
         const jsR = await fetch(assetUrl);
         assertTrue(jsR.status === 200 && (jsR.headers.get('content-type') || '').includes('javascript'), '打包 web-ui JS 资源不可访问');
         const idxR = await fetch(sBase + '/model-data/models-index.json');
-        const idxJ = await idxR.json();
-        assertTrue(idxR.status === 200 && Array.isArray(idxJ.models) && idxJ.models.length > 1000, 'serve 网页模型索引 /model-data/models-index.json 不可用');
+        const idxJ = parseModelsIndex(await idxR.json());
+        assertTrue(idxR.status === 200 && idxJ.models.length === summary.stats.models && idxJ.models.some(m => m.id === ART42 && m.conclusion), 'serve 网页模型索引 /model-data/models-index.json 不可用');
         const api401 = await fetch(sBase + '/api/models');
         const api200 = await fetch(sBase + '/api/models?query=art42GeneralTimeLimit', { headers: { Authorization: `Bearer ${spToken}` } });
         assertTrue(api401.status === 401 && api200.status === 200, '小首包 serve /api/models 鉴权异常');
@@ -485,8 +486,8 @@ async function verifyOffline({ tmp, summary, binName, report }) {
       const oHtmlTxt = await oHtml.text();
       assertTrue(oHtml.status === 200 && oHtmlTxt.includes('<script'), '离线包 serve 首页未返回打包网页');
       const oIdx = await fetch(`http://127.0.0.1:${freePort}/model-data/models-index.json`);
-      const oIdxJ = await oIdx.json();
-      assertTrue(oIdx.status === 200 && Array.isArray(oIdxJ.models) && oIdxJ.models.length > 1000, '离线包 serve 断网 /model-data/models-index.json 不可用');
+      const oIdxJ = parseModelsIndex(await oIdx.json());
+      assertTrue(oIdx.status === 200 && oIdxJ.models.length === summary.stats.models && oIdxJ.models.some(m => m.id === ART42 && m.conclusion), '离线包 serve 断网 /model-data/models-index.json 不可用');
       const request = async (endpoint) => fetch(`http://127.0.0.1:${freePort}/${endpoint}`, { headers: { Authorization: `Bearer ${token}` } });
       const search = async (engine) => request('api/search?q=' + encodeURIComponent('哺乳') + '&engine=' + engine + '&scope=articles');
       const scan = await (await search('scan')).json();
