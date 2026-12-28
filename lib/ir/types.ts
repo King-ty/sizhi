@@ -1,6 +1,6 @@
 export type Tri = 'established' | 'negated' | 'undetermined';
 
-export type UnitTag = 'none' | 'yuan' | 'fen' | 'day' | 'hour' | 'workday' | 'month';
+export type UnitTag = 'none' | 'yuan' | 'fen' | 'day' | 'hour' | 'workday' | 'month' | 'year';
 
 export type ScalarType = 'tri' | 'int';
 

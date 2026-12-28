@@ -13,6 +13,7 @@ const UNIT_ZH: Record<UnitTag, string> = {
   day: '天',
   hour: '小时',
   workday: '个工作日',
+  year: '年',
   month: '个月',
 };
 

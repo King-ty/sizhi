@@ -5,8 +5,10 @@ import type { DraftRule, Expr, Tri, VarDecl } from '../../lib/ir/types.ts';
 import { evalRule } from '../../lib/ir/eval.ts';
 import { ruleToZhLines, triToZh, unitToZh } from '../../lib/ir/print.ts';
 import type { ModelInputMapping, MappingBinding } from '../../lib/collide/mapping.ts';
-import { buildModelArgs, extractModelConclusion } from '../../lib/collide/mapping.ts';
-import { runCollisionBatch, type CollisionSummary, type ConflictMode, type CollisionCase } from '../../lib/collide/engine.ts';
+import { ResultConversionEditor, UnitSelect } from './ResultConversionEditor.tsx';
+import { describeConversion } from '../../lib/collide/result-conversion.ts';
+import { buildModelArgs, extractModelConclusion, mappingIssue } from '../../lib/collide/mapping.ts';
+import { isConflict, runCollisionBatch, type CollisionSummary, type ConflictMode, type CollisionCase } from '../../lib/collide/engine.ts';
 import { generateCandidateBindings } from '../../lib/collide/candidates.ts';
 import { minimizeBindingAsync } from '../../lib/collide/minimize.ts';
 import { buildReport, renderMarkdownReport, type CollisionReport } from '../../lib/collide/report.ts';
@@ -38,6 +40,8 @@ interface Props {
 }
 
 const LEVEL_TEXT: Record<string, string> = {
+  incomplete: '分析未完成',
+  'no-valid-comparison': '本轮没有有效比较',
   exhaustive: '已穷举全域（该输入域全部组合均已验证）',
   'counterexample-confirmed': '反例已确认（存在具体冲突输入）',
   'no-conflict-found': '本轮未发现冲突',
@@ -48,6 +52,7 @@ export function WorkbenchPage(props: Props) {
   const { switchingTo, onReport } = props;
   const [loadedSpec, setSpec] = useState<ModelSpec | null>(null);
   const spec = !switchingTo && loadedSpec?.id === selectedModelId ? loadedSpec : null;
+  const issue = spec && mapping ? mappingIssue(draft, mapping, spec) : '请先选择模型并完成映射。';
   const [runMode, setRunMode] = useState<'exhaustive' | 'sample' | 'z3'>('exhaustive');
   const [conflictMode, setConflictMode] = useState<ConflictMode>('both-opposite');
   const [z3Target, setZ3Target] = useState<'draft-yes' | 'draft-no'>('draft-yes');
@@ -117,13 +122,9 @@ export function WorkbenchPage(props: Props) {
     const args = buildModelArgs(mapping, input);
     const r = await bridge.run(mapping.modelId, args);
     if (r.status !== 'ok' || r.result === undefined) return { ok: false, draftC, modelC: null };
-    const modelC = extractModelConclusion(r.result, mapping.resultExtract);
+    const modelC = extractModelConclusion(r.result, mapping.resultExtract, input, spec?.result);
     if (modelC === null) return { ok: false, draftC, modelC: null };
-    const conflict = conflictMode === 'both-opposite'
-      ? draftC !== modelC
-      : conflictMode === 'draft-yes-model-no'
-        ? draftC === 'established' && modelC === 'negated'
-        : draftC === 'negated' && modelC === 'established';
+    const conflict = isConflict(draftC, modelC, conflictMode);
     return { ok: conflict, draftC, modelC };
   };
 
@@ -131,8 +132,8 @@ export function WorkbenchPage(props: Props) {
     const current = beginRun();
     setSummary(null);
     onReport(null, '');
-    if (!mapping || !spec || mapping.modelId !== spec.id) {
-      setRunError('请先选择模型并完成映射');
+    if (!mapping || !spec || issue) {
+      setRunError(issue || '请先选择模型并完成映射');
       return;
     }
     setRunning(true);
@@ -216,7 +217,9 @@ export function WorkbenchPage(props: Props) {
         quoteSourceFile: spec.quoteSourceFile,
         quoteFileSha256: spec.quoteFileSha256,
         modelParamLines: spec.params.map((p) => `参数 ${p.index + 1}（${p.name}）：类型 ${p.typeLabel}${p.unit && p.unit !== 'none' ? `，单位 ${unitToZh(p.unit)}` : ''}`),
-        mappingTextLines: (mapping.bindings || []).map((b) => describeMappingLine(b, draft.vars)),
+        conversion: mapping.resultExtract,
+        mappingTextLines: [...mapping.bindings.map((b) => describeMappingLine(b, draft.vars)),
+          `结果判断为 ${describeConversion(mapping.resultExtract, draft.vars)}`],
         summary: finalSummary,
         methodLabel,
         z3Used,
@@ -303,21 +306,9 @@ export function WorkbenchPage(props: Props) {
               </div>
             ))}
           </div>
-          {mapping && (
-            <div className="row-inline">
-              <label>结果取值方式：</label>
-              <select data-testid="result-extract" value={mapping.resultExtract.kind === 'index' ? `index:${mapping.resultExtract.index}` : mapping.resultExtract.kind} onChange={(e) => {
-                const v = e.target.value;
-                if (v.startsWith('index:')) setMapping({ ...mapping, resultExtract: { kind: 'index', index: Number(v.split(':')[1]) } });
-                else setMapping({ ...mapping, resultExtract: { kind: 'direct' } });
-              }}>
-                <option value="direct">直接读取返回值（FactStatus）</option>
-                <option value="index:0">元组第 1 项</option>
-                <option value="index:1">元组第 2 项</option>
-                <option value="index:2">元组第 3 项</option>
-              </select>
-            </div>
-          )}
+          {mapping && spec && <ResultConversionEditor result={spec.result} vars={draft.vars} value={mapping.resultExtract}
+            onChange={resultExtract => setMapping({ ...mapping, resultExtract })} />}
+          {issue && spec && <p className="error-text" role="alert" data-testid="mapping-issue">{issue}</p>}
         </section>
 
         <section className="panel">
@@ -336,7 +327,9 @@ export function WorkbenchPage(props: Props) {
                   value={v.label}
                   onChange={(e) => setDraft({ ...draft, vars: draft.vars.map((x) => x.id === v.id ? { ...x, label: e.target.value } : x) })}
                 />
-                <span className="tag">{v.type === 'tri' ? '三值' : `数值${v.unit && v.unit !== 'none' ? `（${unitToZh(v.unit)}）` : ''}`}</span>
+                {v.type === 'int' ? <UnitSelect label={`${v.label}单位`} value={v.unit ?? 'none'}
+                  onChange={unit => setDraft({ ...draft, vars: draft.vars.map(x => x.id === v.id ? { ...x, unit } : x) })} />
+                  : <span className="tag">三值</span>}
               </div>
             ))}
           </div>
@@ -404,7 +397,7 @@ export function WorkbenchPage(props: Props) {
             )}
           </div>
           <div className="toolbar">
-            <button type="button" className="btn-primary" data-testid="run-check-btn" disabled={running || !spec || mapping?.modelId !== spec.id} onClick={runCheck}>
+            <button type="button" className="btn-primary" data-testid="run-check-btn" disabled={running || !!issue} onClick={runCheck}>
               {running ? '运行中…' : '开始检查'}
             </button>
             <button type="button" className="btn" data-testid="cancel-check-btn" disabled={!running} onClick={() => { cancelRef.current = true; }}>取消</button>
@@ -426,9 +419,15 @@ export function WorkbenchPage(props: Props) {
             <div className="stat-box">已测试输入：<strong data-testid="tested-count">{summary.testedCount}</strong></div>
             <div className="stat-box" data-testid="uncovered-count">超出覆盖未计：{summary.uncoveredCount}</div>
           </div>
+          <p className="small" data-testid="comparison-counts">
+            有效比较 {summary.validCount} 组，其中含未确定 {summary.unknownCount} 组。执行失败 {summary.executionFailureCount} 组，提取失败 {summary.extractionFailureCount} 组。
+          </p>
+          {summary.failures.length > 0 && <details data-testid="comparison-failures"><summary>查看未完成的输入示例</summary>
+            <ul>{summary.failures.map(f => <li key={f.index}>输入 #{f.index} · {f.reason}</li>)}</ul>
+          </details>}
           {z3UsedLast && <div className="ok-text" data-testid="z3-status">Z3 WASM 出题与原版模型对撞已完成，报告已生成。</div>}
           <div className="conflict-cards" data-testid="conflict-cards">
-            {summary.cases.length === 0 && <div className="muted" data-testid="no-conflict-cards">该输入范围内未找到满足当前冲突口径的组合。</div>}
+            {summary.validCount > 0 && summary.cases.length === 0 && <div className="muted" data-testid="no-conflict-cards">该输入范围内未找到满足当前冲突口径的组合。</div>}
             {summary.cases.slice(0, 30).map((c, i) => (
               <article className="conflict-card" key={i} data-testid="conflict-card">
                 <div className="row-between">

@@ -79,6 +79,8 @@ export interface ResultSpec {
   typeLabel: string;
   kind: ResultKind;
   fields?: string[];
+  members?: Record<string, ResultSpec>;
+  unit?: UnitTag;
   triField?: string | null;
   triFields?: string[];
   item?: ResultSpec;

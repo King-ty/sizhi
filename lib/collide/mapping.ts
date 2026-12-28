@@ -1,6 +1,9 @@
+import { validateValueAgainstParam } from '../bridge/schema-validate.ts';
+import { resultChoices, validateConversion, type ResultExtract } from './result-conversion.ts';
 import { isTri } from '../ir/eval.ts';
-import type { Binding, Tri } from '../ir/types.ts';
-import type { JsonValue, ModelSpec } from '../bridge/types.ts';
+import { draftIssue } from '../ir/validate.ts';
+import type { Binding, DraftRule } from '../ir/types.ts';
+import type { JsonValue, ModelSpec, ParamFieldSpec } from '../bridge/types.ts';
 
 export interface MappingBinding {
   argIndex: number;
@@ -11,7 +14,7 @@ export interface MappingBinding {
   factor?: number;
 }
 
-export type ResultExtract = { kind: 'direct' } | { kind: 'index'; index: number } | { kind: 'field'; field: string };
+export { extractModelConclusion, type ResultExtract } from './result-conversion.ts';
 
 export interface ModelInputMapping {
   modelId: string;
@@ -27,6 +30,7 @@ function assignPath(target: JsonValue, path: readonly string[], value: JsonValue
   if (path.length === 0) return value;
   const [head, ...rest] = path;
   const base = isRecord(target) ? { ...target } : {};
+  if (['__proto__', 'constructor', 'prototype'].includes(head)) throw new Error('结构字段路径无效');
   base[head] = assignPath(base[head] ?? {}, rest, value);
   return base;
 }
@@ -77,24 +81,57 @@ export function buildModelArgs(mapping: ModelInputMapping, draft: Binding): Json
   });
 }
 
-export function extractModelConclusion(result: JsonValue, extract: ResultExtract): Tri | null {
-  let target: JsonValue = result;
-  if (extract.kind === 'index') {
-    if (!Array.isArray(result)) return null;
-    target = result[extract.index] ?? null;
-  } else if (extract.kind === 'field') {
-    if (!isRecord(result)) return null;
-    target = result[extract.field] ?? null;
-  }
-  if (isTri(target)) return target;
-  if (typeof target === 'boolean') return target ? 'established' : 'negated';
-  return null;
-}
-
 export function defaultExtractForSpec(spec: ModelSpec): ResultExtract {
   if (spec.result.kind === 'tri' || spec.result.kind === 'bool') return { kind: 'direct' };
   if (spec.result.triField) return { kind: 'field', field: spec.result.triField };
-  if (spec.result.kind === 'tuple-tri' || spec.result.kind === 'tuple') return { kind: 'index', index: 0 };
-  if (spec.result.fields && spec.result.fields.length > 0) return { kind: 'field', field: spec.result.fields[0] };
-  return { kind: 'direct' };
+  const choices = resultChoices(spec.result);
+  if (choices.length === 1 && !choices[0].numeric && !choices[0].listPositions.length) {
+    return { kind: 'path', path: choices[0].path };
+  }
+  return { kind: 'unset' };
+}
+
+function validateInput(p: ParamFieldSpec, b: MappingBinding, rule: DraftRule): string | null {
+  if (b.source === 'const') return validateValueAgainstParam(p, b.constValue, '固定值');
+  if (b.source !== 'var') return '必须选择变量或固定值';
+  const v = rule.vars.find(x => x.id === b.varId);
+  if (!v) return '请绑定已有的草案变量';
+  if (p.kind === 'tri') return v.type === 'tri' && (b.factor ?? 1) === 1 ? null : '三值参数只能映射三值变量';
+  if (v.type !== 'int' || !['int', 'option-int'].includes(p.kind)) return '变量与参数类型不匹配';
+  const from = v.unit ?? 'none', to = p.unit ?? 'none';
+  const factor = b.factor ?? 1;
+  if (!Number.isFinite(factor) || factor <= 0) return '换算系数必须为正数';
+  if (from !== to && !(from === 'yuan' && to === 'fen' && factor === 100)
+    && !(from === 'fen' && to === 'yuan' && factor === 0.01)) return '单位不兼容，请核对变量、参数及换算系数';
+  return null;
+}
+
+function checkBindings(p: ParamFieldSpec, items: MappingBinding[], rule: DraftRule, depth = 0): string | null {
+  if (!items.length) return '未配置参数映射';
+  const whole = items.filter(b => !b.fieldPath?.length);
+  if (whole.length) return items.length === 1 ? validateInput(p, whole[0], rule) : '同一路径不能重复绑定';
+  if (p.kind !== 'struct' || !p.fields?.length || depth > 24) return '该参数不支持此字段路径';
+  if (items.some(b => !p.fields?.some(f => f.name === b.fieldPath?.[0]))) return '结构字段不存在';
+  for (const field of p.fields) {
+    const children = items.filter(b => b.fieldPath?.[0] === field.name).map(b => ({ ...b, fieldPath: b.fieldPath!.slice(1) }));
+    const issue = checkBindings(field, children, rule, depth + 1);
+    if (issue) return `${field.name} ${issue}`;
+  }
+  return null;
+}
+
+export function mappingIssue(rule: DraftRule, mapping: ModelInputMapping, spec: ModelSpec): string | null {
+  if (!mapping || mapping.modelId !== spec.id) return '当前模型与参数映射不一致。';
+  if (!Array.isArray(mapping.bindings) || mapping.bindings.some(b => !b || !Number.isSafeInteger(b.argIndex)
+    || b.argIndex < 0 || b.argIndex >= spec.params.length
+    || (b.fieldPath !== undefined && (!Array.isArray(b.fieldPath) || b.fieldPath.some(k => typeof k !== 'string'))))) {
+    return '参数位置或字段路径无效。';
+  }
+  const invalidRule = draftIssue(rule);
+  if (invalidRule) return invalidRule;
+  for (const [i, p] of spec.params.entries()) {
+    const issue = checkBindings(p, mapping.bindings.filter(b => b.argIndex === i), rule);
+    if (issue) return `参数 #${i + 1} ${issue}`;
+  }
+  return validateConversion(spec.result, mapping.resultExtract, rule.vars);
 }
