@@ -1,3 +1,4 @@
+import { validTarget, type ModelTarget } from '../lib/collide/model-target.ts';
 import type { DraftRule } from '../lib/ir/types.ts';
 import { isTri } from '../lib/ir/eval.ts';
 import { draftIssue } from '../lib/ir/validate.ts';
@@ -8,6 +9,7 @@ export interface WorkspaceSnapshot {
   format: 'rule-sandbox';
   version: 1;
   selectedModelId: string;
+  target?: ModelTarget;
   engine: 'precompute' | 'wasm';
   rule: DraftRule;
   mapping: ModelInputMapping | null;
@@ -63,6 +65,7 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
     format: 'rule-sandbox',
     version: 1,
     selectedModelId: o.selectedModelId,
+    target: validTarget(o.target) ? o.target : undefined,
     engine,
     rule: r as unknown as DraftRule,
     mapping,

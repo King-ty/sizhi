@@ -7,6 +7,7 @@ import { renderMarkdownReport } from '../lib/collide/report.ts';
 import type { Z3WorkerClient } from '../lib/z3/client.ts';
 import type { WorkspaceSnapshot } from './state.ts';
 import { makeBackup } from './state.ts';
+import { modelTarget } from '../lib/collide/model-target.ts';
 import { DraftWorkspace } from './draft-workspace.ts';
 import { DraftBar } from './components/DraftBar.tsx';
 import { buildStarterForModel } from './starter.ts';
@@ -89,11 +90,11 @@ export function App() {
     try {
       await workspace.start();
       if (!current()) return;
-      const spec = await wasmBridge.getModelSpec(id);
+      const [spec, commit] = await Promise.all([wasmBridge.getModelSpec(id), wasmBridge.getUpstreamCommit()]);
       if (!current()) return;
       const st = buildStarterForModel(spec);
       const rule = origin === 'new' ? { ...st.rule, title: '新草案', when: [], unless: [], sourceNote: undefined } : st.rule;
-      workspace.create(makeBackup({ selectedModelId: id, engine: 'wasm', rule, mapping: st.mapping }), origin);
+      workspace.create(makeBackup({ target: modelTarget(spec, commit), selectedModelId: id, engine: 'wasm', rule, mapping: st.mapping }), origin);
     } catch (error) {
       if (current()) setSwitchError(String(error));
     } finally {
@@ -126,7 +127,7 @@ export function App() {
   };
   const handleImportSnapshot = (snap: WorkspaceSnapshot) => {
     resetSelection();
-    workspace.create(snap, 'import');
+    return workspace.create(snap, 'import');
   };
 
   useEffect(() => {
@@ -208,6 +209,13 @@ export function App() {
               onNew={() => void initStarterFor(selectedModelId, 'new')} />
             <WorkbenchPage
               draftId={active.id}
+              target={active.snapshot.target}
+              onMigrate={(target, mapping) => {
+                resetSelection();
+                const original = active.snapshot.rule;
+                const rule = { ...original, title: `${original.title} · 迁移副本` };
+                workspace.create(makeBackup({ selectedModelId: target.modelId, target, engine: 'wasm', rule, mapping }), 'migration');
+              }}
               bridge={activeBridge}
               engine="wasm"
               selectedModelId={selectedModelId}

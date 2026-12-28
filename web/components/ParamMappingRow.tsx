@@ -8,6 +8,7 @@ import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 
 interface Props {
   param: ParamSpec;
+  pending?: boolean;
   binding: MappingBinding;
   draftVars: VarDecl[];
   onChange: (next: MappingBinding) => void;
@@ -24,7 +25,7 @@ function isJsonTextParam(kind: ParamSpec['kind']): boolean {
     || kind === 'adt' || kind === 'sum' || kind === 'fun-table' || kind === 'fn-expr';
 }
 
-export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) {
+export function ParamMappingRow({ param, pending, binding, draftVars, onChange }: Props) {
   const canBindVar = param.kind === 'tri' || param.kind === 'int' || param.kind === 'option-int';
   const compat = compatibleVars(param, draftVars);
   const [rawConst, setRawConst] = useState<string>(() =>
@@ -81,14 +82,14 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
   return (
     <div className="mapping-row" data-testid="mapping-row" data-arg-index={param.index}>
       <div className="mapping-head">
-        <strong>参数 {param.index + 1}</strong>
+        <strong>参数 {param.index + 1}{param.originalName && <> · <code>{param.originalName}</code></>}</strong>
         <span className="tag">{param.typeLabel}</span>
         {param.unit && param.unit !== 'none' && <span className="tag">单位：{unitToZh(param.unit)}</span>}
       </div>
       <div className="mapping-controls">
         <select
           data-testid={`map-source-${param.index}`}
-          value={canBindVar ? binding.source : 'const'}
+          value={pending ? '' : canBindVar ? binding.source : 'const'}
           onChange={(e) => {
             setConstError('');
             const src = e.target.value as 'var' | 'const';
@@ -100,11 +101,12 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
             }
           }}
         >
+          {pending && <option disabled value="">请重新指定映射</option>}
           {canBindVar && <option value="var">绑定草案变量</option>}
           <option value="const">固定值</option>
         </select>
 
-        {binding.source === 'var' && canBindVar ? (
+        {pending ? null : binding.source === 'var' && canBindVar ? (
           <>
             <select
               data-testid={`map-var-${param.index}`}

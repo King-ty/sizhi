@@ -315,3 +315,8 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
 .draft-bar { margin-bottom: 14px; overflow-wrap: anywhere; }
 .draft-bar label { max-width: 100%; display: flex; align-items: center; gap: 8px; }
 .draft-bar select { max-width: min(52vw, 38rem); min-width: 0; }
+
+.target-review, .target-candidate { min-width: 0; overflow-wrap: anywhere; }
+.target-review pre { overflow: auto; max-width: 100%; white-space: pre-wrap; }
+.target-candidate { display: grid; justify-items: start; gap: 4px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.target-candidate code { max-width: 100%; }
