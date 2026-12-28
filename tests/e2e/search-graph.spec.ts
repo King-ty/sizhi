@@ -221,3 +221,30 @@ for (const engine of ['scan', 'sqlite-fts5']) {
     }
   });
 }
+
+test('SQLite 只显示已确认下界，可选择完整计数并按有效命中往返翻页', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto('/#library');
+  await page.getByTestId('ft-search-engine').selectOption('sqlite-fts5');
+  await page.getByTestId('ft-search-scope').selectOption('articles');
+  await page.getByTestId('ft-search-input').fill('赔偿 车');
+  await page.getByTestId('ft-search-btn').click();
+  const nav = page.getByTestId('search-pages');
+  await expect(nav).toContainText('法条至少 21 条', { timeout: 60_000 });
+  const hits = page.getByTestId('ft-article-item');
+  await expect(hits).toHaveCount(20);
+  const first = await hits.allTextContents();
+  await nav.getByRole('button', { name: '统计完整匹配数' }).click();
+  await expect(nav).toContainText('法条共 50 条');
+  await nav.getByRole('button', { name: '下一页' }).click();
+  await expect(nav).toContainText('第 2 页');
+  await nav.getByRole('button', { name: '下一页' }).click();
+  await expect(nav).toContainText('第 3 页');
+  await expect(hits).toHaveCount(10);
+  await expect(nav.getByRole('button', { name: '下一页' })).toBeDisabled();
+  await nav.getByRole('button', { name: '上一页' }).click();
+  await expect(nav).toContainText('第 2 页');
+  await nav.getByRole('button', { name: '上一页' }).click();
+  await expect(nav).toContainText('第 1 页');
+  expect(await hits.allTextContents()).toEqual(first);
+});

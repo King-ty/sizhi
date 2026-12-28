@@ -1,3 +1,4 @@
+import { SearchPages } from './SearchPages.tsx';
 import { locationSummary } from '../../lib/search/locator.ts';
 import { editionLabel } from '../../lib/verify/edition.ts';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -33,6 +34,8 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
   const [ftLoading, setFtLoading] = useState(false);
   const [ftResult, setFtResult] = useState<SearchResponse | null>(null);
   const [fallbackModels, setFallbackModels] = useState<Array<{ modelId: string; lawTitle: string; article: string }> | null>(null);
+  const [ftRequest, setFtRequest] = useState<SearchRequest | null>(null);
+  const searchRun = useRef(0);
   const [ftError, setFtError] = useState('');
 
   const [sqliteReady, setSqliteReady] = useState(false);
@@ -73,16 +76,19 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
   };
 
   const executeSearch = async (request: SearchRequest) => {
+    const id = ++searchRun.current;
     setFtError('');
     setFallbackModels(null);
     if (ftEngine === 'sqlite-fts5' && !sqliteReady) {
       const ok = await installSqlite();
-      if (!ok) return;
+      if (!ok || searchRun.current !== id) return;
     }
     setFtLoading(true);
     try {
       const out = await searchWithWebEngine(request, ftEngine, bridge);
+      if (searchRun.current !== id) return;
       if (out.response) {
+        setFtRequest(request);
         setFtResult(out.response);
         setFallbackModels(null);
       } else {
@@ -90,10 +96,11 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
         setFallbackModels(out.fallbackModels);
       }
     } catch (e) {
+      if (searchRun.current !== id) return;
       setFtError(e instanceof Error ? e.message : String(e));
       setFtResult(null);
     } finally {
-      setFtLoading(false);
+      if (searchRun.current === id) setFtLoading(false);
     }
   };
 
@@ -239,7 +246,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
                     {ftResult.engine === 'sqlite-fts5' ? '引擎：SQLite FTS5' : '引擎：原文精确扫描'}
                   </span>
                   <span className="muted small">
-                    法条展示 {ftResult.articleHits.length} 条、模型展示 {ftResult.modelHits.length} 条（匹配候选统计 {ftResult.stats.matchedRecords}）
+                    「{ftResult.query}」本页展示法条 {ftResult.articleHits.length} 条、模型 {ftResult.modelHits.length} 条
                   </span>
                 </>
               ) : (
@@ -247,6 +254,8 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
               )}
             </div>
           )}
+          {ftResult && ftRequest && ftResult.engine === ftEngine && <SearchPages
+            result={ftResult} request={ftRequest} busy={ftLoading} search={executeSearch} />}
           {fallbackModels !== null && (
             <div className="warn-banner" data-testid="ft-search-fallback-notice">
               全文检索原文包未发布到当前站点，已自动回退到基础模型名检索

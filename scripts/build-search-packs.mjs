@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import sqlite3Init from '@sqlite.org/sqlite-wasm';
 import { canonicalEdition } from '../lib/bridge/catalog-editions.ts';
+import { normalizeSearchText } from '../lib/search/normalize.ts';
 import { bigramTokens } from '../lib/search/bigram.ts';
 import { FTS5_DDL_SQL, FTS5_DDL_VERSION } from '../lib/search/sqlite-fts5-engine.ts';
 import { SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
@@ -87,7 +88,7 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
     db.exec('PRAGMA temp_store = MEMORY;');
     db.exec(FTS5_DDL_SQL);
     const stFts = db.prepare('INSERT INTO fts(rowid, lawTitle, body) VALUES (?, ?, ?)');
-    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content, source, paragraph, supported) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content, source, paragraph, supported, ntitle) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const stAddress = db.prepare('INSERT INTO article_keys(number, title, doc) VALUES (?, ?, ?)');
     const stInfo = db.prepare('INSERT OR REPLACE INTO pack_info(k, v) VALUES (?, ?)');
     try {
@@ -95,10 +96,10 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
       rows.forEach((r, i) => {
         const rowid = i + 1;
         const title = String(r.lawTitle || '');
-        stFts.bind([rowid, bigramTokens(title).join(' '), bigramTokens(r.text).join(' ')]).step();
+        stFts.bind([rowid, bigramTokens(normalizeSearchText(title)).join(' '), bigramTokens(normalizeSearchText(r.text)).join(' ')]).step();
         stFts.reset();
         stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.canonicalEdition ?? r.edition ?? ''), String(r.text || ''), r.source ? JSON.stringify(r.source) : null,
-          String(r.paragraph ?? ''), r.supported ? 1 : 0]).step();
+          String(r.paragraph ?? ''), r.supported ? 1 : 0, normalizeSearchText(title)]).step();
         for (const number of articleKeys(r)) {
           stAddress.bind([number, title, rowid]).step();
           stAddress.reset();

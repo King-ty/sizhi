@@ -85,7 +85,7 @@ export function splitQueryTerms(query: string): string[] {
     }
   }
   if (terms.length === 0) throw new Error('搜索关键词不能为空');
-  return terms.slice(0, 20);
+  return terms;
 }
 
 export function extractContextSnippet(rawText: string, rawIndex: number, matchLen: number, radius = 36): string {

@@ -1,3 +1,4 @@
+import { acceptsSearchEdition, fullStats, pageWindow } from './page.ts';
 import { formatArticleDisplay } from '../graph/types.ts';
 import { queryLocator } from '../bridge/catalog-match.ts';
 import { articleSections, lawNameAliases, normalizeLawName, paragraphRanges, parseArticleNumber, parseParagraph } from '../verify/citation.ts';
@@ -106,6 +107,7 @@ export async function locateArticle(req: SearchRequest, scope: SearchScope, engi
   const relatedModels: ModelHit[] = [];
   const label = formatArticleDisplay(q.article.replace('之', '_'));
   for (const row of ar) {
+    if (!acceptsSearchEdition(req, row)) continue;
     const direct = row.source?.level !== 'document' && parseArticleNumber(row.article) === q.article;
     const part = paragraphText(row, direct ? q.paragraph : undefined);
     if (!part) continue;
@@ -118,6 +120,7 @@ export async function locateArticle(req: SearchRequest, scope: SearchScope, engi
   }
 
   for (const row of mr) {
+    if (!acceptsSearchEdition(req, row)) continue;
     const owns = parseArticleNumber(row.article) === q.article;
     const direct = owns && (!q.paragraph || parseParagraph(row.paragraph)?.split('.')[0] === q.paragraph);
     (direct ? modelHits : relatedModels).push({
@@ -129,12 +132,11 @@ export async function locateArticle(req: SearchRequest, scope: SearchScope, engi
   }
   const byModel = (a: ModelHit, b: ModelHit) => a.modelId.localeCompare(b.modelId, 'en');
   const byFile = (a: ArticleHit, b: ArticleHit) => a.ref.localeCompare(b.ref, 'en') || (a.source?.start ?? 0) - (b.source?.start ?? 0);
-  const limit = Math.min(200, Math.max(1, Math.floor(req.limit ?? 20)));
-  const start = Math.max(0, Math.floor(req.offset ?? 0));
+  const { limit, offset: start } = pageWindow(req);
   const total = articleHits.length + modelHits.length;
   const related = relatedArticles.length + relatedModels.length;
   return {
-    engine, query: req.query, scope, stats: { scannedRecords: ar.length + mr.length, matchedRecords: total },
+    engine, query: req.query, scope, ...fullStats(req, ar.length + mr.length, articleHits.length, modelHits.length),
     articleHits: articleHits.sort(byFile).slice(start, start + limit),
     modelHits: modelHits.sort(byModel).slice(start, start + limit),
     location: {

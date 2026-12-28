@@ -50,14 +50,12 @@
     - `model-data/search-sqlite/sqlite3.wasm`（约 0.87MB）；
     - `model-data/search-sqlite/articles-fts.sqlite.gz`、`models-fts.sqlite.gz`（分别约 10.86MB / 11.05MB gzip，合计下载约 22.8MB）；
     - `model-data/search-sqlite/pack-index.json`：记录 `upstreamCommit`、`schemaVersion`、各文件相对 `model-data/` 路径、`sha256`、压缩/解压后字节数。
-  - **FTS5 表结构**：`fts USING fts5(lawTitle, body, content='', tokenize='unicode61')`（contentless 无内容表，避免与 `meta` 重复存原文）；`meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content, source, paragraph, supported)` 存展示用原文与元数据；`pack_info(k, v)` 存 `schemaVersion='4'`、`upstreamCommit`。
+  - **FTS5 表结构**：`fts USING fts5(lawTitle, body, content='', tokenize='unicode61')`（contentless 无内容表，避免与 `meta` 重复存原文）；`meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content, source, paragraph, supported, ntitle)` 存展示用原文与元数据；`pack_info(k, v)` 存 `schemaVersion='5'`、`upstreamCommit`。
   - **中文分词**（`lib/search/bigram.ts`）：纯 TS 确定性的「去重中文相邻二字 bigram + ASCII/数字词」分词，构建期写入 `fts` 前与运行期查询时**调用同一个函数**，不受不同操作系统 ICU/分词库差异影响。
   - **查询构造**（`lib/search/sqlite-fts5-engine.ts`）：
-    - `ftsMatchExpressionFromQuery` 把长度 ≥2 的词元用双引号包裹（内部 `"` 替换为 `""`）以 `AND` 连接为 `"t1" AND "t2"`，通过 `?` 参数绑定传给 `fts MATCH ?`——用户输入永远只是绑定参数，不可能拼接进 SQL 语法（防注入）；
-    - 排序用 `bm25(fts, 4.0, 1.0)`（法名 bigram 命中权重 4 倍于正文）；
-    - 取回后在内存里用与 `scan` 相同的归一化规则复核原文/法名精确包含所有空格分词（消除 bigram 交叉或顺序差异造成的假阳性）；
-    - 单字查询（如「税」，长度 1 的词元不入 bigram 索引）自动退化为参数化 `meta.content LIKE ?` 子串检索并复核；
-    - `lawTitle` 过滤走 `LIKE ? ESCAPE '\'`（转义 `%`、`_`、`\`）。
+    - 按与 Scan 相同的规则归一化法名与正文。仅取每个词内部必然出现的中文双字组，以绑定参数做 FTS5 候选过滤。单字、英文子串等无法保证覆盖的情况走完整记录流。法名筛选按归一化值绑定并转义通配符。
+    - FTS5 按 `bm25(fts, 4.0, 1.0)` 与唯一 `rowid` 排序，完整记录流按 `rowid` 排序。逐条复核法名、版次和全部关键词，仅对确认匹配的记录计数与翻页。
+    - `page.articles` 和 `page.models` 分别给出 `hasMore`、`nextOffset`。只确认下界时提供 `lowerBound`，`stats.exact=false`。默认找到当前页后一个有效匹配即停止。读到末尾时提供 `total`。用 `--exact-total` 或 `exactTotal=true` 可要求完整统计。`--edition YYYY-MM-DD` 按原版次或有证据的规范版次限定范围。
   - **只读反序列化与版本 fail-closed**：下载的 `.gz` 与 `.wasm` 字节先按 `pack-index.json` 做 SHA-256 核对 → `gunzip` → `sqlite3_malloc` 拷贝进 WASM 堆 → `sqlite3_deserialize(..., flags=FREEONCLOSE|READONLY)` 打开内存只读库。首次查询前核对 `pack_info.schemaVersion`，并核对库内 `upstreamCommit` 与 `pack-index.json` 一致；若指定了期望语料 `upstreamCommit` 不一致，直接抛中文错拒绝混用。
 
 ### 2.3 上位法核对提示 `guidance`（`lib/search/guidance.ts`，只读建议）
@@ -135,10 +133,10 @@
 ## 5. 对外接口与页面入口汇总
 
 - **MCP（6 个只读工具，`cli/mcp-server.mjs`）**：原 4 个不变，新增：
-  - `legal_search`：`{ query, scope?, engine?, lawTitle?, exactLawTitle?, includeGuidance?, limit?, offset? }`；空查询、`exactLawTitle=true` 但未给非空 `lawTitle`、未安装却请求 `sqlite-fts5` 等返回 `isError: true` 并附中文说明或安装指引（提示 `sizhi search-engine install sqlite` 或改用 `--engine scan`）。
+  - `legal_search`：`{ query, scope?, engine?, lawTitle?, exactLawTitle?, edition?, exactTotal?, includeGuidance?, limit?, offset? }`；空查询、`exactLawTitle=true` 但未给非空 `lawTitle`、未安装却请求 `sqlite-fts5` 等返回 `isError: true` 并附中文说明或安装指引（提示 `sizhi search-engine install sqlite` 或改用 `--engine scan`）。
   - `legal_check_gaps`：`{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`；返回 `CheckGapsResponse`。
 - **CLI（`cli/search-cli.mjs`）**：
-  - `sizhi search <词...> | --query <词>`：`--engine`、`--scope`、`--law-title`、`--exact-law-title`、`--no-guidance`、`--limit`、`--offset`、`--install-dir`、`--cache-dir`、`--base-url`、`--offline`、`--json`；`--json` 时 stdout 只输出纯 JSON，退出码 `0` 正常（含 0 命中）/`2` 参数或运行错误。
+  - `sizhi search <词...> | --query <词>`：`--engine`、`--scope`、`--law-title`、`--exact-law-title`、`--edition`、`--exact-total`、`--no-guidance`、`--limit`、`--offset`、`--install-dir`、`--cache-dir`、`--base-url`、`--offline`、`--json`；`--json` 时 stdout 只输出纯 JSON，退出码 `0` 正常（含 0 命中）/`2` 参数或运行错误。
   - `sizhi gaps --model <id>`（可重复）/`--bundle <论据包.json>`/`--stdin`：`--strict`、`--max-depth`、`--limit`、`--per-gap-limit` 与通用资源参数；退出码非严格正常 `0`，`--strict` 下 `strictOk=true` 退 `0`、`strictOk=false` 退 `1`，参数/运行错误退 `2`。
 - **HTTP API 与 `serve`**：`serve` 的 `/mcp` 自动暴露全部 6 个工具；另提供带 token 鉴权的 `GET|POST /api/search` 与 `POST /api/gaps`（缺 token 401，参数/配置错误 400，`strictOk=false` 为 HTTP 200 正常结论）。
 - **网页「法条与模型库」**：顶部新增独立「全文检索」卡片（`data-testid="fulltext-search-card"`）与「关联查漏」卡片（`data-testid="graph-gaps-card"`），保留原有 `lib-search` / `lib-model-item` 按 ID/法名快筛完全不变；全文检索命中模型可一键「载入下方表单试算」。

@@ -41,3 +41,18 @@ export function ftsMatchExpressionFromQuery(query: string): string {
   const toks = bigramTokens(query).filter((t) => Array.from(t).length >= 2);
   return toks.map((t) => `"${t.replace(/"/g, '""')}"`).join(' AND ');
 }
+
+/** Only a CJK pair entirely inside one term is a necessary MATCH condition.
+ * ASCII words are tokenized whole, so a substring, e.g. "law" inside "bylaw",
+ * cannot constrain the candidate set. Extra terms are always checked verbatim. */
+export function necessaryPairs(terms: string[]): string {
+  const pairs = new Set<string>();
+  for (const term of terms) {
+    for (let i = 1; i < term.length; i++) {
+      const pair = term.slice(i - 1, i + 1);
+      if (/^[\u3400-\u9fff]{2}$/.test(pair)) pairs.add(`"${pair}"`);
+      if (pairs.size >= 48) return [...pairs].join(' AND ');
+    }
+  }
+  return [...pairs].join(' AND ');
+}
