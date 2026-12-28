@@ -88,6 +88,10 @@ export interface CheckGapsResponse {
   totalGaps: number;
   truncated: boolean;
   inputModelCount: number;
+  /** Valid input, including catalogue models with no outgoing edge. */
+  checkedModelIds: string[];
+  invalidModelIds: string[];
+  complete: boolean;
   gaps: GraphGapItem[];
   notes: string[];
 }

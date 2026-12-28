@@ -1,3 +1,4 @@
+import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
 // Shared Node runtime assembly for search (scan / sqlite-fts5) and law graph gap checking.
 // Used by CLI (search/gaps), MCP tools (legal_search / legal_check_gaps) and serve HTTP API.
 
@@ -108,7 +109,7 @@ export function createSearchGraphRuntime(opts = {}) {
 
   const runCheckGaps = async (req) => {
     const engine = await getGraphEngine();
-    return checkGraphGaps(req, { engine, describeModel });
+    return checkGraphGaps(req, { engine, describeModel, knownModelIds: await modelIdIndex(indexBridge) });
   };
 
   const getScanAvailability = async () => {

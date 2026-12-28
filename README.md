@@ -151,7 +151,7 @@ cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 ```sh
 ./sizhi search 哺乳 --limit 5                    # 默认 scan 原文精确扫描（支持中文条号归一化、--json、--scope、--law-title）
 ./sizhi gaps --model <modelId> --json           # 关系图查漏：默认 strict=false 仅提示（strictOk=null）
-./sizhi gaps --model <modelId> --strict         # 严格模式：仅未覆盖的已映射 supporting 计严格缺口（strictOk=false 退 1）
+./sizhi gaps --model <modelId> --strict         # 无效 ID 使查漏未完成，只有全有效且无未覆盖的已映射 supporting 才严格通过（否则退 1）
 ./sizhi search-engine status                   # 查看默认 scan 包与可选 SQLite FTS5 引擎状态
 ./sizhi search-engine install sqlite --dry-run  # 预览在线一键安装计划；确认后加 --yes 执行（交互终端可直接确认）
 ./sizhi search-engine install sqlite --from-file release-dist/sizhi-sqlite-search-pack.tar.gz --yes  # 离线包一键导入（免手动解压/复制）

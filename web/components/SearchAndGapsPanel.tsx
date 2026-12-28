@@ -371,13 +371,18 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
           {gapsError && <div className="error-text small" data-testid="gaps-error">{gapsError}</div>}
           {gapsResult && (
             <>
+              {!gapsResult.complete && (
+                <div role="alert" className="error-text" data-testid="gaps-invalid">
+                  查漏未完成。以下 ID 不在当前目录：{gapsResult.invalidModelIds.join('、')}。请修正后重新检查全部模型。
+                </div>
+              )}
               <div className={`tag ${!gapsResult.strictEnabled ? '' : gapsResult.strictOk ? 'tag-ok' : 'tag-warn'}`} data-testid="gaps-status" style={{ marginBottom: 6 }}>
                 {gapsResult.strictEnabled
                   ? `严格模式（strict=true）：strictOk = ${String(gapsResult.strictOk)}，strictGapCount = ${gapsResult.strictGapCount}`
                   : '仅作关联缺漏提示（未启用严格判定），strictOk = null'}
               </div>
               <div className="small muted" style={{ marginBottom: 8 }}>
-                输入 {gapsResult.inputModelCount} 个模型，共 {gapsResult.totalGaps} 项关联提示（本次显示 {gapsResult.gapCount} 项{gapsResult.truncated ? '，已截断' : ''}）；严格口径缺口 {gapsResult.strictGapCount} 项。
+                输入 {gapsResult.inputModelCount} 个模型，已检查 {gapsResult.checkedModelIds.length} 个，共 {gapsResult.totalGaps} 项关联提示（本次显示 {gapsResult.gapCount} 项{gapsResult.truncated ? '，已截断' : ''}）；严格口径缺口 {gapsResult.strictGapCount} 项。
               </div>
               {gapsResult.gaps.map((g) => (
                 <div key={g.gapId} className="model-item" data-testid="gap-item" style={{ cursor: 'default', marginBottom: 8 }}>
