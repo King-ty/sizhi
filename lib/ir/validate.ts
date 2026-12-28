@@ -7,6 +7,9 @@ export const unitChoices: UnitTag[] = ['none', 'year', 'month', 'day', 'workday'
 export function draftIssue(rule: DraftRule): string | null {
   if (!rule || !Array.isArray(rule.vars) || !Array.isArray(rule.when) || !Array.isArray(rule.unless)
     || !isTri(rule.then)) return '草案需要变量、适用条件、例外条件与三值结论。';
+  if ((rule.else !== undefined || rule.exception !== undefined) && (!isTri(rule.else) || !isTri(rule.exception))) {
+    return '三分支草案需要同时指定合法的 else 与 exception 结果。';
+  }
   const vars = new Map<string, 'tri' | UnitTag>();
   for (const v of rule.vars) {
     if (!v || typeof v.id !== 'string' || !v.id.trim() || vars.has(v.id)

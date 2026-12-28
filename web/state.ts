@@ -1,13 +1,13 @@
 import { validTarget, type ModelTarget } from '../lib/collide/model-target.ts';
 import type { DraftRule } from '../lib/ir/types.ts';
-import { isTri } from '../lib/ir/eval.ts';
+import { hasBranches, isTri } from '../lib/ir/eval.ts';
 import { draftIssue } from '../lib/ir/validate.ts';
 import type { ResultExtract } from '../lib/collide/result-conversion.ts';
 import type { ModelInputMapping } from '../lib/collide/mapping.ts';
 
 export interface WorkspaceSnapshot {
   format: 'rule-sandbox';
-  version: 1;
+  version: 1 | 2;
   selectedModelId: string;
   target?: ModelTarget;
   engine: 'precompute' | 'wasm';
@@ -37,7 +37,7 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
   if (typeof obj !== 'object' || obj === null) throw new Error('备份内容必须是 JSON 对象');
   const o = obj as Record<string, unknown>;
   if (o.format !== 'rule-sandbox') throw new Error('不是 rule-sandbox 备份文件（缺少 format: "rule-sandbox" 标识）');
-  if (o.version !== 1) throw new Error('备份文件版本不受支持（需要 version = 1）');
+  if (o.version !== 1 && o.version !== 2) throw new Error('备份文件版本不受支持（需要 version 1 或 2）');
   const r = o.rule as Record<string, unknown> | undefined;
   if (typeof r !== 'object' || r === null) throw new Error('备份缺少 rule 字段');
   if (r.format !== 'rule-sandbox-rule') throw new Error('rule 字段格式不正确');
@@ -53,6 +53,7 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
   if (!isTri(r.then)) throw new Error('rule.then 必须是合法三值（established/negated/undetermined）');
   const invalid = draftIssue(r as unknown as DraftRule);
   if (invalid) throw new Error(invalid);
+  if ((o.version === 2) !== hasBranches(r as unknown as DraftRule)) throw new Error('备份版本与草案分支不一致。');
   const mapping = (o.mapping as ModelInputMapping | null | undefined) ?? null;
   if (mapping !== null && (typeof mapping.modelId !== 'string' || !Array.isArray(mapping.bindings)
     || !mapping.bindings.every(b => b && Number.isSafeInteger(b.argIndex) && ['var', 'const'].includes(b.source)
@@ -63,7 +64,7 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
   const engine = o.engine === 'wasm' ? 'wasm' : 'precompute';
   return {
     format: 'rule-sandbox',
-    version: 1,
+    version: o.version,
     selectedModelId: o.selectedModelId,
     target: validTarget(o.target) ? o.target : undefined,
     engine,
@@ -85,9 +86,9 @@ export function parseBackupJson(text: string): WorkspaceSnapshot {
 
 export function makeBackup(snapshot: Omit<WorkspaceSnapshot, 'format' | 'version' | 'savedAt'>): WorkspaceSnapshot {
   return {
-    format: 'rule-sandbox',
-    version: 1,
     ...snapshot,
+    format: 'rule-sandbox',
+    version: hasBranches(snapshot.rule) ? 2 : 1,
     savedAt: new Date().toISOString(),
   };
 }

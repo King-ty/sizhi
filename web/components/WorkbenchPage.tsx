@@ -1,3 +1,4 @@
+import { RuleBranches } from './RuleBranches.tsx';
 import { ModelSelect, useModelPicker } from './ModelPicker.tsx';
 import { modelTarget, targetIssue, type ModelTarget } from '../../lib/collide/model-target.ts';
 import { UnknownModelError } from '../../lib/bridge/index-model-bridge.ts';
@@ -39,6 +40,7 @@ interface Props {
   onImportSnapshot: (snap: WorkspaceSnapshot) => string;
   draft: DraftRule;
   setDraft: (d: DraftRule) => void;
+  forkDraft: (draft: DraftRule) => void;
   mapping: ModelInputMapping | null;
   setMapping: (m: ModelInputMapping) => void;
   onReport: (r: CollisionReport | null, markdown: string) => void;
@@ -352,15 +354,8 @@ export function WorkbenchPage(props: Props) {
           <div className="toolbar">
             <button type="button" className="btn-small" data-testid="add-tri-var-btn" onClick={() => addVar('tri')}>+ 三值变量</button>
             <button type="button" className="btn-small" data-testid="add-int-var-btn" onClick={() => addVar('int')}>+ 数值变量</button>
-            <button
-              type="button"
-              className="btn-small"
-              data-testid="toggle-then-btn"
-              onClick={() => setDraft({ ...draft, then: draft.then === 'established' ? 'negated' : 'established' })}
-            >
-              反转结论 then（当前：{triToZh(draft.then)}）
-            </button>
           </div>
+          <RuleBranches rule={draft} change={setDraft} fork={props.forkDraft} />
 
           <h4>适用条件 when</h4>
           <div data-testid="when-list">
@@ -385,6 +380,11 @@ export function WorkbenchPage(props: Props) {
             const tv = draft.vars.find((v) => v.type === 'tri');
             if (tv) setExprList('unless', [...draft.unless, { kind: 'var', name: tv.id }]);
           }}>+ 添加例外</button>
+
+          <details className="rule-preview">
+            <summary>预览草案规则</summary>
+            <div data-testid="rule-preview">{ruleToZhLines(draft).map((line, i) => <p className="small" key={i}>{line}</p>)}</div>
+          </details>
 
           <h2>4. 运行对撞</h2>
           <div className="toolbar wrap">

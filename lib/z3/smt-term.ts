@@ -1,3 +1,4 @@
+import { hasBranches } from '../ir/eval.ts';
 import type { CompareOp, DraftRule, Expr, Tri } from '../ir/types.ts';
 
 // Tri values encoded as SMT integers: 0 = negated, 1 = undetermined, 2 = established.
@@ -106,9 +107,18 @@ export function encodeExpr(expr: Expr, rule: DraftRule): SmtTerm {
   }
 }
 
+function chooseTri(condition: SmtTerm, yes: SmtTerm, no: SmtTerm): SmtTerm {
+  return ifT(cmpT('==', condition, intT(2)), yes,
+    ifT(cmpT('==', condition, intT(0)), no, ifT(cmpT('==', yes, no), yes, intT(1))));
+}
+
 export function draftConclusionTerm(rule: DraftRule): SmtTerm {
   const whenOk = smtAndTri(rule.when.map((e) => encodeExpr(e, rule)));
   const unlessOk = rule.unless.length === 0 ? intT(0) : smtOrTri(rule.unless.map((e) => encodeExpr(e, rule)));
+  if (hasBranches(rule)) {
+    const ordinary = chooseTri(whenOk, intT(triToSmtInt(rule.then)), intT(triToSmtInt(rule.else)));
+    return chooseTri(unlessOk, intT(triToSmtInt(rule.exception)), ordinary);
+  }
   const clearFire = andBoolT([
     cmpT('==', whenOk, intT(2)),
     cmpT('==', unlessOk, intT(0)),

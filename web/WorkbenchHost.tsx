@@ -134,6 +134,10 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
               onImportSnapshot={handleImportSnapshot}
               draft={active.snapshot.rule}
               setDraft={rule => workspace.change(active.id, { rule })}
+              forkDraft={rule => {
+                resetSelection();
+                workspace.create(makeBackup({ ...active.snapshot, rule }), 'copy');
+              }}
               mapping={active.snapshot.mapping}
               setMapping={mapping => workspace.change(active.id, { mapping })}
               onReport={onReport}
