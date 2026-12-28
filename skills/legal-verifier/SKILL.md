@@ -54,6 +54,7 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 - `conclusion`：`"established"` 或 `"negated"`（填 `"undetermined"` 一定被打回，因为未定结论不算成立）。
 - `claims[].expectedResult` 或 `expectedConclusion`：至少给一个（建议都给或给 `expectedResult`，结构体结果配合可选 `extract`）。也可用 `legal_run_model` 先真算一次确认参数含义，但 `logic` 代入求值系统始终使用模型现场实算值而非你声称的值。
+- 正式自证单独给出 `logic-validity` 检查。每个引用必须能提取三值，`and` 与 `or` 不能为空。常量可用于构造公式，`A OR true`、`A AND false` 等脱离模型仍能确定结论的公式会被打回。`redundantClaims` 只报告未引用或已确认不影响公式的论据，它们仍需通过其他核验。三值比较先检查取值能否改变结论，检查预算不足时须拆分公式。搭建器自由试算不受此限制。
 - `logic` 三值逻辑 AST（Kleene K3 语义，由 Lean `evalLogic` 执行）：
   - `{"op":"var","id":"c1"}`（或 `"op":"claim"`；可选 `"extract":{"field":"violated"}` 或 `{"index":0}`）
   - `{"op":"lit","value":"established"}`（`value` 可为三值字符串或 bool）

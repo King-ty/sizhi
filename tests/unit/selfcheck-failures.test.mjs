@@ -74,7 +74,7 @@ test('真实 Lean 完成首轮核验后中断消元，不得降级为关键前�
   const deps = await getNodeRuntimeDeps('wasm', root, { offline: true });
   let evals = 0;
   const interrupt = async (ast, results) => {
-    if (++evals === 2) throw new Error('模拟消元时引擎中断');
+    if (ast === request.logic && ++evals === 2) throw new Error('模拟消元时引擎中断');
     return deps.logicEval(ast, results);
   };
   await assert.rejects(runSelfCheck(request, { ...deps, logicEval: interrupt }), (e) => {

@@ -8,6 +8,7 @@ export type SelfCheckOverall = 'pass' | 'rejected';
 
 export type SelfCheckCheckCode =
   | 'model-truth'
+  | 'logic-validity'
   | 'logic-entailment'
   | 'quote-verbatim'
   | 'evidence-anchor';
