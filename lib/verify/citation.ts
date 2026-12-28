@@ -1,6 +1,6 @@
 import type { CorpusFileEntry } from './types.ts';
 import { chineseToInt } from './numbers.ts';
-import { normWs } from './text.ts';
+import { findNormalizedSpan, normWs } from './text.ts';
 
 export interface CorpusLawEntry {
   key: string;
@@ -51,32 +51,53 @@ export function lawNameAliases(title: string): string[] {
   return [...out];
 }
 
+const numerals = '[0-9零〇一二三四五六七八九十百千万两]+';
+const label = new RegExp(`^第?(${numerals})条?(?:[之_](${numerals}))?$`);
+const mention = new RegExp(`第${numerals}条(?:之${numerals})?`, 'g');
+
 export function parseArticleNumber(raw: string | number | undefined): string | undefined {
   if (raw === undefined) return undefined;
-  const s = String(raw).trim();
-  if (!s) return undefined;
-  const m = /^第?\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*条?(?:\s*之\s*([0-9零〇一二三四五六七八九十百千万两]+))?/.exec(s);
-  if (!m) return s;
-  const baseInt = chineseToInt(m[1]);
-  if (baseInt === null) return s;
-  const base = String(baseInt);
-  if (m[2]) {
-    const sufInt = chineseToInt(m[2]);
-    return `${base}之${sufInt !== null ? sufInt : m[2]}`;
-  }
-  return base;
+  const m = label.exec(normWs(String(raw)));
+  if (!m) return undefined;
+  const base = chineseToInt(m[1]);
+  if (!base) return undefined;
+  if (!m[2]) return String(base);
+  const suffix = chineseToInt(m[2]);
+  return suffix ? `${base}之${suffix}` : undefined;
 }
 
-export function parseCitationText(citation: string): { lawTitle?: string; article?: string } {
-  const book = /《([^》]+)》/.exec(citation);
-  const art = /第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*条(?:\s*之\s*([一二三四五六七八九十\d]+))?/.exec(citation);
-  const lawTitle = book ? book[1].trim() : undefined;
-  let article: string | undefined;
-  if (art) {
-    const num = parseArticleNumber(art[1]);
-    article = art[2] ? `${num}之${art[2]}` : num;
-  }
-  return { lawTitle, article };
+export function parseParagraph(raw?: string | number): string | undefined {
+  if (raw === undefined) return undefined;
+  const value = normWs(String(raw)).replace(/^第/, '').replace(/款$/, '');
+  const parts = value.split('.').map(chineseToInt);
+  return parts.length <= 2 && parts.every(n => n && n > 0) ? parts.join('.') : undefined;
+}
+
+export type ParsedCitation = {
+  lawTitle?: string; article?: string; paragraph?: string; edition?: string; ambiguous?: boolean;
+};
+
+export function parseCitationText(citation: string): ParsedCitation {
+  const text = normWs(citation);
+  const book = /^《(.+)》/.exec(text);
+  const rest = book ? text.slice(book[0].length) : text;
+  const articles = rest.match(mention) ?? [];
+  const paragraphs = rest.match(new RegExp(`第${numerals}款`, 'g')) ?? [];
+  const item = new RegExp(`第[（(]?(${numerals})[）)]?项`).exec(rest);
+  const dates = [...rest.matchAll(/(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?/g)];
+  const date = dates[0];
+  const prefix = !book && articles[0] ? rest.slice(0, rest.indexOf(articles[0])) : undefined;
+  const para = parseParagraph(paragraphs[0]);
+  const paragraph = item && para ? `${para}.${chineseToInt(item[1])}` : para;
+  return {
+    lawTitle: book?.[1] || prefix || undefined,
+    article: parseArticleNumber(articles[0]), paragraph,
+    edition: date && `${date[1]}-${date[2].padStart(2, '0')}-${date[3].padStart(2, '0')}`,
+    ambiguous: articles.length > 1 || paragraphs.length > 1 || dates.length > 1
+      || !!(articles.length && !parseArticleNumber(articles[0])) || !!(paragraphs.length && !para)
+      || !!(item && !para) || !!book?.[1].includes('》《')
+      || (!book && !articles.length && !!text) || (!!rest && !articles.length && !date),
+  };
 }
 
 export type ResolveLawResult =
@@ -118,62 +139,76 @@ export function resolveLawInRegistry(
   return { status: 'matched', laws: exactHits };
 }
 
-function articleHeadersInText(lawText: string): { pos: number; article: string; lineStart: number }[] {
-  const out: { pos: number; article: string; lineStart: number }[] = [];
-  const re = /^[ \t#]{0,6}第([0-9零〇一二三四五六七八九十百千万两]+)条(?=[ \t\u3000]|$)/gm;
-  for (const m of lawText.matchAll(re)) {
-    const art = parseArticleNumber(m[1]);
-    if (art !== undefined) {
-      const lineStart = (m.index ?? 0) + m[0].indexOf('第');
-      out.push({ pos: lineStart, article: art, lineStart });
-    }
+export type ArticleSection = { article?: string; start: number; bodyStart: number; end: number };
+
+export function articleFromPath(file: string): string | undefined {
+  const part = file.split('/').pop()?.replace(/\.(?:md|txt)$/, '');
+  return part?.startsWith('第') ? parseArticleNumber(part) : undefined;
+}
+
+/** A heading or the dedicated filename identifies a section. An inline reference never does. */
+export function articleSections(text: string, file?: Pick<CorpusFileEntry, 'article' | 'file'>): ArticleSection[] {
+  const pathLabel = file && articleFromPath(file.file);
+  const sections: ArticleSection[] = [];
+  const heading = /^[ \t\u3000]*(?:#{1,6}[ \t]*)?(第[0-9零〇一二三四五六七八九十百千万两]+条(?:之[0-9零〇一二三四五六七八九十百千万两]+)?)(?=\s|$)/gm;
+  for (const m of text.matchAll(heading)) {
+    const article = parseArticleNumber(m[1]);
+    if (!article) continue;
+    if (pathLabel && sections.length) break;
+    const start = m.index + m[0].indexOf('第');
+    if (sections.length) sections[sections.length - 1].end = start;
+    sections.push({ article, start, bodyStart: m.index + m[0].length, end: text.length });
   }
-  return out.sort((a, b) => a.pos - b.pos);
+  if (!sections.length) sections.push({ article: pathLabel ?? parseArticleNumber(file?.article), start: 0, bodyStart: 0, end: text.length });
+  return sections;
+}
+
+export function paragraphRanges(text: string, section: ArticleSection) {
+  const body = text.slice(section.bodyStart, section.end);
+  const ranges: { paragraph: string; start: number; end: number; item?: string }[] = [];
+  let paragraph = 0;
+  for (const m of body.matchAll(/[^\r\n]+/g)) {
+    const line = m[0].trim();
+    if (!line || /^(?:#|<!--|第[零〇一二三四五六七八九十百千万\d]+[章节编])/.test(line)) continue;
+    const item = /^[（(]([零〇一二三四五六七八九十百千万\d]+)[)）]/.exec(line);
+    if (!item || !paragraph) paragraph++;
+    const start = section.bodyStart + m.index + m[0].indexOf(line);
+    ranges.push({ paragraph: String(paragraph), start, end: start + line.length,
+      ...(item ? { item: String(chineseToInt(item[1])) } : {}) });
+  }
+  return ranges;
+}
+
+export function locateQuote(text: string, section: ArticleSection, normalized: string, paragraph?: string) {
+  let start = section.start, end = section.end;
+  const ranges = paragraphRanges(text, section);
+  if (paragraph) {
+    const [para, item] = paragraph.split('.');
+    const selected = ranges.filter(r => r.paragraph === para && (!item || r.item === item));
+    if (!selected.length) return undefined;
+    start = selected[0].start;
+    end = selected[selected.length - 1].end;
+  }
+  const span = findNormalizedSpan(text.slice(start, end), normalized);
+  if (!span) return undefined;
+  const range = ranges.find(r => r.start <= span.start + start && r.end >= span.start + start);
+  return { start: start + span.start, end: start + span.end, paragraph: paragraph ?? range?.paragraph };
 }
 
 export function findQuotedArticleInText(lawText: string, quoteText: string): string | undefined {
-  const nq = normWs(quoteText);
-  if (!nq) return undefined;
-  const normChars: string[] = [];
-  const rawIdx: number[] = [];
-  for (let i = 0; i < lawText.length; i += 1) {
-    if (!/[\s\u3000\u00a0\u200b]/.test(lawText[i])) {
-      normChars.push(lawText[i]);
-      rawIdx.push(i);
-    }
-  }
-  const nIdx = normChars.join('').indexOf(nq);
-  if (nIdx < 0) return undefined;
-  const rawStart = rawIdx[nIdx];
-  const headers = articleHeadersInText(lawText);
-  let cur: string | undefined;
-  for (const h of headers) {
-    if (h.pos <= rawStart) cur = h.article;
-    else break;
-  }
-  return cur;
+  const needle = normWs(quoteText);
+  return articleSections(lawText).find(s => locateQuote(lawText, s, needle))?.article;
 }
 
-export function extractArticleTextByLabel(lawText: string, articleRaw: string | undefined): string | undefined {
-  if (articleRaw === undefined) return undefined;
-  const art = parseArticleNumber(articleRaw);
-  const headers = articleHeadersInText(lawText);
-  for (let i = 0; i < headers.length; i += 1) {
-    if (headers[i].article === art) {
-      const start = headers[i].lineStart;
-      const end = i + 1 < headers.length ? headers[i + 1].lineStart : lawText.length;
-      return lawText.slice(start, end).trim().slice(0, 1500);
-    }
-  }
-  return undefined;
+export function extractArticleTextByLabel(lawText: string, raw: string | undefined): string | undefined {
+  const article = parseArticleNumber(raw);
+  if (!article) return undefined;
+  const section = articleSections(lawText).find(s => s.article === article);
+  return section && lawText.slice(section.start, section.end).trim();
 }
 
 export function articleMatchesFile(a: string | undefined, file: CorpusFileEntry): boolean {
   if (a === undefined) return true;
-  const baseOf = (s: string) => s.split(/[之_]/)[0];
-  if (file.article !== undefined) {
-    return parseArticleNumber(baseOf(file.article)) === parseArticleNumber(baseOf(a));
-  }
-  const m = /第0*(\d+)条/.exec(file.file);
-  return m ? parseArticleNumber(m[1]) === parseArticleNumber(baseOf(a)) : true;
+  const article = parseArticleNumber(a);
+  return !!article && articleSections(file.text, file).some(section => section.article === article);
 }

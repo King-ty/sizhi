@@ -10,6 +10,7 @@ export interface QuoteInput {
   lawTitle?: string;
   citation?: string;
   article?: string;
+  paragraph?: string;
   edition?: string;
 }
 
@@ -34,6 +35,8 @@ export type QuoteFailReason =
   | 'ambiguous-law-name'
   | 'law-mismatch'
   | 'article-mismatch'
+  | 'paragraph-mismatch'
+  | 'invalid-citation'
   | 'edition-mismatch';
 
 export interface QuoteReportItem {
@@ -45,6 +48,11 @@ export interface QuoteReportItem {
   matchedLawTitle?: string;
   matchedArticle?: string;
   matchedEdition?: string;
+  matchedParagraph?: string;
+  matchedSha256?: string;
+  matchedRange?: { start: number; end: number };
+  editionDates?: string[];
+  conflicts?: { field: string; supplied: string; located: string }[];
   expectedTextForTarget?: string;
   candidates?: string[];
   message: string;

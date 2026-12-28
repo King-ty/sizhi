@@ -257,3 +257,19 @@ test('手动报告逐条显示已核实来源，混入假摘录后打回并移�
   await expect(report).toContainText('evidence[3]');
   await expect(report.getByTestId('keyfact-critical')).toHaveCount(0);
 });
+
+test('中文法条号和结构化条号矛盾时显示提交值、原文定位与修正字段', async ({ page }) => {
+  await page.goto('/');
+  const field = page.getByTestId('manual-json-input');
+  const request = JSON.parse(await field.inputValue());
+  request.quotes[0].article = '42';
+  request.quotes[0].citation = '《行政许可法》第四十三条';
+  await field.fill(JSON.stringify(request));
+  await page.getByTestId('manual-run-btn').click();
+  const report = page.getByTestId('manual-report-root');
+  await expect(report).toHaveAttribute('data-overall', 'rejected');
+  const failed = report.locator('[data-code="quote-verbatim"][data-ok="false"]');
+  await expect(failed).toContainText('citation.article');
+  await expect(failed).toContainText('填写“43”');
+  await expect(failed).toContainText('定位为“42”');
+});

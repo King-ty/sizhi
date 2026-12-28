@@ -1,255 +1,202 @@
 import type { ModelBridge } from '../bridge/types.ts';
 import {
-  articleMatchesFile,
-  extractArticleTextByLabel,
-  findQuotedArticleInText,
-  parseArticleNumber,
-  parseCitationText,
-  resolveLawInRegistry,
-  type CorpusLawEntry,
+  articleSections, locateQuote, normalizeLawName, parseArticleNumber, parseCitationText,
+  parseParagraph, resolveLawInRegistry,
+  type ArticleSection, type CorpusLawEntry, type CorpusPackResolver, type CorpusRegistry,
 } from './citation.ts';
+import { sourceEdition } from './edition.ts';
 import { normWs } from './text.ts';
-import type { CorpusBundle, QuoteInput, QuoteReportItem } from './types.ts';
-
-function targetTextHint(f: import('./types.ts').CorpusFileEntry | undefined): string {
-  return f ? f.text.trim() : '';
-}
+import type { CorpusBundle, CorpusFileEntry, QuoteFailReason, QuoteInput, QuoteReportItem } from './types.ts';
 
 export interface QuoteCheckDeps {
   bridge: ModelBridge;
   corpus: CorpusBundle;
-  corpusResolver?: import('./citation.ts').CorpusPackResolver;
+  corpusResolver?: CorpusPackResolver;
 }
 
-export async function runQuoteChecks(
-  quotes: readonly QuoteInput[],
-  deps: QuoteCheckDeps,
-): Promise<{ items: QuoteReportItem[]; feedback: string[]; passCount: number; failCount: number }> {
-  const items: QuoteReportItem[] = [];
-  const feedback: string[] = [];
-  let passCount = 0;
-  let failCount = 0;
+type Location = {
+  law: CorpusLawEntry; file: CorpusFileEntry; section: ArticleSection;
+  start: number; end: number; paragraph?: string;
+};
+type Selector = { field: string; supplied: string; laws: CorpusLawEntry[] };
+type Conflict = NonNullable<QuoteReportItem['conflicts']>[number];
 
-  const pushPass = (item: QuoteReportItem) => { items.push(item); passCount += 1; };
-  const pushFail = (item: QuoteReportItem, fb: string) => { items.push(item); failCount += 1; feedback.push(fb); };
+const modelNames = new WeakMap<ModelBridge, Promise<Map<string, Set<string>>>>();
 
-  for (const q of quotes) {
-    const nq = normWs(q.text);
-    const citationParsed = q.citation ? parseCitationText(q.citation) : undefined;
-    const article = q.article !== undefined ? parseArticleNumber(q.article) : citationParsed?.article;
-
-    if (deps.corpusResolver) {
-      const reg = deps.corpusResolver.registry;
-      const hasLawSelector = Boolean(q.lawId || q.lawTitle || citationParsed?.lawTitle);
-
-      if (hasLawSelector) {
-        const resolved = resolveLawInRegistry(reg, { lawId: q.lawId, lawTitle: q.lawTitle, citation: q.citation });
-        if (resolved.status === 'not-found') {
-          pushFail({
-            text: q.text,
-            status: 'fail',
-            reason: 'law-not-in-corpus',
-            message: `在注册表 ${reg.laws.length} 部法律/规范语料中找不到指定的法律（lawId=${q.lawId || '-'}，lawTitle=${q.lawTitle || citationParsed?.lawTitle || '-'}）`,
-          }, `未找到法律名称「${q.lawTitle || citationParsed?.lawTitle || q.lawId}」对应的锁定语料。请用完整正式法律名（如《中华人民共和国劳动合同法》）或先确认该法是否在上游语料中。`);
-          continue;
-        }
-        if (resolved.status === 'ambiguous') {
-          const candNames = [...new Set(resolved.candidates.map((c: CorpusLawEntry) => c.canonicalTitle))];
-          pushFail({
-            text: q.text,
-            status: 'fail',
-            reason: 'ambiguous-law-name',
-            candidates: candNames,
-            message: `法律简称有歧义，对应多部不同法律：${candNames.join('、')}`,
-          }, `法律简称「${q.lawTitle || citationParsed?.lawTitle}」不唯一，请明确写完整正式法名之一：${candNames.join(' / ')}。`);
-          continue;
-        }
-
-        const laws = resolved.laws;
-        const packPaths = [...new Set(laws.map((l) => l.pack))];
-        const fileMap = new Map<string, import('./types.ts').CorpusFileEntry>();
-        for (const p of packPaths) {
-          const files = await deps.corpusResolver.loadPackFiles(p);
-          for (const f of files) if (!fileMap.has(f.file)) fileMap.set(f.file, f);
-        }
-        const allLawFiles = [...fileMap.values()];
-        const lawTitle = laws[0].canonicalTitle;
-        const lawEdition = laws.find((l) => l.edition)?.edition || laws.find((l) => l.effective)?.effective;
-
-        const normArt = article !== undefined ? parseArticleNumber(article) : undefined;
-        const candidatesInLaw = nq.length > 0 ? allLawFiles.filter((f) => normWs(f.text).includes(nq)) : [];
-        const hasStrictLabel = (f: import('./types.ts').CorpusFileEntry) =>
-          f.article !== undefined || /第0*\d+条/.test(f.file);
-
-        let hit: import('./types.ts').CorpusFileEntry | undefined;
-        let hitLocatedArticle: string | undefined;
-        if (normArt !== undefined) {
-          hit = candidatesInLaw.find((f) => {
-            if (hasStrictLabel(f)) return articleMatchesFile(normArt, f);
-            const la = findQuotedArticleInText(f.text, q.text);
-            return la === normArt;
-          });
-          if (hit) hitLocatedArticle = hit.article || findQuotedArticleInText(hit.text, q.text);
-        } else {
-          hit = candidatesInLaw[0];
-          if (hit && hasStrictLabel(hit)) hitLocatedArticle = hit.article;
-          else if (hit) hitLocatedArticle = findQuotedArticleInText(hit.text, q.text);
-        }
-
-        if (hit) {
-          if (q.edition && lawEdition && q.edition !== lawEdition) {
-            pushFail({
-              text: q.text,
-              status: 'fail',
-              reason: 'edition-mismatch',
-              matchedFile: hit.file,
-              matchedLawTitle: lawTitle,
-              matchedArticle: hitLocatedArticle,
-              matchedEdition: lawEdition,
-              message: `声明版次 ${q.edition} 与锁定语料版次 ${lawEdition} 不一致`,
-            }, `版次不符：你声明版次 ${q.edition}，语料中《${lawTitle}》当前锁定版次为 ${lawEdition}（文件 ${hit.file}）。`);
-            continue;
-          }
-          pushPass({
-            text: q.text,
-            status: 'pass',
-            matchedFile: hit.file,
-            matchedLawId: laws.flatMap((l) => l.lawIds)[0],
-            matchedLawTitle: lawTitle,
-            matchedArticle: hitLocatedArticle,
-            matchedEdition: lawEdition,
-            message: `逐字命中《${lawTitle}》${hitLocatedArticle ? `第${hitLocatedArticle}条` : ''}语料 ${hit.file}`,
-          });
-          continue;
-        }
-
-        // Quote text exists in this law's corpus, but in another article than cited.
-        const wrongArtHit = candidatesInLaw[0];
-        if (wrongArtHit && normArt !== undefined) {
-          const actualArt = (hasStrictLabel(wrongArtHit) ? wrongArtHit.article : undefined)
-            || findQuotedArticleInText(wrongArtHit.text, q.text);
-          pushFail({
-            text: q.text,
-            status: 'fail',
-            reason: 'article-mismatch',
-            matchedFile: wrongArtHit.file,
-            matchedLawTitle: lawTitle,
-            matchedArticle: actualArt,
-            message: `引文实际出自《${lawTitle}》第 ${actualArt || '?'} 条（${wrongArtHit.file}），而非标注的第 ${normArt} 条`,
-          }, `引文条号张冠李戴：这段原文实际出自《${lawTitle}》第 ${actualArt || '?'} 条，不是你标注的第 ${normArt} 条。`);
-          continue;
-        }
-
-        const targetArticleFile = normArt !== undefined
-          ? allLawFiles.find((f) => hasStrictLabel(f) && articleMatchesFile(normArt, f))
-          : undefined;
-        const targetText = targetArticleFile
-          ? targetArticleFile.text
-          : extractArticleTextByLabel(allLawFiles[0]?.text || '', normArt);
-        pushFail({
-          text: q.text,
-          status: 'fail',
-          reason: 'not-found-in-law',
-          matchedLawTitle: lawTitle,
-          expectedTextForTarget: targetText,
-          message: `在《${lawTitle}》${article !== undefined ? `第 ${article} 条` : ''}锁定语料中未逐字命中该引文`,
-        }, `引文在《${lawTitle}》${article !== undefined ? `第 ${article} 条` : ''}中未逐字命中。` + (targetText ? `该条锁定原文为：「${targetText.trim()}」。请按原文修正，或将你的表述标明为转述而非原文引用。` : '请核对原文，不要凭记忆引用。'));
-        continue;
+/** Some document packs use a registry key and carry no model ID. Only accept exact, unambiguous catalog metadata. */
+export async function lawsForId(registry: CorpusRegistry, bridge: ModelBridge, lawId: string): Promise<CorpusLawEntry[]> {
+  const direct = resolveLawInRegistry(registry, { lawId });
+  if (direct.status === 'matched') return direct.laws;
+  let pending = modelNames.get(bridge);
+  if (!pending) {
+    pending = bridge.listModels({ includeUnsupported: true }).then(models => {
+      const byId = new Map<string, Set<string>>();
+      for (const m of models) {
+        if (!m.lawTitle || !m.lawId) continue;
+        const titles = byId.get(m.lawId) ?? new Set<string>();
+        titles.add(normalizeLawName(m.lawTitle));
+        byId.set(m.lawId, titles);
       }
+      return byId;
+    });
+    modelNames.set(bridge, pending);
+    pending.catch(() => { if (modelNames.get(bridge) === pending) modelNames.delete(bridge); });
+  }
+  const names = (await pending).get(lawId);
+  if (names?.size !== 1) return [];
+  return registry.laws.filter(law => !law.lawIds.length && names.has(normalizeLawName(law.canonicalTitle)));
+}
 
-      // No law specified: fast path over default anchor bundle, then optional full-library deep search (Node).
-      const fastHit = nq.length > 0 ? deps.corpus.files.find((f) => normWs(f.text).includes(nq)) : undefined;
-      if (fastHit) {
-        pushPass({
-          text: q.text,
-          status: 'pass',
-          matchedFile: fastHit.file,
-          matchedLawId: fastHit.lawId,
-          matchedArticle: fastHit.article,
-          message: `逐字命中锁定语料 ${fastHit.file}（SHA-256 ${fastHit.sha256.slice(0, 12)}…）`,
-        });
-        continue;
-      }
-      if (deps.corpusResolver.searchAllPacks && nq.length > 0) {
-        const allFiles = await deps.corpusResolver.searchAllPacks();
-        const deepHit = allFiles.find((f) => normWs(f.text).includes(nq));
-        if (deepHit) {
-          const pBase = deps.corpusResolver.registry.laws.find((l) => l.pack.split('/').pop()?.replace(/\.json$/, '') && deepHit.file.startsWith('corpus/national/' + l.key + '/'));
-          pushPass({
-            text: q.text,
-            status: 'pass',
-            matchedFile: deepHit.file,
-            matchedLawId: deepHit.lawId || pBase?.lawIds[0],
-            matchedLawTitle: pBase?.canonicalTitle,
-            matchedArticle: deepHit.article,
-            message: `全库语料检索逐字命中 ${deepHit.file}`,
-          });
-          continue;
-        }
-        pushFail({
-          text: q.text,
-          status: 'fail',
-          reason: 'not-found-in-locked-corpus',
-          message: `已对本地全量语料包（${reg.laws.length} 部法律/规范实体）做去空白逐字检索，均未命中`,
-        }, `该段文字未在本地全量语料中逐字命中：「${q.text.slice(0, 50)}」。请勿凭记忆当作原文引用；若它是你自己的概括，请去掉引号并说明是转述。`);
-        continue;
-      }
+function fail(q: QuoteInput, reason: QuoteFailReason, message: string, extra?: Partial<QuoteReportItem>): QuoteReportItem {
+  return { text: q.text, status: 'fail', reason, message, ...extra };
+}
 
-      pushFail({
-        text: q.text,
-        status: 'fail',
-        reason: 'not-found-in-locked-corpus',
-        message: `未在默认快查语料（${deps.corpus.files.length} 个文件）中命中；当前环境未开启全库深度检索`,
-      }, `引文未在默认快查语料命中。浏览器端请在请求中带上 lawTitle 或 citation（如「《中华人民共和国劳动合同法》第十条」），即可按需加载该法律全部分条逐字核对。`);
-      continue;
+function findLocations(
+  law: CorpusLawEntry, files: CorpusFileEntry[], needle: string, paragraph?: string,
+): Location[] {
+  const hits: Location[] = [];
+  for (const file of files) {
+    if (!needle || !normWs(file.text).includes(needle)) continue;
+    for (const section of articleSections(file.text, file)) {
+      const span = (paragraph && locateQuote(file.text, section, needle, paragraph))
+        || locateQuote(file.text, section, needle);
+      if (span) hits.push({ law, file, section, ...span });
     }
+  }
+  return hits;
+}
 
-    // Legacy fallback when no corpusResolver provided (uses corpus.files only, still enforces law/article/edition).
-    const hit = nq.length > 0 ? deps.corpus.files.find((f) => normWs(f.text).includes(nq)) : undefined;
-    if (!hit) {
-      const targetFile = q.lawId
-        ? deps.corpus.files.find((f) => f.lawId === q.lawId && parseArticleNumber(f.article) === article)
-        : undefined;
-      const item: QuoteReportItem = {
-        text: q.text,
-        status: 'fail',
-        reason: 'not-found-in-locked-corpus',
-        expectedTextForTarget: targetFile?.text,
-        message: `引文未在 ${deps.corpus.files.length} 个锁定语料文件中逐字命中`,
-      };
-      pushFail(item, `法条引文未逐字命中锁定语料：「${q.text.slice(0, 50)}」。` + (targetTextHint(targetFile) ? `对应条文锁定原文为：「${targetTextHint(targetFile)}」` : '请核对原文。'));
-      continue;
+function locationInfo(hit: Location) {
+  const { law, file, section, start, end } = hit;
+  const edition = sourceEdition(law, file, section.article);
+  return {
+    matchedFile: file.file, matchedSha256: file.sha256, matchedRange: { start, end },
+    matchedLawTitle: law.canonicalTitle, matchedLawId: law.lawIds[0] || file.lawId || law.key,
+    matchedArticle: section.article, matchedParagraph: hit.paragraph,
+    matchedEdition: edition.canonical, editionDates: edition.dates,
+  };
+}
+
+function fields(q: QuoteInput) {
+  const parsed = q.citation === undefined ? undefined : parseCitationText(q.citation);
+  return { parsed, article: parseArticleNumber(q.article) ?? parsed?.article,
+    paragraph: parseParagraph(q.paragraph) ?? parsed?.paragraph };
+}
+
+function compare(q: QuoteInput, selectors: Selector[], hit: Location): Conflict[] {
+  const { parsed } = fields(q);
+  const edition = sourceEdition(hit.law, hit.file, hit.section.article);
+  const conflicts: Conflict[] = [];
+  const check = (field: string, supplied: string | undefined, located: string | undefined, ok: boolean) => {
+    if (supplied !== undefined && !ok) conflicts.push({ field, supplied, located: located ?? '未定位' });
+  };
+  for (const selector of selectors) {
+    check(selector.field, selector.supplied, hit.law.canonicalTitle, selector.laws.includes(hit.law));
+  }
+  for (const [source, prefix] of [[q, ''], [parsed, 'citation.']] as const) {
+    if (!source) continue;
+    check(prefix + 'article', source.article, hit.section.article, parseArticleNumber(source.article) === hit.section.article);
+    const paragraph = parseParagraph(source.paragraph);
+    check(prefix + 'paragraph', source.paragraph, hit.paragraph, !!paragraph
+      && !!locateQuote(hit.file.text, hit.section, normWs(q.text), paragraph));
+    check(prefix + 'edition', source.edition, edition.canonical, edition.dates.includes(source.edition ?? ''));
+  }
+  return conflicts;
+}
+
+function mismatch(q: QuoteInput, hit: Location, conflicts: Conflict[]) {
+  const field = conflicts[0].field;
+  const reason = field.endsWith('article') ? 'article-mismatch' : field.endsWith('paragraph') ? 'paragraph-mismatch'
+    : field.endsWith('edition') ? 'edition-mismatch' : 'law-mismatch';
+  const detail = conflicts.map(c => `${c.field} 填写“${c.supplied}”，原文定位为“${c.located}”`).join('。');
+  const target = `《${hit.law.canonicalTitle}》${hit.section.article ? `第 ${hit.section.article} 条` : ''}`;
+  return fail(q, reason, `引文命中${target}，引用字段不一致。${detail}。请复核所引条款并修改对应字段。`,
+    { ...locationInfo(hit), conflicts });
+}
+
+async function checkSelected(q: QuoteInput, resolver: CorpusPackResolver, bridge: ModelBridge): Promise<QuoteReportItem> {
+  const { article, paragraph, parsed } = fields(q);
+  const selectors: Selector[] = [];
+  const reg = resolver.registry;
+  if (q.lawId) selectors.push({ field: 'lawId', supplied: q.lawId, laws: await lawsForId(reg, bridge, q.lawId) });
+  for (const [field, supplied] of [['lawTitle', q.lawTitle], ['citation.lawTitle', parsed?.lawTitle]] as const) {
+    if (!supplied) continue;
+    const r = resolveLawInRegistry(reg, { lawTitle: supplied });
+    if (r.status === 'ambiguous') return fail(q, 'ambiguous-law-name', `${field} 对应多部法律，请提供完整法名。`,
+      { candidates: r.candidates.map(l => l.canonicalTitle) });
+    selectors.push({ field, supplied, laws: r.status === 'matched' ? r.laws : [] });
+  }
+  const laws = [...new Set(selectors.flatMap(s => s.laws))];
+  if (!laws.length) return fail(q, 'law-not-in-corpus',
+    `无法定位指定法律 ${selectors.map(s => `${s.field}=${s.supplied}`).join('，')}。请核对锁定语料中的正式法律名或 ID。`);
+
+  const needle = normWs(q.text);
+  const matches: { hit: Location; conflicts: Conflict[] }[] = [];
+  let expectedTextForTarget: string | undefined;
+  for (const law of laws) {
+    const files = await resolver.loadPackFiles(law.pack);
+    for (const hit of findLocations(law, files, needle, paragraph)) {
+      matches.push({ hit, conflicts: compare(q, selectors, hit) });
     }
-    if (q.lawId && hit.lawId && q.lawId !== hit.lawId) {
-      pushFail({ text: q.text, status: 'fail', reason: 'law-mismatch', matchedFile: hit.file, matchedLawId: hit.lawId, matchedArticle: hit.article, message: '法律编号与命中文件不符' }, `引文法律编号不符：原文来自 ${hit.file}。`);
-      continue;
-    }
-    if (article !== undefined && hit.article !== undefined && parseArticleNumber(hit.article) !== article) {
-      pushFail({ text: q.text, status: 'fail', reason: 'article-mismatch', matchedFile: hit.file, matchedLawId: hit.lawId, matchedArticle: hit.article, message: `引文命中第 ${hit.article} 条，非第 ${article} 条` }, `引文条号错误：实际出自第 ${hit.article} 条（${hit.file}）。`);
-      continue;
-    }
-    if (q.edition) {
-      let mismatch = false;
-      const list = await deps.bridge.listModels();
-      for (const s of list) {
-        const spec = await deps.bridge.getModelSpec(s.id);
-        if (spec.quoteSourceFile === hit.file && spec.edition && spec.edition !== q.edition) {
-          mismatch = true;
-          pushFail({ text: q.text, status: 'fail', reason: 'edition-mismatch', matchedFile: hit.file, matchedArticle: hit.article, message: `声明版次 ${q.edition} 与模型版次 ${spec.edition} 不一致` }, `版次不符：声明 ${q.edition}，锁定版次为 ${spec.edition}。`);
+    if (article && !expectedTextForTarget && !matches.length) {
+      for (const f of files) {
+        const target = articleSections(f.text, f).find(s => s.article === article);
+        if (target) {
+          expectedTextForTarget = f.text.slice(target.start, target.end).trim().slice(0, 1500);
           break;
         }
       }
-      if (mismatch) continue;
     }
-    pushPass({
-      text: q.text,
-      status: 'pass',
-      matchedFile: hit.file,
-      matchedLawId: hit.lawId,
-      matchedArticle: hit.article,
-      message: `逐字命中锁定语料 ${hit.file}（SHA-256 ${hit.sha256.slice(0, 12)}…）`,
-    });
   }
+  matches.sort((a, b) => a.conflicts.length - b.conflicts.length);
+  if (!matches.length) return fail(q, 'not-found-in-law',
+    '未在指明法律的同一条文中逐字命中。请核对引文、条号与版次，跨条文字请分开提交。', { expectedTextForTarget });
+  const { hit, conflicts } = matches[0];
+  if (conflicts.length) return mismatch(q, hit, conflicts);
+  const positions = new Set(matches.filter(m => !m.conflicts.length).map(({ hit: h }) =>
+    JSON.stringify([h.law.key, h.law.edition, h.section.article, h.file.file])));
+  if (positions.size > 1) return fail(q, 'invalid-citation', '同一文字命中多处。请补充版次、精确条号或更多连续原文。',
+    { candidates: matches.filter(m => !m.conflicts.length).map(({ hit: h }) =>
+      `${h.law.canonicalTitle} ${h.law.edition ?? ''} 第${h.section.article ?? '?'}条`) });
+  const info = locationInfo(hit);
+  return { text: q.text, status: 'pass', ...info,
+    message: `逐字命中《${hit.law.canonicalTitle}》${info.matchedArticle ? `第 ${info.matchedArticle} 条` : ''}${paragraph ? `第 ${paragraph} 款` : ''}（${info.matchedEdition ?? '未登记版次'}，${info.matchedFile}）` };
+}
 
-  return { items, feedback, passCount, failCount };
+async function checkOne(q: QuoteInput, deps: QuoteCheckDeps): Promise<QuoteReportItem> {
+  const { parsed, article, paragraph } = fields(q);
+  const needle = normWs(q.text);
+  if (!needle || parsed?.ambiguous || [q.lawTitle, q.lawId, q.edition, q.citation].some(s => s !== undefined && !s.trim())
+    || (q.article !== undefined && !parseArticleNumber(q.article)) || (q.paragraph !== undefined && !parseParagraph(q.paragraph))
+    || (paragraph && !article)) {
+    return fail(q, 'invalid-citation', '引文定位格式不明确。请分别提供完整法名、一个精确条号和适用的款号。');
+  }
+  const hasLaw = !!(q.lawId || q.lawTitle || parsed?.lawTitle);
+  if (hasLaw && deps.corpusResolver) return checkSelected(q, deps.corpusResolver, deps.bridge);
+  if (hasLaw || article || q.edition || parsed?.edition || paragraph) {
+    // A legacy bundle may identify an article by lawId. It cannot certify unrecorded titles or dates.
+    if (!deps.corpusResolver && q.lawId && !q.lawTitle && !parsed?.lawTitle && !q.edition && !parsed?.edition) {
+      const law = { key: q.lawId, lawIds: [q.lawId], titles: [], canonicalTitle: q.lawId, pack: '', fileCount: 0 };
+      const hits = findLocations(law, deps.corpus.files.filter(f => f.lawId === q.lawId), needle, paragraph);
+      for (const hit of hits) if (!compare(q, [], hit).length) {
+        return { text: q.text, status: 'pass', ...locationInfo(hit), message: `逐字命中 ${hit.file.file}` };
+      }
+    }
+    return fail(q, 'law-not-in-corpus', '不能仅凭文字或条号核实出处。请提供法名或法源 ID，并确认已安装对应语料。');
+  }
+  const find = (files: CorpusFileEntry[]) => files.find(f => normWs(f.text).includes(needle));
+  const fast = find(deps.corpus.files);
+  const hit = fast ?? (deps.corpusResolver?.searchAllPacks && find(await deps.corpusResolver.searchAllPacks()));
+  return hit
+    ? { text: q.text, status: 'pass', matchedFile: hit.file, matchedSha256: hit.sha256, matchedLawId: hit.lawId,
+      matchedArticle: articleSections(hit.text, hit).find(s => locateQuote(hit.text, s, needle))?.article,
+      message: `逐字命中锁定语料 ${hit.file}，未指定法名与条号。` }
+    : fail(q, 'not-found-in-locked-corpus', '锁定语料中没有逐字找到该引文。请核对原文或明确标为转述。');
+}
+
+export async function runQuoteChecks(quotes: readonly QuoteInput[], deps: QuoteCheckDeps) {
+  const items: QuoteReportItem[] = [];
+  for (const q of quotes) items.push(await checkOne(q, deps));
+  const feedback = items.filter(i => i.status === 'fail').map(i => i.message);
+  return { items, feedback, passCount: items.length - feedback.length, failCount: feedback.length };
 }
