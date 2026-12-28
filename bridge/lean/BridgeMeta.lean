@@ -1961,6 +1961,16 @@ private def lawStrOf (l : CnLaw.LawSource.LawIdentity) : String :=
   | .registered id => id
   | .pending k _ => "pending:" ++ k
 
+private def lawRegKindOf (l : CnLaw.LawSource.LawIdentity) : String :=
+  match l with
+  | .registered _ => "registered"
+  | .pending _ _ => "pending"
+
+private def lawOfficialTitleOf (l : CnLaw.LawSource.LawIdentity) : String :=
+  match l with
+  | .registered _ => ""
+  | .pending _ officialTitle => officialTitle
+
 private def artStrOf (a : CnLaw.ArticleId) : String :=
   toString a.base ++ (
     match a.extension with
@@ -1973,6 +1983,8 @@ def metaJsonOfModel {α : Type} (m : CnLaw.LegalModel α) : String :=
   let pr := src.provision
   Json.compress (Json.mkObj [
     ("lawId", Json.str (lawStrOf pr.law)),
+    ("lawRegKind", Json.str (lawRegKindOf pr.law)),
+    ("lawOfficialTitle", Json.str (lawOfficialTitleOf pr.law)),
     ("edition", Json.str pr.edition),
     ("article", Json.str (artStrOf pr.article)),
     ("paragraph", Json.str pr.paragraph),
@@ -2093,14 +2105,14 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
   let metaExpr ← mkAppM `RuleSandbox.BridgeMeta.metaJsonOfModel #[mkConst n]
   let metaRes ← Lean.Meta.evalExpr String (mkConst ``String) metaExpr
   let metaParsed := match Lean.Json.parse metaRes with | .ok j => j | .error _ => Json.mkObj []
-  let (lawId, edition, article, paragraph, quote, conclusion, scopeNote, extFacts, extArr, assumpArr) :=
+  let (lawId, lawRegKind, lawOfficialTitle, edition, article, paragraph, quote, conclusion, scopeNote, extFacts, extArr, assumpArr) :=
     match metaParsed with
     | .obj o =>
       let gs := fun k => match o.get? k with | some (.str s) => s | _ => ""
       let ga := match o.get? "externalFactsArr" with | some (.arr a) => a | _ => #[]
       let gaa := match o.get? "assumptions" with | some (.arr a) => a | _ => #[]
-      (gs "lawId", gs "edition", gs "article", gs "paragraph", gs "quote", gs "conclusion", gs "scopeNote", gs "externalFacts", ga, gaa)
-    | _ => ("", "", "", "", "", "", "", "", #[], #[])
+      (gs "lawId", gs "lawRegKind", gs "lawOfficialTitle", gs "edition", gs "article", gs "paragraph", gs "quote", gs "conclusion", gs "scopeNote", gs "externalFacts", ga, gaa)
+    | _ => ("", "", "", "", "", "", "", "", "", "", #[], #[])
   let ctxText := quote ++ " " ++ conclusion ++ " " ++ extFacts
   let mut reason := ""
   let mut paramsJson := Json.arr #[]
@@ -2166,6 +2178,8 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
       ("module", Json.str mname),
       ("name", Json.str n.toString),
       ("lawId", Json.str lawId),
+      ("lawRegKind", Json.str lawRegKind),
+      ("lawOfficialTitle", Json.str lawOfficialTitle),
       ("edition", Json.str edition),
       ("article", Json.str article),
       ("paragraph", Json.str paragraph),
@@ -2185,6 +2199,8 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
       ("module", Json.str mname),
       ("name", Json.str n.toString),
       ("lawId", Json.str lawId),
+      ("lawRegKind", Json.str lawRegKind),
+      ("lawOfficialTitle", Json.str lawOfficialTitle),
       ("article", Json.str article),
       ("typeSupported", Json.bool false),
       ("skipReason", Json.str reason)
@@ -2221,6 +2237,8 @@ private unsafe def runExtractImpl (modNames : List String) (metaOutPath : String
         ("module", Json.str mname),
         ("name", Json.str n.toString),
         ("lawId", Json.str ""),
+        ("lawRegKind", Json.str ""),
+        ("lawOfficialTitle", Json.str ""),
         ("article", Json.str ""),
         ("typeSupported", Json.bool false),
         ("skipReason", Json.str "提取过程抛出 Lean 异常（已隔离跳过该模型，不阻塞整批）")
