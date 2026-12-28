@@ -230,17 +230,15 @@ export async function runQuoteChecks(
     }
     if (q.edition) {
       let mismatch = false;
-      try {
-        const list = await deps.bridge.listModels();
-        for (const s of list) {
-          const spec = await deps.bridge.getModelSpec(s.id);
-          if (spec.quoteSourceFile === hit.file && spec.edition && spec.edition !== q.edition) {
-            mismatch = true;
-            pushFail({ text: q.text, status: 'fail', reason: 'edition-mismatch', matchedFile: hit.file, matchedArticle: hit.article, message: `声明版次 ${q.edition} 与模型版次 ${spec.edition} 不一致` }, `版次不符：声明 ${q.edition}，锁定版次为 ${spec.edition}。`);
-            break;
-          }
+      const list = await deps.bridge.listModels();
+      for (const s of list) {
+        const spec = await deps.bridge.getModelSpec(s.id);
+        if (spec.quoteSourceFile === hit.file && spec.edition && spec.edition !== q.edition) {
+          mismatch = true;
+          pushFail({ text: q.text, status: 'fail', reason: 'edition-mismatch', matchedFile: hit.file, matchedArticle: hit.article, message: `声明版次 ${q.edition} 与模型版次 ${spec.edition} 不一致` }, `版次不符：声明 ${q.edition}，锁定版次为 ${spec.edition}。`);
+          break;
         }
-      } catch { /* best-effort */ }
+      }
       if (mismatch) continue;
     }
     pushPass({

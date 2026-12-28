@@ -1,6 +1,7 @@
 // `sizhi serve`: local loopback-only HTTP server combining static Web UI, JSON API and MCP Streamable HTTP.
 // All /api/* and /mcp endpoints require token auth (401 without); static assets served from dist-web.
 
+import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -164,8 +165,25 @@ export async function startSizhiServe(opts = {}) {
       }
 
       if (pathname === '/api' || pathname.startsWith('/api/')) {
-        const deps = await getDeps();
         const method = req.method || 'GET';
+        if (pathname === '/api/selfcheck' && method === 'POST') {
+          let body;
+          try { body = JSON.parse(await readRawBody(req) || '{}'); } catch {
+            sendJson(res, 400, new SelfCheckFailure('input', 'request', [], new Error('请求体不是合法 JSON')).toJSON());
+            return;
+          }
+          const request = body && typeof body === 'object' && body.request && typeof body.request === 'object' ? body.request : body;
+          try {
+            const report = await selfCheckUseCase(getDeps, request);
+            // rejected 也是正常核验结论（HTTP 200 + overall=rejected），格式错误才 400
+            sendJson(res, 200, report);
+          } catch (e) {
+            if (!(e instanceof SelfCheckFailure)) throw e;
+            sendJson(res, e.stage === 'input' ? 400 : 503, e.toJSON());
+          }
+          return;
+        }
+        const deps = await getDeps();
         if (pathname === '/api/health' && method === 'GET') {
           sendJson(res, 200, { ok: true, upstreamCommit: deps.upstreamCommit || deps.corpus.upstreamCommit, tokenRequired: true });
           return;
@@ -194,19 +212,6 @@ export async function startSizhiServe(opts = {}) {
           }
           const r = await runModelUseCase(deps, body.modelId, body.args);
           sendJson(res, 200, r);
-          return;
-        }
-        if (pathname === '/api/selfcheck' && method === 'POST') {
-          let body;
-          try { body = JSON.parse(await readRawBody(req) || '{}'); } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
-          const request = body && typeof body === 'object' && body.request && typeof body.request === 'object' ? body.request : body;
-          try {
-            const report = await selfCheckUseCase(deps, request);
-            // rejected 也是正常核验结论（HTTP 200 + overall=rejected），格式错误才 400
-            sendJson(res, 200, report);
-          } catch (e) {
-            sendJson(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) });
-          }
           return;
         }
         if (pathname === '/api/quotes/verify' && method === 'POST') {
