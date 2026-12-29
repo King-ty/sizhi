@@ -1,7 +1,9 @@
 import type { Extension } from '../lib/resources/manifest.ts';
 
-export const localHost = document.querySelector('meta[name="sizhi-host"]')?.getAttribute('content') === 'local-v1'
+export const localHost = typeof document !== 'undefined' && document.querySelector('meta[name="sizhi-host"]')?.getAttribute('content') === 'local-v1'
   && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+
+export const localSearch = localHost && document.querySelector('meta[name="sizhi-search"]')?.getAttribute('content') === 'api-v1';
 
 const session = (() => {
   if (!localHost) return '';

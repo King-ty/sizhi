@@ -116,7 +116,7 @@ export function App() {
           <TaskView name="review" active requested={null} onUseModel={handleUseModel} review={{ draft: review, change: setReview }} />
         </TaskHome>}
         {tab !== 'home' && tab !== 'start' && tab !== 'workbench' && (
-          <TaskView key={tab} name={tab} active requested={null} onUseModel={handleUseModel} query={query} builder={builder} />
+          <TaskView key={tab} name={tab} active requested={null} onUseModel={handleUseModel} query={query} builder={builder} onComponents={() => showComponents(true)} />
         )}
         {opened && <TaskView name="workbench" builder={builder} active={tab === 'workbench'} requested={requested} onUseModel={handleUseModel} />}
       </main>

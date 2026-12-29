@@ -83,6 +83,12 @@
 - **补查动作边界**：MCP 返回结构化 `suggestedCall: { query, lawTitle, exactLawTitle: true, scope: 'all' }`，可直接展开再调 `legal_search`；网页点击「一键补查」按钮只会把 `suggestedCall` 代入现有搜索框并执行一次普通搜索展示结果（显示可清除的「精确限定法名」标签），**不自动把补查模型塞进 `selfcheck` 论据包、不自动重试、不调大模型**。
 - **Skill / MCP 描述流程义务（不改 `selfcheck` 判定）**：`skills/legal-verifier/SKILL.md` 铁律第 6 条与 MCP `legal_search`/`legal_selfcheck` 描述统一写明「强流程义务 + 允许如实声明例外」：答复依据含非全国人大法律层模型时先查 `guidance` 补查上位法并同包自证；查不到或认为不适用时可不纳入，但必须在最终答复明确声明「未核验适用上位法」，严禁硬凑模型。`selfcheck` 四关判定、两态 `overall` 与 `reportHash` 完全不受影响。
 
+### 本机网页与静态站的边界
+
+通过 `sizhi serve` 打开的本机网页由服务在 HTML 声明检索能力。网页沿用启动链接中的临时令牌，只向同源 `POST /api/search` 发送查询，复用本机已打开的引擎、语料、偏好与上位法索引。单次指定时才发送 `engine`。安装、更新或移除在“管理本机组件”中完成。关闭或刷新页面后若提示未授权，请用启动时显示的完整链接重新打开。网页不持久化令牌，也不会把失败请求转交其他来源。
+
+未带服务声明的静态站在浏览器内检索。即使部署在回环地址也不探测本机服务，保持独立的离线缓存、内存释放设置与搜索偏好。
+
 ## 3. 安装与偏好
 
 - 本机命令 `sizhi component install sqlite --dry-run` 可预览，再交互确认或加 `--yes` 执行。`--from-file` 可导入同版离线扩展。`sizhi search-engine install sqlite` 和 `search-engine status` 保持兼容。
