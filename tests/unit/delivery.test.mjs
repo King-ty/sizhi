@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { anchors, filesFor, inventoryPath, profiles } from '../../lib/resources/manifest.ts';
+import { budgets, checkContents, checkSize, DeliveryError, targets } from '../../scripts/delivery.ts';
+import { inspectArchiveHeaders, portableArchive } from '../../scripts/portable-archive.mjs';
+
+// Minimal metadata for checking archive policy. No test substitutes a model execution.
+const inventory = { files: Object.fromEntries(Object.entries(anchors)
+  .flatMap(([component, list]) => list.map(file => [file, { component, bytes: 1 }]))) };
+function entries(profile) {
+  const executable = ['small', 'standard', 'full'].includes(profile);
+  const prefix = executable ? 'resources/' : '';
+  const list = executable ? ['sizhi', 'package-info.json', 'install.sh', 'install.ps1', 'LICENSE',
+    'README-PACKAGE.txt', 'THIRD_PARTY_NOTICES.md', 'web-ui/index.html', 'SHA256SUMS', 'web-ui/assets/index.js'] : [];
+  list.push(...filesFor(inventory, profile).map(name => prefix + name));
+  list.push(profile === 'small' ? 'runtime-index.json' : prefix + inventoryPath);
+  return new Map(list.map(name => [name, 1]));
+}
+const check = (profile, map) => checkContents(profile, map, inventory, 'sizhi');
+const violation = (profile, reason) => e => e instanceof DeliveryError && e.profile === profile && e.reason === reason;
+
+test('四种交付独立检查，资源缺失只影响扩展及包含它的完整包', () => {
+  const summary = { profile: 'standard', extensions: {} };
+  assert.deepEqual(targets(summary), ['small', 'standard', 'sqlite', 'z3', 'proof']);
+  assert.deepEqual(targets(summary, 'standard'), ['standard']);
+  assert.throws(() => targets(summary, 'full'));
+  for (const profile of Object.keys(budgets)) {
+    const map = entries(profile);
+    const result = check(profile, map);
+    assert.deepEqual(result.components, profiles[profile]);
+    for (const [name] of map) {
+      const missing = new Map(map);
+      missing.delete(name);
+      assert.throws(() => check(profile, missing), violation(profile, 'missing'));
+    }
+    for (const [name, reason] of [
+      ['web-ui/assets/sqlite3.wasm', 'unexpected'], ['unrelated.bin', 'unexpected'],
+      ['qa-data/input.json', 'qa'], ['resources/manifest.json', 'qa'], ['web-ui/precompute-full.json', 'qa'],
+    ]) assert.throws(() => check(profile, new Map(map).set(name, 128)), violation(profile, reason));
+    const sqlite = [...map.keys()].find(k => k.endsWith(anchors.sqlite[0]));
+    if (sqlite) {
+      assert.ok(['sqlite', 'full'].includes(profile));
+      assert.throws(() => check(profile, new Map(map).set(sqlite, 2)), violation(profile, 'integrity'));
+    } else {
+      assert.ok(!['sqlite', 'full'].includes(profile));
+      assert.throws(() => check(profile, new Map(map).set('resources/' + anchors.sqlite[0], 1)), violation(profile, 'unexpected'));
+    }
+  }
+});
+
+test('体积按原始字节判定，压缩包、展开文件和单 JSON 各有独立上限', () => {
+  const unit = 1024 * 1024;
+  for (const [profile, [zip, raw]] of Object.entries(budgets)) {
+    checkSize(profile, zip * unit, raw * unit);
+    assert.throws(() => checkSize(profile, zip * unit + 1, raw * unit), violation(profile, 'size'));
+    assert.throws(() => checkSize(profile, zip * unit, raw * unit + 1), violation(profile, 'size'));
+    const map = entries(profile);
+    const key = profile === 'small' ? 'runtime-index.json' : [...map.keys()].find(k => k.endsWith(inventoryPath));
+    check(profile, map.set(key, 8 * unit));
+    assert.throws(() => check(profile, map.set(key, 8 * unit + 1)), violation(profile, 'size'));
+  }
+});
+
+test('在解包前拒绝越界、重名、链接、截断、损坏的头和过量数据', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-test-'));
+  try {
+    const archive = path.join(root, 'example.tar.gz');
+    for (const name of ['first', 'second']) fs.writeFileSync(path.join(root, name), name);
+    await portableArchive(archive, root, ['first', 'second']);
+    const index = await inspectArchiveHeaders(archive);
+    assert.deepEqual(index.files, new Map([['first', 5], ['second', 6]]));
+    assert.equal(index.bytes, 11);
+    await assert.rejects(inspectArchiveHeaders(archive, 10), /体积/);
+    const buffer = gunzipSync(fs.readFileSync(archive));
+    async function deny(bytes) {
+      fs.writeFileSync(archive, gzipSync(bytes));
+      await assert.rejects(inspectArchiveHeaders(archive), /归档头/);
+    }
+    await deny(buffer.subarray(0, 520));
+    const broken = Buffer.from(buffer);
+    broken[12] ^= 1;
+    await deny(broken);
+    for (const [name, type] of [['../first', 48], ['/abs', 48], ['a\\b', 48], ['C:drive', 48],
+      ['con.txt', 48], ['first', 48], ['FIRST', 48], ['link', 50], ['device', 51]]) {
+      const bytes = Buffer.from(buffer);
+      const header = bytes.subarray(1024, 1536);
+      header.fill(0, 0, 100);
+      header.write(name);
+      header[156] = type;
+      header.fill(32, 148, 156);
+      const sum = header.reduce((total, n) => total + n, 0);
+      header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+      await deny(bytes);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import { proofFixture } from '../tests/proof-fixture.mjs';
 import { getNodeWasmBridge } from '../cli/node-runtime.mjs';
 import { localInventory, checkResources } from '../adapters/node-resource-inventory.ts';
+import { extractDelivery, targets } from './delivery.ts';
+import { once } from 'node:events';
 import { verifyInstall } from './verify-runtime.mjs';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
 import { inventoryPath, extensions } from '../lib/resources/manifest.ts';
@@ -204,17 +206,34 @@ export async function verifyPackagedExecutables(opts = {}) {
   const summaryPath = opts.packagesSummary || path.join(ROOT, 'release-dist/packages/packages-summary.json');
   /** @type {import('./package-types.ts').PackageSummary} */
   const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
-  summary.smallStageDir = path.resolve(ROOT, summary.smallStageDir);
-  summary.offlineStageDir = path.resolve(ROOT, summary.offlineStageDir);
-  const binName = summary.binName || 'sizhi';
+  const selected = opts.profile;
+  const profiles = targets(summary, selected);
+  const binName = process.platform === 'win32' ? 'sizhi.exe' : 'sizhi';
+  if (summary.binName !== binName || summary.applicationVersion !== currentRelease.applicationVersion
+    || summary.upstreamCommit !== currentRelease.upstreamCommit || !summary.archiveHashes) {
+    throw new Error('交付物的程序、平台或上游版本不匹配，请重新打包。');
+  }
+  // Erase both intermediate paths to make any unintended fallback fail.
+  summary.smallStageDir = path.join('missing', 'small');
+  summary.offlineStageDir = path.join('missing', 'offline');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-verify-exe-'));
   /** @type {import('./package-types.ts').PackageVerification} */
   const report = { checks: {}, timestampsNote: 'all values measured live' };
 
-  const selected = opts.profile;
-  if (selected && selected !== 'small' && selected !== summary.profile) throw new Error('所选规格与打包产物不同。');
   const context = { tmp, summary, binName, report };
   try {
+    const archives = [];
+    for (const profile of profiles) {
+      const item = await extractDelivery(summary, profile, tmp, ROOT);
+      archives.push(item.check);
+      if (profile === 'small') summary.smallStageDir = item.dir;
+      if (profile === summary.profile) summary.offlineStageDir = item.dir;
+    }
+    report.checks.archives = archives;
+    if (selected) {
+      delete summary.extensions;
+      delete summary.sqliteSearchPackTar;
+    }
     if (!selected || selected === 'small') await verifySmall(context);
     if (!selected || selected === summary.profile) await verifyOffline(context);
     if (!selected) report.checks.installUpgrade = await verifyInstall(summary);
@@ -251,7 +270,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
     assertTrue(v.code === 0 && v.stdout.trim() === PKG.version && v.stderr.trim() === '', `--version 失败或 stderr 非空：${JSON.stringify({ code: v.code, stdout: v.stdout.slice(0, 200), stderr: v.stderr.slice(0, 200) })}`);
 
     // 静态源仅含运行时资源
-    const publicDir = summary.sqliteSearchPackTar ? path.join(ROOT, 'public') : path.join(summary.offlineStageDir, 'resources');
+    const publicDir = path.join(ROOT, 'public');
     const httpSrv = await startRuntimeOnlyStaticServer({ publicDir });
     try {
       const commonArgs = ['--base-url', httpSrv.url, '--cache-dir', cacheDir];
@@ -547,7 +566,28 @@ async function verifyExtensions({ bin, cwd, env, summary, report }) {
 }
 
 /** @param {import('./package-types.ts').CheckContext} context */
-async function verifyOffline({ tmp, summary, binName, report }) {
+async function verifyOffline(context) {
+  let requests = 0;
+  const guard = http.createServer((_req, res) => { requests++; res.writeHead(503).end(); });
+  guard.listen(0, '127.0.0.1');
+  await once(guard, 'listening');
+  try {
+    const address = guard.address();
+    if (!address || typeof address === 'string') throw new Error('未取得离线测试端口。');
+    await offlineChecks(context, `http://127.0.0.1:${address.port}/`);
+    context.report.checks.offlineOriginRequests = requests;
+    assertTrue(requests === 0, '离线交付物访问了配置的远端资源地址。');
+  } finally {
+    guard.closeAllConnections();
+    await new Promise(resolve => guard.close(resolve));
+  }
+}
+
+/**
+ * @param {import('./package-types.ts').CheckContext} context
+ * @param {string} remote
+ */
+async function offlineChecks({ tmp, summary, binName, report }, remote) {
     const homeDir = path.join(tmp, 'isolated-home');
     const cleanCwd = path.join(tmp, 'isolated-cwd');
     fs.mkdirSync(cleanCwd);
@@ -565,10 +605,10 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     }
     assertTrue(isolated.identity === summary.resourceIdentity, '离线包清单身份与打包记录不符');
     const offBin = path.join(offlineCopy, binName);
-    const offPackEnv = cleanEnv(homeDir, tmp);
+    const offPackEnv = { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_BASE_URL: remote };
 
     const isolatedEnv = { ...offPackEnv, SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: path.join(homeDir, 'offline-cache'),
-      SIZHI_CONFIG_DIR: path.join(homeDir, 'settings'), SIZHI_BASE_URL: 'http://127.0.0.1:1/' };
+      SIZHI_CONFIG_DIR: path.join(homeDir, 'settings') };
     /** @param {string[]} args */
     const invoke = args => runBin(offBin, [...args, '--json'], { env: isolatedEnv, cwd: cleanCwd });
     /**

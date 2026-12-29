@@ -10,7 +10,7 @@
 
 ```sh
 npm ci
-npm run fetch:artifacts                     # 下载锁定 Release 的预编译产物（无需 Lean/Emscripten；CI 也用它拿 WASM 再跑 build:models 验一致性）
+npm run fetch:artifacts                     # 下载锁定 Release 的预编译产物（只提供锁定版已有的能力，完整验收请按测试说明从源码构建）
 npm run build:models                        # 运行构建期桥接，从 submodule 真实执行上游模型并生成静态数据包
 EMSDK_ROOT=/path/to/emsdk npm run build:wasm     # 交叉编译上游模型 + 桥接到 public/wasm/（首次自动拉取 Lean 运行时/头文件缓存到 .cache/）
 EMSDK_ROOT=/path/to/emsdk PYTHON=python3 npm run build:z3-wasm  # 交叉编译单线程 Z3 到 public/wasm-z3/（首次自动克隆 Z3 源码并编译静态库，耗时数分钟）
@@ -18,6 +18,7 @@ npm run dev                                 # 本地开发预览
 npm run verify                              # 类型、lint、单测、隐私检查、桥接冒烟、WASM/原生对拍与构建检查
 npm test                                    # 运行单元测试
 npm run test:e2e                            # Playwright 端到端测试（跑纯静态构建产物 dist-web）
+npm run perf:smoke                          # 静态站、命令行、MCP、检索、逻辑图和对撞的确定性指标
 ```
 
 ### WASM 与模型数据构建的分工（重要概念）
@@ -26,7 +27,7 @@ npm run test:e2e                            # Playwright 端到端测试（跑�
 - `npm run build:wasm`（`scripts/build-wasm.mjs`）：交叉编译 Lean `Init`（按工具链源码闭包生成 C）与 Lean C++ 运行时（`-DLEAN_EMSCRIPTEN`），连同上游 C 文件、桥接 C 文件、`bridge/wasm/shim.cpp` 链接成 `public/wasm/bridge_models.{mjs,wasm}`。运行时所需上游 `Init`/libuv 头文件清单位于 `config/wasm-runtime-sources.json`（按清单直拉 `raw.githubusercontent.com`，不依赖 `gh` 登录，也不走 `api.github.com` 树接口以免匿名限流）。
 - `npm run build:z3-wasm`（`scripts/build-z3-wasm.mjs`）：编译 Z3 单线程静态库并链接 `bridge/z3/z3_bridge.cpp` 到 `public/wasm-z3/`。
 - `npm run fetch:artifacts`（`scripts/fetch-artifacts.mjs`）：从 `config/artifacts.json` 指定的 GitHub Release 下载产物压缩包，校验文件 SHA-256、压缩包成员路径白名单（拒绝 `..`/绝对路径）以及包内 `upstreamCommit` 与 `config/upstream.json` 一致后才解压到 `public/`。无 token 时直接 HTTPS 下载公开 Release；在 CI 中设置 `GITHUB_TOKEN` 时走 `gh release download` 以便私有仓阶段也能测试。
-- `npm run build` / `npm run dev` 前的 `scripts/prepare-vendor.mjs` 只检查上述产物是否存在，缺则自动尝试 `fetch-artifacts`；Vite 只把 `public/` 原样复制到 `dist-web/`。因此 CI 无需安装 Emscripten：下载 Release 的 WASM 后仍会在 Linux 上重新跑 `build:models` 原生桥接，并用 `scripts/check-wasm-native.mjs` 对拍验证 WASM 与 Linux 原生输出 100% 一致。
+- `npm run build` / `npm run dev` 前的 `scripts/prepare-vendor.mjs` 只检查上述产物是否存在，缺则自动尝试 `fetch-artifacts`；Vite 只把 `public/` 原样复制到 `dist-web/`。CI 在 Linux 安装 Emscripten，重新构建原生模型、WASM 和证明组件后进行对拍。性能对照及发行包验证见[性能回归与交付验收](docs/performance.md)。
 
 ### WASM 构建环境变量
 
