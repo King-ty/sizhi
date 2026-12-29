@@ -81,6 +81,7 @@ test('工作台可直接检索法条和定位试算，查询不进地址或历�
   await page.getByTestId('home-trial').click();
   await expect(page.getByTestId('lib-search')).toHaveValue('art42GeneralTimeLimit');
   await page.getByTestId('lib-model-item').filter({ hasText: 'art42GeneralTimeLimit' }).first().click();
+  await page.getByTestId('fill-sample-args').click();
   await page.getByTestId('run-model-trial-btn').click();
   await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok');
   await expect(page).toHaveURL(/\/#trial$/);

@@ -103,6 +103,7 @@ test.describe('方案 A 人类中文表单、四段原文与审阅报告（100% 
     const fItem = page.locator(`[data-testid="lib-model-item"][data-model-id="${fnTarget!.id}"]`);
     await expect(fItem).toBeVisible({ timeout: 20_000 });
     await fItem.click();
+    await page.getByTestId('fill-sample-args').click();
     await expect(page.getByTestId('lib-model-id')).toHaveText(fnTarget!.id);
     const fnIdx = fnTarget!.params.findIndex((p) => p.kind === 'fn-expr');
     await expect(page.getByTestId(`param-funexpr-hint-${fnIdx}`)).toBeVisible();

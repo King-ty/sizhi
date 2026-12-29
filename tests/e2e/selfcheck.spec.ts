@@ -206,6 +206,7 @@ test('模型库：含 fn-expr JSON 公式参数的可算模型可在页面填入
   await expect(page.getByTestId('lib-model-id')).toHaveText(target.id);
   await expect(page.getByTestId('lib-supported-tag')).toHaveText('可现场真算');
 
+  await page.getByTestId('fill-sample-args').click();
   for (let i = 0; i < target.params.length; i += 1) {
     const p = target.params[i] as { kind: string; ret?: { kind?: string; values?: string[] } };
     if (p.kind === 'fn-expr') {

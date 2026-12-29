@@ -4,8 +4,8 @@ import { namingIssue, parseExactJson, positionalArgs } from '../../lib/bridge/mo
 import { useRunGuard } from '../useRunGuard.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
-import { defaultArgForParam, sampleArgsForParams } from '../../lib/bridge/param-defaults.ts';
-import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
+import { sampleArgsForParams } from '../../lib/bridge/param-defaults.ts';
+import { draftJson, isFilled, trialErrors, type DraftValue } from '../trial-draft.ts';
 import { buildModelReviewMarkdown, computeModelReviewHash, triToZhLabel } from '../../lib/selfcheck/review-export.ts';
 import { ParamValueInput } from './ParamValueInput.tsx';
 import { articleSections } from '../../lib/verify/citation.ts';
@@ -32,7 +32,7 @@ interface LockedFileInfo {
 }
 
 function ArgsJsonPanel({ args, params, onApply, onInvalid }: {
-  args: JsonValue[];
+  args?: DraftValue[];
   params: ModelSpec['params'];
   onApply: (next: JsonValue[]) => void;
   onInvalid: () => void;
@@ -43,7 +43,8 @@ function ArgsJsonPanel({ args, params, onApply, onInvalid }: {
       <summary className="small muted">JSON 模式查看 / 编辑整组参数</summary>
       <p className="muted small" data-testid="trial-names-help">{namingIssue(params) ||
         `可使用数组或具名对象。请使用原名 ${params.map(p => p.originalName).join('、')}。`}</p>
-      <textarea className="code-area" rows={4} defaultValue={JSON.stringify(args)}
+      <textarea className="code-area" rows={4} defaultValue={draftJson(args)}
+        placeholder="请粘贴完整 JSON。表单填齐后，这里会显示整组参数。"
         data-testid="trial-args-json"
         onChange={(e) => {
           try {
@@ -68,7 +69,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
   const [lockedArticle, setLockedArticle] = useState<LockedFileInfo | null>(null);
   const [otherSource, setOtherSource] = useState<LockedFileInfo | null>(null);
   const [lockedError, setLockedError] = useState('');
-  const [paramValues, setParamValues] = useState<JsonValue[]>([]);
+  const [paramValues, setParamValues] = useState<DraftValue[]>([]);
   const [draftErrorMap, setDraftErrorMap] = useState<Record<string, boolean>>({});
   const [editorRevision, resetEditors] = useState(0);
   const [formRevision, setFormRevision] = useState(0);
@@ -175,7 +176,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
     bridge.getModelSpec(requestedId).then((spec) => {
       if (!active) return;
       setSelected(spec);
-      setParamValues(spec.params.map((p) => defaultArgForParam(p)));
+      setParamValues(spec.params.map(() => undefined));
     }).catch((err) => { if (active) setSelectionError(String(err)); });
     return () => { active = false; };
   }, [requestedId, bridge, selectionAttempt]);
@@ -190,14 +191,14 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
   }, [selected, loadLockedArticle]);
 
   const paramSchemaErrors = useMemo(
-    () => (selected ? validateParamValues(selected.params, paramValues) : []),
+    () => (selected ? trialErrors(selected.params, paramValues) : []),
     [selected, paramValues],
   );
   const hasDraftErrors = Object.values(draftErrorMap).some(Boolean);
   const hasAnyFormError = jsonInvalid || paramSchemaErrors.some(Boolean) || hasDraftErrors;
 
   const reviewInput = useMemo(() => {
-    if (!selected || trialResult?.status !== 'ok' || hasAnyFormError) return null;
+    if (!selected || trialResult?.status !== 'ok' || hasAnyFormError || !paramValues.every(isFilled)) return null;
     const efArr = selected.externalFactsArr && selected.externalFactsArr.length > 0
       ? selected.externalFactsArr
       : (selected.externalFacts ? selected.externalFacts.split('；').filter(Boolean) : []);
@@ -228,7 +229,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
         typeLabel: p.typeLabel,
         kind: p.kind,
         unit: p.unit,
-        value: paramValues[i] !== undefined ? paramValues[i] : null,
+        value: paramValues[i],
       })),
       runStatus: trialResult ? trialResult.status : 'not-run',
       runMessage: trialResult?.message || '',
@@ -240,10 +241,19 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
   const reviewMarkdown = useMemo(() => (reviewInput ? buildModelReviewMarkdown(reviewInput) : ''), [reviewInput]);
   const reviewHash = useMemo(() => (reviewInput ? computeModelReviewHash(reviewInput) : ''), [reviewInput]);
 
+  const replaceDraft = (values: DraftValue[]) => {
+    setFormRevision(v => v + 1);
+    setJsonInvalid(false);
+    setParamValues(values);
+    resetEditors(v => v + 1);
+    setDraftErrorMap({});
+    setTrialInputError('');
+  };
+
   const runTrial = async () => {
     if (!selected) return;
     setTrialInputError('');
-    if (hasAnyFormError) {
+    if (hasAnyFormError || !paramValues.every(isFilled)) {
       setTrialInputError(paramSchemaErrors.filter(Boolean).join('；') || '请先修正参数输入格式');
       return;
     }
@@ -442,6 +452,17 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
               )}
 
               <h4 className="trial-heading" ref={fieldRef} tabIndex={-1}>填写参数，使用原版 Lean 模型试算</h4>
+              {selected.params.length > 0 && (
+                <div className="toolbar trial-actions no-print">
+                  <span className="muted small" data-testid="trial-empty-help">
+                    请填齐所有参数。留空不表示未知，也不会自动消元。示例会替换整组输入。
+                  </span>
+                  <button type="button" className="btn" data-testid="clear-trial-args"
+                    onClick={() => replaceDraft(selected.params.map(() => undefined))}>清空参数</button>
+                  <button type="button" className="btn" data-testid="fill-sample-args"
+                    onClick={() => replaceDraft(sampleArgsForParams(selected.params, 4))}>填入示例参数</button>
+                </div>
+              )}
               {selected.params.length === 0 && <p className="muted small">该模型为 0 参数常量模型，直接点击试算即可。</p>}
               {selected.params.map((p, i) => (
                 <div className="form-param-row" key={`${selected.id}:${editorRevision}:${i}`} data-testid={`param-row-${i}`}>
@@ -457,16 +478,17 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                       <div className="muted small" data-testid={`param-enum-hint-${i}`}>可选枚举字符串：{p.values.join(' / ')}</div>
                     )}
                     {p.kind === 'fn-expr' && (
-                      <div className="muted small" data-testid={`param-funexpr-hint-${i}`}>函数参数：默认选公式预设（恒成立/恒不成立/阈值条件等），也可切到「自定义 JSON 公式」编辑 lit/arg/cmp/and 等 DSL 公式</div>
+                      <div className="muted small" data-testid={`param-funexpr-hint-${i}`}>函数参数：请选择公式，也可选择「自定义 JSON 公式」填写完整表达式。</div>
                     )}
                     {p.kind === 'fun-table' && p.domainKeys && (
                       <div className="muted small">真值表：须为以下每个定义域键选择返回值：{p.domainKeys.join(', ')}</div>
                     )}
                   </label>
-                  <div style={{ flex: 1 }}>
+                  <div className="trial-field">
                     <ParamValueInput
                       spec={p}
-                      value={paramValues[i] !== undefined ? paramValues[i] : defaultArgForParam(p)}
+                      value={paramValues[i]}
+                      trial
                       onChange={(next) => { setFormRevision((v) => v + 1); setJsonInvalid(false); setParamValues((prev) => prev.map((x, j) => (j === i ? next : x))); }}
                       baseTestId={`param-input-${i}`}
                       onDraftError={(hasErr, field) => setDraftErrorMap((prev) => ({ ...prev, [field]: hasErr }))}
@@ -475,7 +497,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                   </div>
                 </div>
               ))}
-              <ArgsJsonPanel key={formRevision} args={paramValues} params={selected.params}
+              <ArgsJsonPanel key={String(formRevision) + (hasDraftErrors ? "-invalid" : "")} args={hasDraftErrors ? undefined : paramValues} params={selected.params}
                 onInvalid={() => setJsonInvalid(true)}
                 onApply={(next) => {
                   setJsonInvalid(false);
@@ -490,15 +512,6 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                 <button type="button" className="btn-primary" data-testid="run-model-trial-btn" disabled={!selected.supported || trialRunning || hasAnyFormError} onClick={runTrial}>
                   {trialRunning ? '模型真算中…' : '用 WASM 真算模型'}
                 </button>
-                <button type="button" className="btn" data-testid="fill-sample-args" onClick={() => {
-                  const args = sampleArgsForParams(selected.params, 4);
-                  setFormRevision((v) => v + 1);
-                  setJsonInvalid(false);
-                  setParamValues(args);
-                  resetEditors(v => v + 1);
-                  setDraftErrorMap({});
-                  setTrialInputError('');
-                }}>填入另一组示例参数</button>
                 {selected.supported && (
                   <button type="button" className="btn" data-testid="use-model-btn" onClick={() => onUseModel(selected.id)}>用此模型做草案对撞 →</button>
                 )}
