@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 /** @type {NodeJS.ProcessEnv} */
-const env = { ...process.env, SIZHI_SNAPSHOT_BROWSERS: '1' };
+const env = { ...process.env, SIZHI_SNAPSHOT_BROWSERS: process.argv.includes('--web') ? 'web' : '1' };
 const temp = process.platform === 'darwin' ? fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-firefox-')) : undefined;
 try {
   if (temp) {
@@ -18,7 +18,9 @@ try {
     env.SIZHI_TEST_FIREFOX_HOME = temp;
   }
   const cli = fileURLToPath(import.meta.resolve('@playwright/test/cli'));
-  const child = spawnSync(process.execPath, [cli, 'test', 'snapshot.spec.ts'], { env, stdio: 'inherit' });
+  const targets = env.SIZHI_SNAPSHOT_BROWSERS === 'web'
+    ? ['--project=firefox', '--project=webkit'] : ['snapshot.spec.ts'];
+  const child = spawnSync(process.execPath, [cli, 'test', ...targets], { env, stdio: 'inherit' });
   if (child.error) throw child.error;
   process.exitCode = child.status ?? 1;
 } finally {

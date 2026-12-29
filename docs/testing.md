@@ -20,6 +20,7 @@
 | `npm run privacy:check` | 工作区敏感信息扫描（个人绝对路径、令牌等）；`verify` 内还会跑 `--history` 全历史扫描 | 无 |
 | `npm run verify` | **提交/交付前总门禁**（`scripts/verify.mjs`）：`prepare-vendor --include-qa` → 隐私全历史检查 → `tsc` → `oxlint` → 全部单测 → `smoke-bridge.mjs`（引文哈希与桥接冒烟）→ `check-wasm-native.mjs`（原生 vs 现场 WASM 全量 196,024 组向量 100% 对拍与 Lean 公式对拍）→ `npm run build` → 构建产物存在性与 `qa-data` 零泄漏/模型 JSON ≤8MB 瘦身断言 → CLI 正例退出码 0 与打回示例退出码 1 + `help` 契约 | 需完整运行时资源与 `qa-data`、原生桥接和 WASM 已构建（见 README「开发者从源码全量构建与验证」；只想快速拉取锁定预编译资源可先 `npm run fetch:artifacts`） |
 | `npm run test:e2e` | Chromium 全套测试包含静态网页、离线、引文、逻辑图、对撞、快照、主题及本机服务。另用 `npm run test:snapshot-browsers` 复查三种浏览器的快照 | `npx playwright install --with-deps chromium firefox webkit` |
+| `npm run test:web-browsers` | 在 Chromium 全套之外，用 Firefox 和 WebKit 复验首页、明暗切换、打印与快照。WebKit 还覆盖模型选择、320 / 390 像素触屏及 1440 像素桌面上的复制、下载、试算和画布。剪贴板写入由真实点击触发，回读并比较内容。 | 同上，需完整运行资源 |
 | `npm run build:exe` / `npm run package:local` | 构建 Node SEA 及小首包、标准离线版。`--with-extensions` 添加独立扩展，`--profile full` 选择完整离线版 | 本机工具链及 `npm ci` 锁定的 postject |
 | `npm run verify:exe` | 校验并解开最终归档，在隔离的主目录和工作目录实跑 CLI、stdio MCP、安装、缓存、离线、哈希篡改拒绝和带鉴权的网页。`--profile` 可单独指定待测包 | 已执行 `npm run package:local` |
 | `npm run verify:cdn` | 免装 exe 的远程客户端（`client/`）直连仅含运行时资源的静态 HTTP 源：磁盘缓存与纯内存模式全流程、自证 pass/rejected、离线缓存、零 `qa-data` 访问 | 已构建运行时资源与打包 bundle |

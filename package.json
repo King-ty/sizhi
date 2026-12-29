@@ -27,6 +27,7 @@
     "perf:replay": "node --experimental-strip-types tests/perf/run.ts --replay",
     "perf:release": "node --experimental-strip-types tests/perf/release.ts",
     "test:snapshot-browsers": "node scripts/test-snapshot-browsers.mjs",
+    "test:web-browsers": "node scripts/test-snapshot-browsers.mjs --web",
     "test:e2e": "playwright test --project=chromium",
     "privacy:check": "node scripts/check-source-privacy.mjs",
     "build:models": "node --experimental-strip-types scripts/build-model-data.mjs",
