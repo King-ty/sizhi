@@ -29,8 +29,14 @@ export function validateDslFormulaJson(v: unknown, numArgs: number, bound: strin
     }
     case 'field':
       return typeof node.field !== 'string' ? err(path, 'field 缺少字段名字符串') : needExpr('arg');
+    case 'toBool': {
+      const issue = needExpr('arg');
+      if (issue) return issue;
+      const arg = node.arg as Record<string, unknown>;
+      return arg.op === 'lit' && arg.value === 'undetermined'
+        ? err(path + '.arg', 'toBool 需要确定的真假，输入为未确定。请保留三值、补充事实，或明确判断是否已核实为成立。') : null;
+    }
     case 'not':
-    case 'toBool':
     case 'toTri':
       return needExpr('arg');
     case 'and':

@@ -458,8 +458,17 @@ private partial def DslTerm.finish (t : DslTerm σ α) (target : DslTarget α) (
       | .undetermined => if sameValue (rawA x) (rawB x) then y x else k .undetermined
   throw (dslError path mismatch)
 
+-- Preserve known values under strong Kleene connectives, including the
+-- absorbing cases false ∧ unknown and true ∨ unknown.
+private def DslTerm.fixedTruth (term : DslTerm σ α) : Option DslStatus :=
+  match term with
+  | .literal v => (parseTri v).toOption
+  | _ => none
+
 private def compileComparison (op path : String) (a b : DslTerm σ α) : Except String (DslTerm σ α) := do
   if op == "==" || op == "!=" then
+    if let (.literal x, .literal y) := (a, b) then
+      return .literal (serTri (yesNo (sameValue x y == (op == "=="))))
     let x := a.raw
     let y := b.raw
     return .status ⟨fun s => yesNo (sameValue (x s) (y s) == (op == "==")), false⟩
@@ -471,6 +480,7 @@ private def compileComparison (op path : String) (a b : DslTerm σ α) : Except 
     | ">" => pure (fun i j => decide (i > j))
     | ">=" => pure (fun i j => decide (i ≥ j))
     | _ => throw (dslError (path ++ ".cmpOp") ("不支持的比较 " ++ op))
+  if let (some i, some j) := (x.fixed, y.fixed) then return .literal (serTri (yesNo (cmp i j)))
   return .status ⟨fun s => yesNo (cmp (x.run s) (y.run s)), false⟩
 
 private def compileArithmetic (op path : String) (terms : List (DslTerm σ α)) : Except String (DslTerm σ α) := do
@@ -521,13 +531,26 @@ private partial def compileTerm (node : Val) (args : Array (DslTerm σ α)) (env
     compileTerm (← field "body") args ((name, v, cost) :: env) (path ++ ".body") (depth - 1)
   | "field" => (← sub "arg").project (← text "field") (path ++ ".field")
   | "not" | "toBool" | "toTri" =>
-    let t ← (← sub "arg").truth (path ++ ".arg")
+    let arg ← sub "arg"
+    let t ← arg.truth (path ++ ".arg")
+    if op == "toBool" then
+      if t.canUnknown then
+        throw (dslError (path ++ ".arg") "toBool 需要确定的真假，输入为未确定或可能未确定。请保留三值、补充事实，或明确判断是否已核实为成立")
+      if let some value := arg.fixedTruth then return .literal (.bool (value == .established))
+      return .flag (fun x => t.run x == .established)
+    if let some value := arg.fixedTruth then
+      return .literal (serTri (if op == "not" then triNot value else value))
     if op == "not" then return .status ⟨fun x => triNot (t.run x), t.canUnknown⟩
-    if op == "toBool" then return .flag (fun x => t.run x == .established)
     return .status t
   | "implies" =>
-    let a ← (← sub "a").truth (path ++ ".a")
-    let b ← (← sub "b").truth (path ++ ".b")
+    let lhs ← sub "a"
+    let rhs ← sub "b"
+    let a ← lhs.truth (path ++ ".a")
+    let b ← rhs.truth (path ++ ".b")
+    if lhs.fixedTruth == some .negated || rhs.fixedTruth == some .established then
+      return .literal (serTri .established)
+    if let (some x, some y) := (lhs.fixedTruth, rhs.fixedTruth) then
+      return .literal (serTri (triOr (triNot x) y))
     return .status ⟨fun s => triOr (triNot (a.run s)) (b.run s), a.canUnknown || b.canUnknown⟩
   | "if" =>
     let c ← (← sub "cond").truth (path ++ ".cond")
@@ -549,6 +572,9 @@ private partial def compileTerm (node : Val) (args : Array (DslTerm σ α)) (env
       let xs ← terms.toList.zipIdx.mapM fun (v,i) => v.truth (path ++ ".args[" ++ toString i ++ "]")
       let init : DslStatus := if op == "and" then .established else .negated
       let combine := if op == "and" then triAnd else triOr
+      let fixed := terms.toList.filterMap DslTerm.fixedTruth
+      let known := fixed.foldl combine init
+      if fixed.length == terms.size || known == triNot init then return .literal (serTri known)
       return .status ⟨fun s => xs.foldl (fun x item => combine x (item.run s)) init, xs.any (·.canUnknown)⟩
     else compileArithmetic op path terms.toList
   | _ => throw (dslError (path ++ ".op") ("未知算子 " ++ op))

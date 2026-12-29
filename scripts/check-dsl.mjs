@@ -77,6 +77,35 @@ export async function checkDslParity() {
       assert.deepEqual(rejected.reproducibility.modelOutputs, { B: 'negated' });
       assert.deepEqual(rejected.keyFacts, { critical: [], irrelevant: [] });
     }
+    const approval = 'CnLaw.Semantics.EthnicRegionalAutonomy.Organs.regional';
+    /** @param {JsonValue} arg */
+    const bool = arg => ({ op: 'toBool', arg });
+    for (const expr of [bool(lit('undetermined')), { op: 'toTri', arg: bool(lit('undetermined')) },
+      bool({ op: 'not', arg: lit('undetermined') }), bool({ op: 'and', args: [lit(true), lit('undetermined')] })]) {
+      const invalid = await deps.bridge.run(approval, ['established', expr]);
+      assert.equal(invalid.inputError, 'formula');
+      assert.match(invalid.message || '', /toBool.*未确定/);
+      const rejected = await runSelfCheck({
+        claims: [{ id: 'approval', modelId: approval, args: ['established', expr], expectedConclusion: 'negated' }],
+        conclusion: 'negated', logic: { op: 'var', id: 'approval' },
+      }, deps);
+      assert.equal(rejected.overall, 'rejected');
+      assert.deepEqual(rejected.reproducibility.modelOutputs, {});
+      assert.match(rejected.checks[0].reason, /claims\[0\]\.args\[1\].*toBool/);
+    }
+    /** @type {[JsonValue, string][]} */
+    const legal = [
+      [lit('undetermined'), 'undetermined'], [bool(lit('established')), 'established'],
+      [bool(lit('negated')), 'negated'], [bool(lit(true)), 'established'], [bool(lit(false)), 'negated'],
+      [bool(cmp(lit('undetermined'), lit('established'))), 'negated'],
+      [bool({ op: 'and', args: [lit(false), lit('undetermined')] }), 'negated'],
+      [bool({ op: 'or', args: [lit(true), lit('undetermined')] }), 'established'],
+    ];
+    for (const [expr, expected] of legal) {
+      const valid = await deps.bridge.run(approval, ['established', expr]);
+      assert.equal(valid.status, 'ok', valid.message);
+      assert.equal(valid.result, expected);
+    }
     for (const order of ['012', '021', '102', '120', '201', '210']) {
       const day = Object.fromEntries([...order].map(i => Object.entries(date)[Number(i)]));
       const cond = cmp({ op: 'arg', index: 0 }, lit(day));
