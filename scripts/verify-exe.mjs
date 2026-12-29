@@ -27,6 +27,7 @@ const ART42 = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.ar
 const PASS_EX = path.join(ROOT, 'skills/legal-verifier/examples/selfcheck.example.json');
 const REJ_EX = path.join(ROOT, 'skills/legal-verifier/examples/selfcheck.reject.example.json');
 
+/** @type {Record<string, string>} */
 const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.wasm': 'application/wasm',
@@ -36,12 +37,18 @@ const MIME = {
 };
 const GAPS_SEED_MODEL = 'CnLaw.Semantics.FirstHireDoubleWage.firstHireRule';
 
+/**
+ * @param {{publicDir?:string, tamperWasmFor?:string}} [opts]
+ * @returns {Promise<{server: http.Server, url:string, port:number, requestedPaths:string[], close():Promise<void>}>}
+ */
 export function startRuntimeOnlyStaticServer(opts = {}) {
   const publicDir = path.resolve(opts.publicDir || path.join(ROOT, 'public'));
+  /** @type {string[]} */
   const requestedPaths = [];
   const tamperWasmFor = opts.tamperWasmFor || '';
 
   const inventory = localInventory(publicDir, currentRelease);
+  /** @param {string} rel */
   const isRuntimeAllowed = (rel) => rel === inventoryPath || Object.hasOwn(inventory.files, rel);
 
   const server = http.createServer((req, res) => {
@@ -66,7 +73,9 @@ export function startRuntimeOnlyStaticServer(opts = {}) {
 
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
-      const port = server.address().port;
+      const address = server.address();
+      assertTrue(address && typeof address !== 'string', '未获得 HTTP 服务地址');
+      const port = address.port;
       resolve({
         server,
         url: `http://127.0.0.1:${port}/`,
@@ -74,7 +83,7 @@ export function startRuntimeOnlyStaticServer(opts = {}) {
         requestedPaths,
         async close() {
           await new Promise((r) => {
-            server.close(() => r());
+            server.close(() => r(undefined));
             server.closeAllConnections();
             setTimeout(r, 500).unref();
           });
@@ -84,6 +93,12 @@ export function startRuntimeOnlyStaticServer(opts = {}) {
   });
 }
 
+/**
+ * @param {string} bin
+ * @param {string[]} args
+ * @param {import('./package-types.ts').CommandOptions} [opts]
+ * @returns {Promise<import('./package-types.ts').CommandResult>}
+ */
 async function runBin(bin, args, opts = {}) {
   const timeoutMs = opts.timeoutMs || 120_000;
   return new Promise((resolve) => {
@@ -92,9 +107,16 @@ async function runBin(bin, args, opts = {}) {
       env: opts.env || cleanEnv(opts.homeDir || os.tmpdir(), opts.tmpDir),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    /** @type {Buffer[]} */
     const outChunks = [];
+    /** @type {Buffer[]} */
     const errChunks = [];
     let done = false;
+    /**
+     * @param {number|null} code
+     * @param {NodeJS.Signals|null} signal
+     * @param {string} errMsg
+     */
     const finish = (code, signal, errMsg) => {
       if (done) return;
       done = true;
@@ -117,6 +139,11 @@ async function runBin(bin, args, opts = {}) {
   });
 }
 
+/**
+ * @param {string} homeDir
+ * @param {string} [tmpDir]
+ * @returns {Record<string, string>}
+ */
 function cleanEnv(homeDir, tmpDir) {
   if (process.platform === 'win32') {
     const sysRoot = process.env.SystemRoot || 'C:/Windows';
@@ -136,6 +163,10 @@ function cleanEnv(homeDir, tmpDir) {
   return { PATH: '/usr/bin:/bin', HOME: homeDir, TMPDIR: tmpDir || os.tmpdir(), NO_COLOR: '1' };
 }
 
+/**
+ * @param {import('./package-types.ts').CommandResult} r
+ * @param {string} label
+ */
 function parseJsonOut(r, label) {
   if (/未知远程客户端命令/.test(r.stdout) || /未知远程客户端命令/.test(r.stderr)) {
     throw new Error(`${label} 输出混入双入口/远程客户端错误：${(r.stderr || r.stdout).slice(0, 200)}`);
@@ -145,6 +176,18 @@ function parseJsonOut(r, label) {
   }
 }
 
+/** @param {Awaited<ReturnType<Client['callTool']>>} result */
+function parseTool(result) {
+  const first = Array.isArray(result.content) && result.content[0];
+  if (first?.type !== 'text' || typeof first.text !== 'string') throw new Error('MCP 结果缺少文本内容。');
+  return JSON.parse(first.text);
+}
+
+/**
+ * @template T
+ * @param {{ command:string, args:string[], env:Record<string,string>, cwd:string }} options
+ * @param {(client: Client) => Promise<T>} fn
+ */
 async function withMcpClient({ command, args, env, cwd }, fn) {
   const transport = new StdioClientTransport({ command, args, env, cwd, stderr: 'pipe' });
   const client = new Client({ name: 'sizhi-verify-exe', version: '1.0.0' });
@@ -156,12 +199,16 @@ async function withMcpClient({ command, args, env, cwd }, fn) {
   }
 }
 
+/** @param {{packagesSummary?:string, profile?:string}} [opts] */
 export async function verifyPackagedExecutables(opts = {}) {
   const summaryPath = opts.packagesSummary || path.join(ROOT, 'release-dist/packages/packages-summary.json');
+  /** @type {import('./package-types.ts').PackageSummary} */
   const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
-  for (const field of ['smallStageDir', 'offlineStageDir']) summary[field] = path.resolve(ROOT, summary[field]);
+  summary.smallStageDir = path.resolve(ROOT, summary.smallStageDir);
+  summary.offlineStageDir = path.resolve(ROOT, summary.offlineStageDir);
   const binName = summary.binName || 'sizhi';
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-verify-exe-'));
+  /** @type {import('./package-types.ts').PackageVerification} */
   const report = { checks: {}, timestampsNote: 'all values measured live' };
 
   const selected = opts.profile;
@@ -179,6 +226,7 @@ export async function verifyPackagedExecutables(opts = {}) {
   }
 }
 
+/** @param {import('./package-types.ts').CheckContext} context */
 async function verifySmall({ tmp, summary, binName, report }) {
     // ---------------- 小首包：二进制拷到完全无 resources/ 的独立干净目录 ----------------
     const smallIsoDir = path.join(tmp, 'small-iso');
@@ -218,6 +266,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
       assertTrue(rRun.code === 1 && rejJ.overall === 'rejected', `在线 reject 退出码/结论异常：code=${rRun.code}`);
 
       const multi = await runBin(smallBin, ['selfcheck', PASS_EX, REJ_EX, '--compact', ...commonArgs], { env: baseEnv, cwd: cleanCwd });
+      /** @type {Awaited<ReturnType<typeof import('../adapters/node-batch.ts').runSelfCheckBatch>>} */
       const batch = parseJsonOut(multi, '小首包批量自证');
       assertTrue(multi.code === 1 && batch.exitCode === 1 && batch.results?.length === 2 &&
         JSON.stringify(batch.results.map(x => x.report)) === JSON.stringify([passJ, rejJ]), '批量报告与单份输出不一致');
@@ -231,6 +280,10 @@ async function verifySmall({ tmp, summary, binName, report }) {
 
       const allWasmTotal = (fs.readdirSync(path.join(ROOT, 'public/wasm')).filter((f) => f.endsWith('.wasm'))).length;
       const cachedWasm = [];
+      /**
+       * @param {string} d
+       * @returns {void}
+       */
       const walkCache = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
         const p = path.join(d, e.name);
         if (e.isDirectory()) walkCache(p);
@@ -318,7 +371,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
         const htmlTxt = await htmlR.text();
         assertTrue(htmlR.status === 200 && htmlTxt.includes('<script'), `小首包 serve 首页未返回打包网页：${htmlR.status}`);
         const srcMatch = htmlTxt.match(/src="([^"]+\.js)"/);
-        assertTrue(Boolean(srcMatch), '首页缺少打包 JS 引用');
+        assertTrue(srcMatch, '首页缺少打包 JS 引用');
         const assetUrl = new URL(srcMatch[1], sBase + '/').href;
         const jsR = await fetch(assetUrl);
         assertTrue(jsR.status === 200 && (jsR.headers.get('content-type') || '').includes('javascript'), '打包 web-ui JS 资源不可访问');
@@ -392,16 +445,16 @@ async function verifySmall({ tmp, summary, binName, report }) {
         && tools.tools.some(t => t.name === 'legal_request_snapshot' && t.annotations?.readOnlyHint === false),
         'stdio MCP 应保留六个只读工具并另设快照请求');
       const pr = await client.callTool({ name: 'legal_selfcheck', arguments: { request: JSON.parse(fs.readFileSync(PASS_EX, 'utf8')) } });
-      assertTrue(pr.isError !== true && JSON.parse(pr.content[0].text).overall === 'pass', 'MCP stdio legal_selfcheck pass 失败');
+      assertTrue(pr.isError !== true && parseTool(pr).overall === 'pass', 'MCP stdio legal_selfcheck pass 失败');
 
       const sSearchMcp = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', limit: 3 } });
-      assertTrue(sSearchMcp.isError !== true && JSON.parse(sSearchMcp.content[0].text).articleHits.length > 0, 'MCP stdio 离线缓存 legal_search(scan) 失败');
+      assertTrue(sSearchMcp.isError !== true && parseTool(sSearchMcp).articleHits.length > 0, 'MCP stdio 离线缓存 legal_search(scan) 失败');
       if (summary.sqliteSearchPackTar) {
         const sSqliteMcp = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', engine: 'sqlite-fts5', limit: 3 } });
-        assertTrue(sSqliteMcp.isError !== true && JSON.parse(sSqliteMcp.content[0].text).engine === 'sqlite-fts5', `MCP stdio 离线 sqlite-fts5 legal_search 失败：${sSqliteMcp.content?.[0]?.text?.slice(0, 200)}`);
+        assertTrue(sSqliteMcp.isError !== true && parseTool(sSqliteMcp).engine === 'sqlite-fts5', 'MCP stdio 离线 sqlite-fts5 legal_search 失败');
       }
       const gMcp = await client.callTool({ name: 'legal_check_gaps', arguments: { modelIds: [GAPS_SEED_MODEL] } });
-      assertTrue(gMcp.isError !== true && JSON.parse(gMcp.content[0].text).strictOk === null, 'MCP stdio 离线 legal_check_gaps 失败');
+      assertTrue(gMcp.isError !== true && parseTool(gMcp).strictOk === null, 'MCP stdio 离线 legal_check_gaps 失败');
       report.checks.mcpStdioOfflineCache = { ok: true, toolCount: tools.tools.length, newToolsVerified: true };
     });
 
@@ -428,7 +481,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
       cwd: cleanCwd,
     }, async (client) => {
       const runRes = await client.callTool({ name: 'legal_run_model', arguments: { modelId: ART42, args: [15, 'negated'] } });
-      const parsed = JSON.parse(runRes.content[0].text);
+      const parsed = parseTool(runRes);
       assertTrue(parsed.run && parsed.run.status === 'ok', '通过 install 配置拉起的 MCP 模型真算失败');
     });
 
@@ -436,20 +489,27 @@ async function verifySmall({ tmp, summary, binName, report }) {
     assertTrue(uninst.code === 0 && JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi === undefined, `二进制 uninstall 未移除条目：${uninst.stderr}\n${uninst.stdout}`);
     assertTrue(fs.existsSync(path.join(skillDir, 'legal-verifier/SKILL.md')) === false, '二进制 uninstall 未清理 SKILL.md');
     assertTrue(fs.existsSync(path.join(skillDir, 'legal-verifier/examples/selfcheck.elimination.example.json')) === false, '二进制 uninstall 未清理消元示例文件');
-    report.checks.realBinaryInstallMcpUninstall = { ok: true, preservedOther: Boolean(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.other) };
-    assertTrue(report.checks.realBinaryInstallMcpUninstall.preservedOther, 'uninstall 误删其他 MCP 条目');
+    const uninstallCheck = { ok: true, preservedOther: Boolean(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.other) };
+    report.checks.realBinaryInstallMcpUninstall = uninstallCheck;
+    assertTrue(uninstallCheck.preservedOther, 'uninstall 误删其他 MCP 条目');
 
 }
 
+/**
+ * @param {Pick<import('./package-types.ts').CheckContext, 'summary' | 'report'> & { bin:string, cwd:string, env:Record<string,string> }} context
+ */
 async function verifyExtensions({ bin, cwd, env, summary, report }) {
   const server = await startRuntimeOnlyStaticServer({ publicDir: path.join(ROOT, 'public') });
   const online = { ...env, SIZHI_BASE_URL: server.url, SIZHI_OFFLINE: '0' };
+  /** @param {string[]} args */
   const call = async (args, settings = env) => {
     const result = await runBin(bin, [...args, '--json'], { cwd, env: settings });
     assertTrue(result.code === 0, `独立组件核验未完成 ${args.slice(0, 3).join(' ')}`);
     return parseJsonOut(result, args[0]);
   };
+  /** @param {string} id */
   const status = async id => (await call(['component', 'status', id])).components[0];
+  /** @param {string} id */
   const remove = id => call(['component', 'remove', id, '--yes']);
   try {
     for (const id of extensions) {
@@ -461,7 +521,9 @@ async function verifyExtensions({ bin, cwd, env, summary, report }) {
     }
   } finally { await server.close(); }
   for (const id of extensions) {
-    const file = path.resolve(ROOT, summary.extensions[id]);
+    const archive = summary.extensions?.[id];
+    assertTrue(archive, `缺少 ${id} 组件包`);
+    const file = path.resolve(ROOT, archive);
     for (const action of ['install', 'update']) {
       const item = await call(['component', action, id, '--from-file', file, '--yes']);
       assertTrue(item.ok && (await status(id)).installed, `本地导入或更新未生效 ${id}`);
@@ -475,7 +537,7 @@ async function verifyExtensions({ bin, cwd, env, summary, report }) {
   const result = await runBin(bin, ['prove', file, '--known-nat', '--strict-equivalence', '--z3', '--offline'], { env, cwd });
   const proof = parseJsonOut(result, '独立证明组件');
   assertTrue(result.code === 1 && proof.kernel.status === 'unproved' && proof.solver.status === 'sampled'
-    && proof.kernel.obligations[0].witness.strategy === 'hit', '独立 Z3 或证明组件没有参与核验');
+    && proof.kernel.obligations[0]?.witness?.strategy === 'hit', '独立 Z3 或证明组件没有参与核验');
   for (const id of extensions) {
     assertTrue((await status(id)).installed, '卸载误伤其他组件');
     await remove(id);
@@ -484,6 +546,7 @@ async function verifyExtensions({ bin, cwd, env, summary, report }) {
   report.checks.extensions = { online: true, localImport: true, update: true, executed: extensions, removed: true };
 }
 
+/** @param {import('./package-types.ts').CheckContext} context */
 async function verifyOffline({ tmp, summary, binName, report }) {
     const homeDir = path.join(tmp, 'isolated-home');
     const cleanCwd = path.join(tmp, 'isolated-cwd');
@@ -506,7 +569,11 @@ async function verifyOffline({ tmp, summary, binName, report }) {
 
     const isolatedEnv = { ...offPackEnv, SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: path.join(homeDir, 'offline-cache'),
       SIZHI_CONFIG_DIR: path.join(homeDir, 'settings'), SIZHI_BASE_URL: 'http://127.0.0.1:1/' };
+    /** @param {string[]} args */
     const invoke = args => runBin(offBin, [...args, '--json'], { env: isolatedEnv, cwd: cleanCwd });
+    /**
+     * @type {{ components: ReturnType<typeof import('../adapters/node-component-service.ts').describeComponent>[] }}
+     */
     const state = parseJsonOut(await invoke(['component', 'status']), '离线组件状态');
     assertTrue(state.components.length === 3 && state.components.every(row => row.state === (summary.profile === 'full' ? 'bundled' : 'missing')),
       '离线包的内置组件不符合规格');
@@ -525,12 +592,13 @@ async function verifyOffline({ tmp, summary, binName, report }) {
         fs.writeFileSync(file, JSON.stringify(snapshot));
         const result = await runBin(offBin, ['prove', file, '--known-nat', '--strict-equivalence', '--offline',
           ...(days === 22 ? ['--z3'] : [])], { env: offPackEnv, cwd: cleanCwd });
+        /** @type {import('../lib/proof/run.ts').ProofReport} */
         const proof = parseJsonOut(result, '隔离证明组件');
         if (days === 20) assertTrue(result.code === 0 && proof.kernel.status === 'proved', '完整离线包未能证明 20 天分支');
         else {
           const cases = proof.search?.nodes[0].summary.cases.map(c => c.input.days).sort().join(',');
           assertTrue(result.code === 1 && proof.kernel.status === 'unproved' && cases === '21,22'
-            && proof.kernel.obligations[0].witness.strategy === 'hit' && proof.solver.status === 'sampled', '完整离线包反例未确认');
+            && proof.kernel.obligations[0]?.witness?.strategy === 'hit' && proof.solver.status === 'sampled', '完整离线包反例未确认');
         }
         results.push(proof.kernel.status);
       }
@@ -541,13 +609,14 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     }
     await withMcpClient({ command: offBin, args: ['mcp', '--offline'], env: isolatedEnv, cwd: cleanCwd }, async client => {
       const res = await client.callTool({ name: 'legal_selfcheck', arguments: { request: JSON.parse(fs.readFileSync(PASS_EX, 'utf8')) } });
-      assertTrue(!res.isError && JSON.parse(res.content[0].text).overall === 'pass', '隔离离线包 MCP 核验未通过');
+      assertTrue(!res.isError && parseTool(res).overall === 'pass', '隔离离线包 MCP 核验未通过');
     });
     report.checks.offlineTasks = { scan: true, gaps: true, mcp: true, sqlite: explicit.code === 0 };
     const buildStats = parseJsonOut(await runBin(offBin, ['--version', '--json'], { env: offPackEnv, cwd: cleanCwd }), '版本和构建统计');
     assertTrue(buildStats.applicationVersion === PKG.version && buildStats.upstreamCommit === isolated.upstreamCommit
       && buildStats.stats.models === isolated.stats.models, '源码、程序与清单版本不同');
     const ofPassRun = await runBin(offBin, ['selfcheck', PASS_EX, '--compact', '--offline'], { env: offPackEnv, cwd: cleanCwd });
+    /** @type {import('../lib/selfcheck/types.ts').SelfCheckReport} */
     const ofPass = parseJsonOut(ofPassRun, '离线包 --offline selfcheck');
     const qvOk = ofPass.checks?.find((c) => c.code === 'quote-verbatim')?.ok === true;
     report.checks.fullOfflinePass = { code: ofPassRun.code, overall: ofPass.overall, quoteVerbatimOk: qvOk };
@@ -586,7 +655,9 @@ async function verifyOffline({ tmp, summary, binName, report }) {
       const oIdx = await fetch(`http://127.0.0.1:${freePort}/model-data/models-index.json`);
       const oIdxJ = parseModelsIndex(await oIdx.json());
       assertTrue(oIdx.status === 200 && oIdxJ.models.length === summary.stats.models && oIdxJ.models.some(m => m.id === ART42 && m.conclusion), '离线包 serve 断网 /model-data/models-index.json 不可用');
+      /** @param {string} endpoint */
       const request = async (endpoint) => fetch(`http://127.0.0.1:${freePort}/${endpoint}`, { headers: { Authorization: `Bearer ${token}` } });
+      /** @param {string} engine */
       const search = async (engine) => request('api/search?q=' + encodeURIComponent('哺乳') + '&engine=' + engine + '&scope=articles');
       const scan = await (await search('scan')).json();
       assertTrue(scan.engine === 'scan' && scan.articleHits.length > 0, '离线 Scan 检索失败');
@@ -611,6 +682,7 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     }
 }
 
+/** @param {...string} dirs */
 function assertNoLocalPublicOrResources(...dirs) {
   for (const d of dirs) {
     for (const bad of ['public/model-data', 'resources', 'qa-data']) {
@@ -619,15 +691,23 @@ function assertNoLocalPublicOrResources(...dirs) {
   }
 }
 
+/**
+ * @param {unknown} cond
+ * @param {string} msg
+ * @returns {asserts cond}
+ */
 function assertTrue(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
+/** @returns {Promise<number>} */
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.listen(0, '127.0.0.1', () => {
-      const p = srv.address().port;
+      const address = srv.address();
+      assertTrue(address && typeof address !== 'string', '未获得可用端口');
+      const p = address.port;
       srv.close(() => resolve(p));
     });
     srv.on('error', reject);

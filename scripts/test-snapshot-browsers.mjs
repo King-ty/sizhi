@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
+/** @type {NodeJS.ProcessEnv} */
 const env = { ...process.env, SIZHI_SNAPSHOT_BROWSERS: '1' };
 const temp = process.platform === 'darwin' ? fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-firefox-')) : undefined;
 try {

@@ -61,7 +61,8 @@
 - `adapters/` 下的共享文件（非 `node-` 前缀）同样不得 import `node:*`；文件系统与磁盘缓存实现放在 `adapters/node-resource-sources.ts` 等 Node 专属文件中。
 - 官方 MCP SDK（`@modelcontextprotocol/sdk`）与 `zod` 只允许出现在 `cli/` 侧，不进入 `lib/`、共享 `adapters/` 或 `web/`。
 - 只有 `bridge/lean/` 与 `scripts/build-*.mjs` 中的构建期代码直接接触上游 Lean 模块与 Lean 元编程。
-- Node 宿主公共组装集中在 `cli/node-runtime.mjs`（供 CLI、MCP、`serve` 共用）；`web/wasm-loader.ts` 与 `cli/node-runtime.mjs` 只是组装 `ResourceSource` 与 glue 加载方式的薄适配层。
+- CLI、MCP 与 `serve` 通过 `cli/node-runtime.ts` 共用同一套模型和资源加载逻辑。`web/wasm-loader.ts` 负责浏览器端组装。原有 `.mjs` 路径保留为启动入口或转发模块。
+- `cli/contracts.ts` 定义宿主、版本、资源与输入输出类型。`cli/request-schema.ts` 在命令行、HTTP 与 MCP 的输入边界检查外部参数。`cli/install-cli.ts` 负责解析安装命令，`cli/install.ts` 负责安装操作。
 
 ### 目录结构（当前真实布局）
 
@@ -73,7 +74,7 @@ sizhi/
 ├── lib/                        # L2/L3 纯函数核心（bridge / selfcheck / ir / collide / verify / logic-builder / app）
 ├── adapters/                   # L1 适配器（共享 WASM 桥、ResourceSource 实现、语料解析、node-* Node 专属适配）
 ├── web/                        # L4 React 网页宿主（四个页面组件、WASM 加载薄适配、样式）
-├── cli/                        # L4 命令行宿主（sizhi.mjs 统一入口、verify.mjs、mcp-server.mjs、serve.mjs、install.mjs、node-runtime.mjs）
+├── cli/                        # L4 命令行宿主（sizhi.mjs 统一入口，TypeScript 实现在同名 .ts 文件中）
 ├── client/                     # 免装 exe 的 Node CDN 远程客户端入口
 ├── skills/legal-verifier/      # Agent Skill（SKILL.md 与虚构示例论据包，打包时随包分发）
 ├── scripts/                    # 构建、提取、WASM 编译、打包、冒烟与全量验收脚本

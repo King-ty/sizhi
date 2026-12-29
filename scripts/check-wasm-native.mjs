@@ -15,6 +15,10 @@ import { validateArgsAgainstSchema } from './schema-samples.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/**
+ * @param {import('../lib/bridge/types.ts').JsonValue} v
+ * @returns {string}
+ */
 function canonical(v) {
   if (v === null || typeof v !== 'object') return JSON.stringify(v);
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
@@ -28,12 +32,14 @@ async function main() {
     if (!fs.existsSync(p)) throw new Error(`对拍缺少前置产物：${path.relative(ROOT, p)}`);
   }
 
+  /** @type {import('./bridge-types.ts').QaManifest} */
   const manifest = JSON.parse(fs.readFileSync(path.join(qaDir, 'manifest.json'), 'utf8'));
   const supported = manifest.models.filter((m) => m.supported === true);
   const distinctLaws = new Set(supported.map((m) => m.lawId).filter(Boolean));
   if (supported.length < 200) throw new Error(`可算模型数不足 200：${supported.length}`);
   if (distinctLaws.size < 8) throw new Error(`可算模型覆盖法律不足 8 部：${distinctLaws.size}`);
 
+  /** @type {import('./bridge-types.ts').TestVector[]} */
   const vectors = JSON.parse(fs.readFileSync(path.join(qaDir, 'verification-vectors.json'), 'utf8'));
   const byModel = new Map();
   for (const v of vectors) {
@@ -58,6 +64,7 @@ async function main() {
   const nativeByKey = new Map();
   try {
     const CHUNK = 15000;
+    /** @type {Array<Array<import('./bridge-types.ts').ModelJob & {vecIdx:number}>>} */
     const chunks = [];
     vectors.forEach((v, i) => {
       if (i % CHUNK === 0) chunks.push([]);
@@ -89,7 +96,7 @@ async function main() {
     const v = vectors[i];
     const n = nativeByKey.get(`v${i}`);
     const w = await wasmBridge.run(v.modelId, v.args);
-    if (!n || !n.ok || w.status !== 'ok') {
+    if (!n || !n.ok || w.status !== 'ok' || w.result === undefined || n.result === undefined) {
       modelErrors += 1;
       if (modelErrors <= 5) console.error('[parity] 调用错误：', v.modelId, 'native=', n, 'wasm=', w);
       continue;
@@ -123,7 +130,7 @@ async function main() {
   });
   for (const t of preTasks) {
     const w = await wasmBridge.run(t.modelId, t.entry.args);
-    if (w.status !== 'ok' || canonical(w.result) !== canonical(t.entry.result)) {
+    if (w.status !== 'ok' || w.result === undefined || canonical(w.result) !== canonical(t.entry.result)) {
       throw new Error(`预计算表与 WASM 不一致：${t.modelId} -> native=${JSON.stringify(t.entry.result)} wasm=${JSON.stringify(w.result)}`);
     }
     precompChecked += 1;

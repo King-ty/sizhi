@@ -7,12 +7,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** @param {Buffer} buf */
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+/**
+ * @param {string | undefined} title
+ * @returns {string[]}
+ */
 function makeAliases(title) {
   const base = String(title || '').replace(/[《》<>「」\s\u3000]/g, '').trim();
+  /** @type {Set<string>} */
   const out = new Set();
   if (!base) return [];
   out.add(base);
@@ -20,12 +26,18 @@ function makeAliases(title) {
   return [...out];
 }
 
+/** @param {string} filePath */
 function articleFromName(filePath) {
   const m = /第0*(\d+)条/.exec(path.basename(filePath));
   return m ? String(Number(m[1])) : undefined;
 }
 
+/**
+ * @param {string} dir
+ * @returns {string[]}
+ */
 function walkMd(dir) {
+  /** @type {string[]} */
   const out = [];
   if (!fs.existsSync(dir)) return out;
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -36,8 +48,15 @@ function walkMd(dir) {
   return out.sort();
 }
 
+/**
+ * @param {string} subRoot
+ * @param {{commit:string}} cfg
+ * @param {string} outDir
+ */
 export function buildCorpusRegistry(subRoot, cfg, outDir) {
+  /** @type {import('./law-types.ts').CorpusEntity[]} */
   const entities = [];
+  /** @type {Set<string>} */
   const includedPaths = new Set();
 
   // 1. National per-law corpus directories (286 dirs with source.json).
@@ -69,6 +88,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
         }
         const rel = path.relative(subRoot, abs).split(path.sep).join('/');
         includedPaths.add(rel);
+        /** @type {import('../lib/verify/types.ts').CorpusFileEntry} */
         const item = { file: rel, sha256: digest, lawId, text: buf.toString('utf8') };
         const art = articleFromName(rel);
         if (art !== undefined) item.article = art;
@@ -94,6 +114,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
   }
 
   // 2. Official manifest + manifest.d documents (authoritative title_zh, sha256, dates).
+  /** @type {import('./law-types.ts').CorpusSource[]} */
   const manifestItems = [];
   const mPath = path.join(subRoot, 'corpus', 'manifest.json');
   if (fs.existsSync(mPath)) {
@@ -111,6 +132,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
   // A single statute may be published in several books. Join only via an exact upstream mirror path,
   // one national identity and a consistent effective date. Keep the book title as a lookup alias.
   const skeletonPath = path.join(subRoot, 'reports', 'national_300_skeleton_index.json');
+  /** @type {import('./law-types.ts').Statute[]} */
   const statutes = fs.existsSync(skeletonPath) ? JSON.parse(fs.readFileSync(skeletonPath, 'utf8')).statutes : [];
   const multipart = new Set(manifestItems.filter(it => it.china_law_path && it.expected_start_article
     && manifestItems.some(other => other !== it && other.china_law_path === it.china_law_path && other.expected_start_article))
@@ -132,6 +154,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
       }
       const rel = path.relative(subRoot, abs).split(path.sep).join('/');
       includedPaths.add(rel);
+      /** @type {import('../lib/verify/types.ts').CorpusFileEntry} */
       const item = { file: rel, sha256: digest, text: buf.toString('utf8') };
       if (fs.statSync(lp).isDirectory()) {
         const art = articleFromName(rel);
@@ -194,6 +217,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
     if (includedPaths.has(rel)) continue;
     const buf = fs.readFileSync(abs);
     includedPaths.add(rel);
+    /** @type {import('../lib/verify/types.ts').CorpusFileEntry} */
     const item = { file: rel, sha256: sha256(buf), text: buf.toString('utf8') };
     const art = articleFromName(rel);
     if (art !== undefined) item.article = art;
@@ -238,6 +262,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
     };
   });
 
+  /** @type {import('../lib/verify/citation.ts').CorpusRegistry} */
   const registry = {
     format: 'sizhi-corpus-registry',
     version: 1,

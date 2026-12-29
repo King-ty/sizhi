@@ -15,10 +15,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** @param {string} p */
 function sha256File(p) {
   return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
+/** @param {{ publicDir?: string, outDir?: string }} [opts] */
 export async function buildSqliteOfflineImportPack(opts = {}) {
   const publicDir = path.resolve(opts.publicDir || path.join(ROOT, 'public'));
   const outDir = path.resolve(opts.outDir || path.join(ROOT, 'release-dist'));
@@ -56,7 +58,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const r = await buildSqliteOfflineImportPack();
     console.log(`[sqlite-search-pack] 离线一键导入包已生成：${path.relative(ROOT, r.path)}（${(r.bytes / 1048576).toFixed(2)} MB，sha256=${r.sha256.slice(0, 16)}…）`);
   } catch (e) {
-    console.error(`[sqlite-search-pack] 失败：${e?.message || e}`);
+    console.error(`[sqlite-search-pack] 失败：${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
 }

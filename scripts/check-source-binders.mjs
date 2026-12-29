@@ -13,6 +13,10 @@ try {
     LEAN_PATH: ['.cache/bridge/gen-olean', 'third_party/lean-cn-law/.lake/build/lib/lean']
       .map(d => path.join(BRIDGE_ROOT, d)).join(path.delimiter),
   });
+  /**
+   * @param {string} binder
+   * @returns {Array<import("../lib/bridge/types.ts").ParamSpec[]>}
+   */
   function rebuild(binder) {
     const file = path.join(dir, 'ParamFixture.lean');
     fs.writeFileSync(file, `import BridgeMeta
@@ -34,7 +38,7 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   const [original, anonymous, duplicate] = rebuild('days');
   const [changed] = rebuild('elapsed');
   assert.deepEqual(original.map(p => p.originalName), ['days', 'flag']);
-  assert.ok(original[0].originalType.includes('Nat'));
+  assert.ok(original[0].originalType?.includes('Nat'));
   assert.ok(namingIssue(anonymous));
   assert.ok(namingIssue(duplicate));
   const named = { flag: false, days: 35 };

@@ -21,10 +21,17 @@ import { buildSqliteOfflineImportPack } from './package-search-sqlite.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** @param {string} p */
 function sha256File(p) {
   return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
+/**
+ * @param {string} dir
+ * @param {import('./package-types.ts').PackageId['profile']} profile
+ * @param {import('../lib/resources/manifest.ts').Inventory} inventory
+ * @param {import('./package-types.ts').PackageId} release
+ */
 function sealPackage(dir, profile, inventory, release) {
   const metadata = {
     format: 'sizhi-package', version: 1, ...currentRelease, ...release, profile,
@@ -33,7 +40,7 @@ function sealPackage(dir, profile, inventory, release) {
   };
   fs.writeFileSync(path.join(dir, 'package-info.json'), JSON.stringify(metadata, null, 2) + '\n');
   inspectDelivery(dir);
-  const files = fs.readdirSync(dir, { recursive: true }).sort();
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).sort();
   const lines = files.filter(rel => fs.statSync(path.join(dir, rel)).isFile()).map(rel => {
     const name = rel.split(path.sep).join('/');
     if (name.startsWith('web-ui/') && (name.endsWith('.wasm') || /sqlite3-(worker|opfs)/.test(name))) {
@@ -44,6 +51,11 @@ function sealPackage(dir, profile, inventory, release) {
   fs.writeFileSync(path.join(dir, 'SHA256SUMS'), lines.join('\n') + '\n');
 }
 
+/**
+ * @param {string} stageDir
+ * @param {string} binPath
+ * @param {string} binName
+ */
 function copyCommonFiles(stageDir, binPath, binName) {
   fs.mkdirSync(stageDir, { recursive: true });
   fs.copyFileSync(binPath, path.join(stageDir, binName));
@@ -55,6 +67,7 @@ function copyCommonFiles(stageDir, binPath, binName) {
   fs.writeFileSync(path.join(stageDir, 'THIRD_PARTY_NOTICES.md'), thirdPartyNotices());
 }
 
+/** @param {string} stageDir */
 async function buildLightweightWebUiToStage(stageDir) {
   const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-webui-vite-'));
   try {
@@ -83,10 +96,11 @@ async function buildLightweightWebUiToStage(stageDir) {
   }
 }
 
+/** @param {import('./package-types.ts').PackageOptions} [opts] */
 export async function buildLocalPackages(opts = {}) {
   const source = path.join(ROOT, 'public');
   const profile = profileName(opts.profile || 'standard');
-  if (!['standard', 'full'].includes(profile)) throw new Error('离线包请选择 standard 或 full。');
+  if (profile !== 'standard' && profile !== 'full') throw new Error('离线包请选择 standard 或 full。');
   const offered = checkResources(source, profile, currentRelease);
   const inventory = selectInventory(offered, profile);
   const platformTarget = opts.platformTarget || `${process.platform}-${process.arch}`;
@@ -99,6 +113,11 @@ export async function buildLocalPackages(opts = {}) {
 
   const bundleWork = path.join(ROOT, '.cache/sizhi-pack');
   const seaOut = path.join(ROOT, 'release-dist', binName);
+  /**
+   * @param {import('./package-types.ts').PackageId['profile']} kind
+   * @param {import('../lib/resources/manifest.ts').Inventory} catalog
+   * @param {string} dest
+   */
   async function buildEntry(kind, catalog, dest) {
     const release = { releaseId: crypto.randomUUID(), profile: kind, resourceIdentity: catalog.identity };
     const { bundleFile, sizeBytes } = await buildJsBundle({ workDir: bundleWork, release });
@@ -145,6 +164,10 @@ export async function buildLocalPackages(opts = {}) {
 
   // 目录布局防呆：两个运行包内都不允许出现 qa-data / manifest.json / catalog.json / precompute-* / verification-vectors.json
   for (const base of [smallStage, offlineStage]) {
+    /**
+     * @param {string} d
+     * @returns {string[]}
+     */
     const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
       const p = path.join(d, e.name);
       return e.isDirectory() ? walk(p) : [p];
@@ -165,7 +188,9 @@ export async function buildLocalPackages(opts = {}) {
   for (const file of [smallTar, offlineTar]) {
     fs.writeFileSync(`${file}.sha256`, `${sha256File(file)}  ${path.basename(file)}\n`);
   }
+  /** @param {string} f */
   const relative = (f) => path.relative(ROOT, f).split(path.sep).join('/');
+  /** @type {import('./package-types.ts').PackageSummary} */
   const summary = {
     ...currentRelease, profile, resourceIdentity: inventory.identity, stats: inventory.stats,
     platformTarget,
@@ -182,6 +207,7 @@ export async function buildLocalPackages(opts = {}) {
   };
   // Optional import packs are independently requested and validated.
   if (opts.extensions) {
+    /** @type {NonNullable<import('./package-types.ts').PackageSummary['extensions']>} */
     const archives = {};
     for (const id of extensions) archives[id] = relative(await packageArtifact(id, false, outDir));
     summary.extensions = archives;

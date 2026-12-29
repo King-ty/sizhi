@@ -1,7 +1,18 @@
 // Schema-driven parameter domains, precompute combinations, and ≥5 legal test vectors per model.
 
+/** @typedef {import('../lib/bridge/types.ts').ParamFieldSpec} Parameter */
+/** @typedef {import('../lib/bridge/types.ts').JsonValue} Value */
+/** @type {Parameter} */
+const fallbackTri = { kind: 'tri', name: '', typeLabel: 'FactStatus' };
+
+/**
+ * @template T
+ * @param {T[][]} domains
+ * @returns {T[][]}
+ */
 export function cartesian(domains, limit = Number.MAX_SAFE_INTEGER) {
   if (domains.length === 0) return [[]];
+  /** @type {T[][]} */
   let combos = [[]];
   for (const d of domains) {
     const next = [];
@@ -18,6 +29,11 @@ export function cartesian(domains, limit = Number.MAX_SAFE_INTEGER) {
   return combos;
 }
 
+/**
+ * @template T
+ * @param {T[]} items
+ * @returns {T[]}
+ */
 function dedupeJsonList(items) {
   const seen = new Set();
   const out = [];
@@ -28,6 +44,10 @@ function dedupeJsonList(items) {
   return out;
 }
 
+/**
+ * @param {Parameter} p
+ * @returns {Value[]}
+ */
 export function domainForParam(p) {
   switch (p.kind) {
     case 'tri':
@@ -43,11 +63,11 @@ export function domainForParam(p) {
     case 'string':
       return ['', '甲', '虚构事项', '测试'];
     case 'option': {
-      const inner = domainForParam(p.item || { kind: 'tri' });
+      const inner = domainForParam(p.item || fallbackTri);
       return dedupeJsonList([null, ...inner.slice(0, 6)]);
     }
     case 'list': {
-      const ed = domainForParam(p.element || { kind: 'tri' });
+      const ed = domainForParam(p.element || fallbackTri);
       const e0 = ed[0];
       const e1 = ed[Math.min(1, ed.length - 1)];
       const e2 = ed[Math.min(2, ed.length - 1)];
@@ -63,6 +83,7 @@ export function domainForParam(p) {
       if (fs.length === 0) return [{}];
       const rows = cartesian(fs.map((f) => domainForParam(f)), 32);
       return dedupeJsonList(rows.map((vals) => {
+        /** @type {Record<string, Value>} */
         const o = {};
         fs.forEach((f, i) => { o[f.name] = vals[i]; });
         return o;
@@ -71,7 +92,7 @@ export function domainForParam(p) {
     case 'enum':
       return Array.isArray(p.values) && p.values.length > 0 ? p.values : ['__missing_enum_value'];
     case 'fin': {
-      const n = Number.isInteger(p.size) && p.size > 0 ? p.size : 1;
+      const n = typeof p.size === 'number' && Number.isInteger(p.size) && p.size > 0 ? p.size : 1;
       const vals = [0, 1, 2, 3, 4, 5].filter((x) => x < n);
       return vals.length > 0 ? vals : [0];
     }
@@ -86,6 +107,7 @@ export function domainForParam(p) {
         const fs = Array.isArray(c.fields) ? c.fields : [];
         const rows = fs.length === 0 ? [[]] : cartesian(fs.map((f) => domainForParam(f)), 4);
         for (const vals of rows) {
+          /** @type {Record<string, Value>} */
           const fieldsObj = {};
           fs.forEach((f, i) => { fieldsObj[f.name] = vals[i]; });
           out.push({ tag: c.tag, fields: fieldsObj });
@@ -94,8 +116,8 @@ export function domainForParam(p) {
       return out.length > 0 ? dedupeJsonList(out).slice(0, 64) : [{ tag: '__unknown', fields: {} }];
     }
     case 'sum': {
-      const ls = domainForParam(p.left || { kind: 'tri' }).slice(0, 4);
-      const rs = domainForParam(p.right || { kind: 'tri' }).slice(0, 4);
+      const ls = domainForParam(p.left || fallbackTri).slice(0, 4);
+      const rs = domainForParam(p.right || fallbackTri).slice(0, 4);
       return dedupeJsonList([
         ...ls.map((v) => ({ tag: 'inl', value: v })),
         ...rs.map((v) => ({ tag: 'inr', value: v })),
@@ -103,10 +125,13 @@ export function domainForParam(p) {
     }
     case 'fun-table': {
       const keys = Array.isArray(p.domainKeys) ? p.domainKeys : [];
-      const rDom = domainForParam(p.ret || { kind: 'tri' });
+      const rDom = domainForParam(p.ret || fallbackTri);
       if (keys.length === 0) return [{}];
+      /** @type {Value[]} */
       const variants = [];
+      /** @param {(index:number)=>Value} fn */
       const pushObj = (fn) => {
+        /** @type {Record<string, Value>} */
         const o = {};
         keys.forEach((k, i) => { o[k] = fn(i); });
         variants.push(o);
@@ -121,9 +146,10 @@ export function domainForParam(p) {
       return dedupeJsonList(variants);
     }
     case 'fn-expr': {
-      const retSpec = p.ret || { kind: 'tri' };
+      const retSpec = p.ret || fallbackTri;
       const argSchemas = Array.isArray(p.args) ? p.args : [];
       const rDom = domainForParam(retSpec).filter((v) => v !== null && v !== undefined);
+      /** @type {Value[]} */
       const out = [];
       for (const v of rDom.slice(0, 4)) out.push({ op: 'lit', value: v });
       const lit0 = out.length > 0 ? out[0] : { op: 'lit', value: 'established' };
@@ -141,6 +167,7 @@ export function domainForParam(p) {
       }
       const a0 = argSchemas[0];
       if (a0 && (a0.kind === 'int' || a0.kind === 'fin' || a0.kind === 'option-int')) {
+        /** @type {Value} */
         const cmpCond = { op: 'cmp', cmpOp: '<', args: [{ op: 'arg', index: 0 }, { op: 'lit', value: 10 }] };
         if (retSpec.kind === 'tri') out.push({ op: 'if', cond: cmpCond, then: { op: 'lit', value: 'established' }, else: { op: 'lit', value: 'negated' } });
         else if (retSpec.kind === 'bool') out.push({ op: 'toBool', arg: cmpCond });
@@ -159,6 +186,10 @@ export function domainForParam(p) {
   }
 }
 
+/**
+ * @param {{params:Parameter[]}} spec
+ * @returns {{mode:'exhaustive'|'sample',exhaustive:boolean,combos:Value[][]}}
+ */
 export function generateInputCombinations(spec, maxExhaustive = 20000, maxSample = 512) {
   const pDomains = (spec.params || []).map((p) => domainForParam(p));
   let total = 1;
@@ -182,6 +213,7 @@ export function generateInputCombinations(spec, maxExhaustive = 20000, maxSample
   return { mode: 'sample', exhaustive: false, combos: picked.length > 0 ? picked : [all[0]] };
 }
 
+/** @param {{id:string,params:Parameter[]}} modelSpec */
 export function generateSchemaSamples(modelSpec, minCount = 6) {
   const params = modelSpec.params || [];
   const pDomains = params.map((p) => domainForParam(p));
@@ -207,7 +239,14 @@ export function generateSchemaSamples(modelSpec, minCount = 6) {
   }));
 }
 
+/**
+ * @param {Parameter} p
+ * @param {Value} v
+ * @param {string} path
+ * @returns {string|null}
+ */
 function checkValueAgainstParam(p, v, path) {
+  /** @param {string} msg */
   const err = (msg) => `${path}: ${msg}`;
   switch (p.kind) {
     case 'tri':
@@ -227,11 +266,11 @@ function checkValueAgainstParam(p, v, path) {
       return typeof v === 'string' ? null : err('应为字符串');
     case 'option':
       if (v === null) return null;
-      return checkValueAgainstParam(p.item || { kind: 'tri' }, v, `${path}.item`);
+      return checkValueAgainstParam(p.item || fallbackTri, v, `${path}.item`);
     case 'list': {
       if (!Array.isArray(v)) return err('应为数组');
       for (let i = 0; i < v.length; i += 1) {
-        const e = checkValueAgainstParam(p.element || { kind: 'tri' }, v[i], `${path}[${i}]`);
+        const e = checkValueAgainstParam(p.element || fallbackTri, v[i], `${path}[${i}]`);
         if (e) return e;
       }
       return null;
@@ -258,7 +297,7 @@ function checkValueAgainstParam(p, v, path) {
       if (typeof v !== 'string' || !(p.values || []).includes(v)) return err(`应为枚举值之一 [${(p.values || []).join(', ')}]`);
       return null;
     case 'fin': {
-      const n = Number.isInteger(p.size) ? p.size : 1;
+      const n = typeof p.size === 'number' && Number.isInteger(p.size) ? p.size : 1;
       if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v >= n) return err(`应为 0 到 ${n - 1} 之间的整数`);
       return null;
     }
@@ -277,15 +316,15 @@ function checkValueAgainstParam(p, v, path) {
     }
     case 'sum': {
       if (!v || typeof v !== 'object' || Array.isArray(v) || !('value' in v)) return err('应为 { tag: inl/inr, value } 对象');
-      if (v.tag === 'inl') return checkValueAgainstParam(p.left || { kind: 'tri' }, v.value, `${path}.value`);
-      if (v.tag === 'inr') return checkValueAgainstParam(p.right || { kind: 'tri' }, v.value, `${path}.value`);
+      if (v.tag === 'inl') return checkValueAgainstParam(p.left || fallbackTri, v.value, `${path}.value`);
+      if (v.tag === 'inr') return checkValueAgainstParam(p.right || fallbackTri, v.value, `${path}.value`);
       return err('tag 应为 inl 或 inr');
     }
     case 'fun-table': {
       if (!v || typeof v !== 'object' || Array.isArray(v)) return err('真值表参数应为 JSON 对象');
       for (const k of p.domainKeys || []) {
         if (!(k in v)) return err(`真值表缺少定义域键 ${k}`);
-        const e = checkValueAgainstParam(p.ret || { kind: 'tri' }, v[k], `${path}[${k}]`);
+        const e = checkValueAgainstParam(p.ret || fallbackTri, v[k], `${path}[${k}]`);
         if (e) return e;
       }
       return null;
@@ -299,14 +338,26 @@ function checkValueAgainstParam(p, v, path) {
 
 const DSL_OPS = new Set(['lit', 'arg', 'var', 'let', 'field', 'not', 'and', 'or', 'implies', 'cmp', 'if', 'add', 'sub', 'mul', 'div', 'toBool', 'toTri']);
 
+/**
+ * @param {Value} v
+ * @param {number} numArgs
+ * @param {string[]} bound
+ * @param {string} path
+ * @param {(message:string) => string} err
+ * @returns {string|null}
+ */
 function validateDslJson(v, numArgs, bound, path, err) {
   if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.op !== 'string') return err('公式节点须为含 op 字符串的 JSON 对象');
   if (!DSL_OPS.has(v.op)) return err(`未知公式算子: ${v.op}`);
+  /**
+   * @param {string} key
+   * @returns {string|null}
+   */
   const needExpr = (key) => validateDslJson(v[key], numArgs, bound, `${path}.${key}`, err);
   switch (v.op) {
     case 'lit': return 'value' in v ? null : err('lit 缺少 value');
     case 'arg':
-      if (!Number.isInteger(v.index) || v.index < 0 || v.index >= numArgs) return err(`arg index 须为 0..${numArgs - 1}`);
+      if (typeof v.index !== 'number' || !Number.isInteger(v.index) || v.index < 0 || v.index >= numArgs) return err(`arg index 须为 0..${numArgs - 1}`);
       return null;
     case 'var':
       return typeof v.name === 'string' && bound.includes(v.name) ? null : err(`未绑定变量: ${v.name}`);
@@ -332,9 +383,9 @@ function validateDslJson(v, numArgs, bound, path, err) {
     case 'implies':
       return needExpr('a') || needExpr('b');
     case 'cmp': {
-      if (!['==', '!=', '<', '<=', '>', '>='].includes(v.cmpOp)) return err('cmpOp 非法');
+      if (typeof v.cmpOp !== 'string' || !['==', '!=', '<', '<=', '>', '>='].includes(v.cmpOp)) return err('cmpOp 非法');
       if (!Array.isArray(v.args) || v.args.length !== 2) return err('cmp 需要 2 个 args');
-      return needExpr0(v, numArgs, bound, path, err);
+      return validateArguments(v.args, numArgs, bound, path, err);
     }
     case 'if':
       return needExpr('cond') || needExpr('then') || needExpr('else');
@@ -343,14 +394,26 @@ function validateDslJson(v, numArgs, bound, path, err) {
   }
 }
 
-function needExpr0(v, numArgs, bound, path, err) {
-  for (let i = 0; i < v.args.length; i += 1) {
-    const e = validateDslJson(v.args[i], numArgs, bound, `${path}.args[${i}]`, err);
+/**
+ * @param {Value[]} v
+ * @param {number} numArgs
+ * @param {string[]} bound
+ * @param {string} path
+ * @param {(message:string) => string} err
+ * @returns {string|null}
+ */
+function validateArguments(v, numArgs, bound, path, err) {
+  for (let i = 0; i < v.length; i += 1) {
+    const e = validateDslJson(v[i], numArgs, bound, `${path}.args[${i}]`, err);
     if (e) return e;
   }
   return null;
 }
 
+/**
+ * @param {Parameter[]} params
+ * @param {Value[]} args
+ */
 export function validateArgsAgainstSchema(params, args) {
   if (!Array.isArray(args)) return 'args 不是数组';
   if (args.length !== (params || []).length) return `参数个数应为 ${(params || []).length}，实收 ${args.length}`;

@@ -9,11 +9,13 @@ import { encodeModelsIndex } from '../lib/bridge/model-index.ts';
 export const SPEC_PACK_SIZE = 200;
 export const MAX_MODELS_INDEX_BYTES = 8 * 1024 * 1024;
 
+/** @param {import('../lib/bridge/types.ts').ModelSpec} m */
 export function modelToSpecExtra(m) {
   const efArr = Array.isArray(m.externalFactsArr)
     ? m.externalFactsArr.filter((s) => typeof s === 'string')
     : (m.externalFacts ? [String(m.externalFacts)] : []);
   const assumpArr = Array.isArray(m.assumptions) ? m.assumptions.filter((s) => typeof s === 'string') : [];
+  /** @type {import('../lib/bridge/index-model-bridge.ts').SpecPackExtra} */
   const out = {
     params: Array.isArray(m.params) ? m.params : [],
     result: m.result || { kind: 'other', typeLabel: 'unknown' },
@@ -39,7 +41,12 @@ export function modelToSpecExtra(m) {
   return out;
 }
 
+/**
+ * @param {import('../lib/bridge/types.ts').ModelSpec} m
+ * @param {number} specPackIndex
+ */
 export function modelToIndexEntry(m, specPackIndex) {
+  /** @type {import('../lib/bridge/model-index.ts').ModelsIndexEntry} */
   const entry = {
     id: m.id,
     lawId: m.lawId || '',
@@ -64,6 +71,11 @@ export function modelToIndexEntry(m, specPackIndex) {
   return entry;
 }
 
+/**
+ * @param {string} runtimeDataDir
+ * @param {string} upstreamCommit
+ * @param {import('../lib/bridge/types.ts').ModelSpec[]} catalogModels
+ */
 export function exportRuntimeModelData(runtimeDataDir, upstreamCommit, catalogModels) {
   if (!Array.isArray(catalogModels)) throw new Error('catalogModels 必须为数组');
   const specDir = path.join(runtimeDataDir, 'spec-packs');
@@ -75,6 +87,7 @@ export function exportRuntimeModelData(runtimeDataDir, upstreamCommit, catalogMo
   const indexModels = [];
   for (let p = 0; p < packCount; p += 1) {
     const slice = catalogModels.slice(p * SPEC_PACK_SIZE, (p + 1) * SPEC_PACK_SIZE);
+    /** @type {Record<string, ReturnType<typeof modelToSpecExtra>>} */
     const models = {};
     for (const m of slice) models[m.id] = modelToSpecExtra(m);
     const fname = `spec-packs/spec-pack-${p}.json`;
@@ -100,9 +113,24 @@ export function exportRuntimeModelData(runtimeDataDir, upstreamCommit, catalogMo
   };
 }
 
+/**
+ * @overload
+ * @param {import('../lib/bridge/types.ts').ModelSpec[]} value
+ * @returns {import('../lib/bridge/types.ts').ModelSpec[]}
+ */
+/**
+ * @overload
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+/**
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 export function stripFactHintDeep(value) {
   if (Array.isArray(value)) return value.map(stripFactHintDeep);
   if (value && typeof value === 'object') {
+    /** @type {Record<string, unknown>} */
     const out = {};
     for (const [k, v] of Object.entries(value)) {
       if (k === 'factHint') continue;

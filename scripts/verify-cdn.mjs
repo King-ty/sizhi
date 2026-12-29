@@ -27,6 +27,7 @@ export async function verifyCdnMode() {
   }
 
   const srv = await startRuntimeOnlyStaticServer();
+  /** @type {{ ok: boolean, checks: Record<string, object> }} */
   const result = { ok: false, checks: {} };
 
   try {
@@ -127,13 +128,16 @@ export async function verifyCdnMode() {
     const cliCache = path.join(tmp, 'cli-cache');
     const cliFile = path.join(ROOT, 'client/index.mjs');
     const cliEnv = { PATH: '/usr/bin:/bin', HOME: homeDir };
+    /** @param {string[]} args */
     const runCli = (args) => new Promise((resolve) => {
       const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', cliFile, ...args, '--base-url', srv.url, '--cache-dir', cliCache], {
         cwd: cleanCwd,
         env: cliEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+      /** @type {Buffer[]} */
       const outs = [];
+      /** @type {Buffer[]} */
       const errs = [];
       const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 60_000);
       child.stdout.on('data', (c) => outs.push(c));

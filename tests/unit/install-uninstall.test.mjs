@@ -397,3 +397,26 @@ test('CLI 参数非法与非法 JSON 配置：退出码 2 且不写文件', asyn
   assert.equal(await runInstallCli(['--scope', 'project', '--project-dir', dir, '--agent', 'claude-desktop', '--executable', fakeExe, '--yes'], 'install', cdProj.io), 2);
   assert.equal(fs.existsSync(path.join(dir, '.claude.json')), false);
 });
+
+test('安装路径为空、配置组格式不合法或安装记录缺项时不误写', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const configPath = path.join(dir, 'target.json');
+  const { io } = collectIo();
+  assert.equal(await runInstallCli(['--config', ' ', '--executable', fakeExe, '--yes'], 'install', io), 2);
+  const opts = { configPath, executablePath: fakeExe, skipSkill: true };
+  const prior = JSON.stringify({ mcpServers: null });
+  fs.writeFileSync(configPath, prior);
+  assert.throws(() => installAgentIntegration(opts), e => e.code === 'SIZHI_CONFIG_INVALID');
+  assert.equal(fs.readFileSync(configPath, 'utf8'), prior);
+  assert.equal(fs.existsSync(configPath + '.sizhi-install.json'), false);
+
+  fs.writeFileSync(configPath, '{}');
+  const installed = installAgentIntegration(opts);
+  assert.equal(installed.skillDir, null);
+  assert.deepEqual(installed.skillFiles, []);
+  const unchanged = fs.readFileSync(configPath, 'utf8');
+  fs.writeFileSync(installed.receiptPath, JSON.stringify({ version: 1, configKey: 'mcpServers', createdConfigFile: 'false' }));
+  assert.ok(planUninstall(opts).receiptWarning);
+  assert.equal(uninstallAgentIntegration(opts).removedEntry, false);
+  assert.equal(fs.readFileSync(configPath, 'utf8'), unchanged);
+});

@@ -11,6 +11,10 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist-web');
 
+/**
+ * @param {string} flag
+ * @param {string} fallback
+ */
 function argVal(flag, fallback) {
   const i = process.argv.indexOf(flag);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
@@ -19,6 +23,7 @@ function argVal(flag, fallback) {
 const PORT = Number(process.env.PORT || argVal('--port', '4179'));
 const HOST = process.env.HOST || argVal('--host', '127.0.0.1');
 
+/** @type {Record<string, string>} */
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',

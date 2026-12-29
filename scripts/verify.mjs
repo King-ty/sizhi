@@ -15,6 +15,10 @@ const ENV = {
   PYTHONDONTWRITEBYTECODE: '1',
 };
 
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ */
 function run(cmd, args) {
   console.log(`\n[verify] $ ${path.basename(cmd)} ${args.join(' ')}`);
   execFileSync(cmd, args, { cwd: ROOT, env: ENV, stdio: 'inherit' });
@@ -28,13 +32,14 @@ const unitFiles = fs.readdirSync(path.join(ROOT, 'tests/unit'))
 run(process.execPath, ['--experimental-strip-types', 'scripts/prepare-vendor.mjs', '--include-qa']);
 run(process.execPath, ['--experimental-strip-types', 'scripts/build-status.mjs', '--check']);
 run(process.execPath, ['scripts/check-source-privacy.mjs', '--history']);
-run(path.join(BIN, 'tsc'), ['--noEmit']);
+run('npm', ['run', 'check']);
 run(path.join(BIN, 'oxlint'), ['--deny-warnings']);
 // Memory-intensive WASM and password tests may be run on a shared machine.
 const concurrency = process.env.SIZHI_TEST_CONCURRENCY;
 if (concurrency && !/^[1-9]\d*$/.test(concurrency)) throw new Error('SIZHI_TEST_CONCURRENCY 须为正整数。');
 run(process.execPath, ['--experimental-strip-types', '--no-warnings', '--test',
   ...(concurrency ? ['--test-concurrency=' + concurrency] : []), ...unitFiles]);
+run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/check-graph-links.mjs']);
 run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/smoke-bridge.mjs']);
 run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/check-wasm-native.mjs']);
 run('npm', ['run', 'build']);
@@ -49,6 +54,7 @@ if (fs.existsSync(rejectExample)) {
     maxBuffer: 16 * 1024 * 1024,
   });
   if (r.status !== 1) throw new Error(`打回示例应以退出码 1 结束，实际 ${r.status}：${r.stderr}`);
+  /** @type {import('../lib/selfcheck/types.ts').SelfCheckReport} */
   const parsed = JSON.parse(r.stdout);
   if (parsed.overall !== 'rejected' || !Array.isArray(parsed.checks) || !parsed.checks.some((c) => !c.ok && c.help)) {
     throw new Error('打回示例输出不符合 rejected + help 契约');
@@ -77,7 +83,12 @@ if (fs.existsSync(path.join(ROOT, 'dist-web/wasm-z3/z3-built.wasm'))) {
   throw new Error('dist-web 中不应包含 pthread 版 z3-built.wasm');
 }
 
+/**
+ * @param {string} dir
+ * @returns {string[]}
+ */
 function walkAllFiles(dir) {
+  /** @type {string[]} */
   const out = [];
   if (!fs.existsSync(dir)) return out;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

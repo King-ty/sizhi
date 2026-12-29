@@ -1,10 +1,15 @@
 // Simple, exact C function extraction from Lean-generated .c files.
 // Lean C formatting places braces cleanly; we mask string literals before counting braces.
 
+/** @param {string} s */
 export function maskCStringLiterals(s) {
   return s.replace(/"(?:\\.|[^"\\])*"/g, (m) => '"' + ' '.repeat(Math.max(0, m.length - 2)) + '"');
 }
 
+/**
+ * @param {string} cText
+ * @param {string} sym
+ */
 export function extractFunctionBody(cText, sym) {
   const needle = `${sym}(`;
   let pos = 0;
@@ -27,6 +32,10 @@ export function extractFunctionBody(cText, sym) {
   }
 }
 
+/**
+ * @param {string} text
+ * @param {number} openIdx
+ */
 function findCloseBrace(text, openIdx) {
   const masked = maskCStringLiterals(text);
   let depth = 0;
@@ -40,6 +49,10 @@ function findCloseBrace(text, openIdx) {
   return -1;
 }
 
+/**
+ * @param {string} rawCText
+ * @returns {import('./bridge-types.ts').FunctionIndex & {includes:string[]}}
+ */
 export function indexCText(rawCText) {
   const cleaned = rawCText
     .replace(/^\s*#\s*(?:ifdef\s+__cplusplus|else|endif)\s*$/gm, '')
@@ -82,6 +95,7 @@ export function indexCText(rawCText) {
     }
   }
 
+  /** @param {string} unit */
   function addUnit(unit) {
     if (!unit || unit.startsWith('#') || unit.startsWith('//')) return;
     if (unit.includes('{')) {
@@ -115,6 +129,10 @@ export function indexCText(rawCText) {
   return { includes: [...includes], functions, datas, fnPrototypes, dataPrototypes };
 }
 
+/**
+ * @param {string} bodyText
+ * @param {import('./bridge-types.ts').FunctionIndex} idx
+ */
 export function isPureFunctionBody(bodyText, idx) {
   if (bodyText.includes('_init_') || bodyText.includes('__init')) return false;
   for (const id of identifiersIn(bodyText)) {
@@ -124,13 +142,18 @@ export function isPureFunctionBody(bodyText, idx) {
   return true;
 }
 
+/**
+ * @param {import('./bridge-types.ts').FunctionIndex} idx
+ * @param {Iterable<string>} seeds
+ */
 export function collectClosureFromIndex(idx, seeds) {
+  /** @type {import('./bridge-types.ts').FunctionIndex['functions']} */
   const fns = new Map();
   const queue = [...seeds];
 
   while (queue.length > 0) {
     const s = queue.shift();
-    if (fns.has(s)) continue;
+    if (!s || fns.has(s)) continue;
     const f = idx.functions.get(s);
     if (!f) continue;
     // Only extract pure leaf functions (no static data / initializer dependencies).
@@ -143,6 +166,7 @@ export function collectClosureFromIndex(idx, seeds) {
   return { fns, datas: new Map() };
 }
 
+/** @param {string} text */
 function identifiersIn(text) {
   const out = [];
   const re = /\b[A-Za-z_][A-Za-z0-9_]{2,}\b/g;
@@ -151,6 +175,9 @@ function identifiersIn(text) {
   return out;
 }
 
+/**
+ * @param {Array<{ parsed?: import('./bridge-types.ts').FunctionIndex, closure: ReturnType<typeof collectClosureFromIndex>, allFnPrototypes?: Map<string,string> }>} entries
+ */
 export function emitCombinedSpecsC(entries) {
   const fnMap = new Map();
   const fnProtoMap = new Map();

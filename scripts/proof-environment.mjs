@@ -6,9 +6,11 @@ import { gzipSync } from 'node:zlib';
 import { canonicalJson, sha256Hex } from '../lib/selfcheck/sha256.ts';
 import { modelTarget } from '../lib/collide/model-target.ts';
 
+/** @param {import('./bridge-types.ts').KernelBuild} options */
 export function exportProofEnvironment({ dir, out, prefix, kernel }) {
   const config = JSON.parse(fs.readFileSync('config/upstream.json', 'utf8'));
   const actual = execFileSync('git', ['-C', config.submodulePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  /** @type {import('./bridge-types.ts').Catalog} */
   const { models, upstreamCommit } = JSON.parse(fs.readFileSync('qa-data/catalog.json', 'utf8'));
   if (actual !== config.commit || upstreamCommit !== actual) throw new Error('请先同步锁定上游并重新构建模型。');
   const allowed = ['FactStatus', 'Bool', 'Option Nat', 'Nat', 'Int'];
@@ -26,6 +28,7 @@ export function exportProofEnvironment({ dir, out, prefix, kernel }) {
   const support = path.resolve('bridge/proof/SizhiProof.lean');
   const upstream = path.resolve(config.submodulePath, '.lake/build/lib/lean');
   const env = { ...process.env, LEAN_PATH: [upstream, dir].join(path.delimiter) };
+  /** @param {string[]} args */
   const invoke = (args) => execFileSync('lean', args, { cwd: dir, env, stdio: 'inherit' });
   invoke([`--root=${path.dirname(support)}`, '-o', 'SizhiProof.olean', support]);
   fs.writeFileSync(path.join(dir, 'All.lean'), lines.join('\n') + '\n');

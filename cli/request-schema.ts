@@ -72,7 +72,7 @@ export const httpListSchema = exact({
 export const emptySchema = exact({});
 const quote = exact({
   text: nonempty, lawId: nonempty.optional(), lawTitle: nonempty.optional(), citation: nonempty.optional(),
-  article: z.union([nonempty, z.number().int()]).optional(), paragraph: z.union([nonempty, z.number().int()]).optional(), edition: nonempty.optional(),
+  article: z.union([nonempty, z.number().int()]).transform(String).optional(), paragraph: z.union([nonempty, z.number().int()]).transform(String).optional(), edition: nonempty.optional(),
 });
 export const quotesSchema = z.union([z.array(quote), exact({ quotes: z.array(quote) })]);
 

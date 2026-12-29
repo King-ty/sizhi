@@ -3,6 +3,7 @@ import { archiveWorker, portableBuild } from './scripts/portable-build.mjs';
 import { extensionCatalog } from './lib/resources/extensions.ts';
 import { defineConfig } from 'vite';
 import fs from 'node:fs';
+import { isBuiltin } from 'node:module';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -11,6 +12,11 @@ const catalog = fs.existsSync(inventory) ? JSON.parse(fs.readFileSync(inventory,
 const hashes = catalog?.hashes ?? {};
 const proofPins = Object.fromEntries(['proof/index.json', 'wasm-z3/z3_bridge.mjs', 'wasm-z3/z3_bridge.wasm']
   .map(file => [file, hashes[file]]));
+
+const project = fileURLToPath(new URL('./', import.meta.url)).replaceAll('\\', '/');
+function projectModule(id: string) {
+  return id.startsWith(project) ? '/' + id.slice(project.length) : '';
+}
 
 const rawBase = process.env.SANDBOX_WEB_BASE || './';
 const base = rawBase === './' || rawBase.endsWith('/') ? rawBase : rawBase + '/';
@@ -26,6 +32,20 @@ export default defineConfig({
   base,
   publicDir: fileURLToPath(new URL('./public', import.meta.url)),
   plugins: [react(), {
+    name: 'sizhi-browser-boundary',
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        for (const id of [...chunk.moduleIds, ...chunk.imports, ...chunk.dynamicImports]) {
+          const file = id.replaceAll('\\', '/');
+          if (isBuiltin(file) || file.includes('__vite-browser-external')
+            || /\/(?:adapters\/node-|cli\/|scripts\/)/.test(projectModule(file))) {
+            this.error(`浏览器产物 ${chunk.fileName} 含 Node 专用依赖`);
+          }
+        }
+      }
+    },
+  }, {
     name: 'sizhi-license-notices',
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'THIRD_PARTY_NOTICES.md', source: thirdPartyNotices() });

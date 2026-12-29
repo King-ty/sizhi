@@ -4,6 +4,7 @@ import { createGunzip } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 
 /** Inspect the actual headers, including directories. Scanning extracted file contents misses owner names and xattrs. */
+/** @param {string} filename */
 export async function inspectArchiveHeaders(filename) {
   const input = fs.createReadStream(filename);
   const gzip = createGunzip();
@@ -28,6 +29,10 @@ export async function inspectArchiveHeaders(filename) {
         const header = data.subarray(i, i + 512);
         i += 512;
         if (!header.some(Boolean)) { end++; continue; }
+        /**
+         * @param {number} at
+         * @param {number} width
+         */
         const octal = (at, width) => {
           const raw = header.toString('ascii', at, at + width).split('\0')[0].trim();
           if (!/^[0-7]+$/.test(raw)) throw invalid();
@@ -44,9 +49,15 @@ export async function inspectArchiveHeaders(filename) {
   } finally { input.destroy(); gzip.destroy(); }
 }
 
+/**
+ * @param {string} file
+ * @param {string} source
+ * @param {string[]} names
+ */
 export async function portableArchive(file, source, names) {
   const version = execFileSync('tar', ['--version'], { encoding: 'utf8' });
   const owner = /bsdtar|libarchive/i.test(version) ? ['--uid', '0', '--gid', '0'] : ['--owner=0', '--group=0'];
+  /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, COPYFILE_DISABLE: '1' };
   delete env.TAR_OPTIONS;
   execFileSync('tar', ['--format=ustar', '--numeric-owner', ...owner, '-czf', path.basename(file),

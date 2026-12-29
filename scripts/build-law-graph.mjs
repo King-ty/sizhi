@@ -1,5 +1,5 @@
 // Build-time law graph pack generator: deterministic law-article nodes and 4 edge families packed into
-// 64-bucket compact binary shards (model out-links + article info, codec v2) with SHA-256 manifest.
+// 64-bucket compact binary shards (model out-links + article info, codec v3) with SHA-256 manifest.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -7,13 +7,22 @@ import { encodeArticleBucket, encodeModelBucket, hashBucketKey } from '../lib/gr
 import { chineseNumeralToInt, normWs } from '../lib/search/normalize.ts';
 import { resolveLawTitleForModel } from './law-source-titles.mjs';
 
+/** @typedef {import('./law-types.ts').GraphNode} GraphNode */
+/** @typedef {import('../lib/graph/types.ts').ModelOutLink} ModelOutLink */
+/** @typedef {import('../lib/graph/types.ts').CiteRef} CiteRef */
+
 const BUCKET_COUNT = 64;
 const ROLES = new Set(['relatedProvision', 'companionNorm', 'authoritativeInterpretation', 'historicalText']);
 
+/** @param {Uint8Array} buf */
 function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+/**
+ * @param {string} numPart
+ * @param {string | undefined} suffixPart
+ */
 function parseArticleNumberToken(numPart, suffixPart) {
   const v = chineseNumeralToInt(numPart);
   if (v === null) return '';
@@ -23,6 +32,7 @@ function parseArticleNumberToken(numPart, suffixPart) {
   return sv !== null ? `${base}_${sv}` : base;
 }
 
+/** @param {unknown} v */
 export function normArtNum(v) {
   const raw = String(v ?? '').replace(/^第/, '').replace(/条$/, '').trim();
   if (!raw) return '';
@@ -33,25 +43,35 @@ export function normArtNum(v) {
   return raw;
 }
 
+/** @param {number} n */
 function pad2(n) {
   return n < 10 ? `0${n}` : String(n);
 }
 
+/**
+ * @param {CiteRef} a
+ * @param {CiteRef} b
+ */
 function compareCiteRef(a, b) {
   return a.articleKey.localeCompare(b.articleKey, 'en') || a.article.localeCompare(b.article, 'en') || String(a.srcArticle || '').localeCompare(String(b.srcArticle || ''), 'en');
 }
 
+/** @param {import('./law-types.ts').GraphInput} options */
 export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models, corpusRegistry, registries, overrideTitles = {} }) {
   const t0 = Date.now();
+  /** @type {Map<string, GraphNode>} */
   const nodeByFile = new Map();
+  /** @type {Map<string, GraphNode[]>} */
   const byNatDir = new Map();
-  const byArtNum = new Map();
+  /** @type {Map<string, Map<string, Set<string>>>} */
   const byPackAndArt = new Map();
+  /** @type {Map<string, {canonicalTitle:string,titles:string[]}>} */
   const packTitleMap = new Map();
 
   for (const law of corpusRegistry.laws || []) {
     const packPath = path.join(publicDir, 'model-data', law.pack);
     if (!fs.existsSync(packPath)) throw new Error(`图构建缺少语料分包：${packPath}`);
+    /** @type {import('../lib/verify/citation.ts').CorpusPack} */
     const pack = JSON.parse(fs.readFileSync(packPath, 'utf8'));
     packTitleMap.set(law.key, { canonicalTitle: law.canonicalTitle, titles: law.titles || [] });
     for (const f of pack.files || []) {
@@ -62,6 +82,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       const fileEdition = em ? em[1] : (law.edition || '');
       const am = /第0*(\d+)条(?:之([一二三四五六七八九十百]+))?/.exec(path.basename(f.file));
       const artNum = am ? parseArticleNumberToken(am[1], am[2]) : '';
+      /** @type {Set<string>} */
       const numsSet = new Set();
       const articlePositions = [];
       if (artNum) {
@@ -83,6 +104,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       if (nodeLawTitle === '其他规范文本' && /[\u3400-\u9fff]/.test(firstLine) && firstLine.length <= 40) {
         nodeLawTitle = /_\d{4}\.md$/.test(f.file) ? `${firstLine}（历史版）` : firstLine;
       }
+      /** @type {GraphNode} */
       const node = {
         file: f.file,
         packKey: law.key,
@@ -103,22 +125,22 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       nodeByFile.set(f.file, node);
       const nm = /^corpus\/national\/([^/]+)\//.exec(f.file);
       if (nm) {
-        if (!byNatDir.has(nm[1])) byNatDir.set(nm[1], []);
-        byNatDir.get(nm[1]).push(node);
+        const nodes = byNatDir.get(nm[1]) ?? [];
+        nodes.push(node);
+        byNatDir.set(nm[1], nodes);
       }
-      if (artNum) {
-        if (!byArtNum.has(artNum)) byArtNum.set(artNum, []);
-        byArtNum.get(artNum).push(node);
-      }
-      if (!byPackAndArt.has(law.key)) byPackAndArt.set(law.key, new Map());
-      const pm = byPackAndArt.get(law.key);
+      const pm = byPackAndArt.get(law.key) ?? new Map();
+      byPackAndArt.set(law.key, pm);
       for (const a of numsSet) {
-        if (!pm.has(a)) pm.set(a, new Set());
-        pm.get(a).add(f.file);
+        pm.set(a, (pm.get(a) ?? new Set()).add(f.file));
       }
     }
   }
 
+  /**
+   * @param {GraphNode} node
+   * @param {number} pos
+   */
   const sourceArticleAt = (node, pos) => {
     const list = node.articlePositions || [];
     if (list.length === 0) return node.artNum || '';
@@ -130,10 +152,13 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     return list[ans]?.art || node.artNum || '';
   };
 
+  /** @type {Map<string, GraphNode[]>} */
   const filesForCorpusKeyCache = new Map();
+  /** @param {string} ck */
   const filesForCorpusKey = (ck) => {
     const hit = filesForCorpusKeyCache.get(ck);
     if (hit) return hit;
+    /** @type {Map<string, GraphNode>} */
     const out = new Map();
     for (const n of nodeByFile.values()) {
       if (n.file.startsWith(`corpus/${ck}/`)) out.set(n.file, n);
@@ -145,12 +170,16 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     return arr;
   };
 
+  /** @type {import('./law-types.ts').CitationIndex} */
   const ci = JSON.parse(fs.readFileSync(path.join(subRoot, 'reports/citation_index.json'), 'utf8'));
+  /** @type {{statutes:Array<{short_title?:string,title_zh?:string}>}} */
   const skeletonIndex = JSON.parse(fs.readFileSync(path.join(subRoot, 'reports/national_300_skeleton_index.json'), 'utf8'));
 
   // Bare law short titles / aliases (without 《》) for deterministic inline citations like 「民法典第五百三十八条」
+  /** @type {Map<string,Set<string>>} */
   const bareNameCandidateFiles = new Map();
   {
+    /** @type {Set<string>} */
     const nameSet = new Set();
     for (const law of corpusRegistry.laws || []) {
       for (const t of [law.canonicalTitle, ...(law.titles || [])]) {
@@ -171,6 +200,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       const clean = rawName.trim();
       if (clean.length < 2) continue;
       const stripped = clean.replace(/^中华人民共和国/, '');
+      /** @type {Set<string>} */
       const files = new Set();
       for (const n of nodeByFile.values()) {
         const ht = n.heading.replace(/^中华人民共和国/, '');
@@ -181,18 +211,24 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     }
   }
   const bareSortedNames = [...bareNameCandidateFiles.keys()].sort((a, b) => b.length - a.length);
+  /** @param {string} s */
   const bareEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const bareAlt = bareSortedNames.map(bareEsc).join('|');
   const bareCiteRe = new RegExp(`(?:《(${bareAlt})》|(${bareAlt}))第([零一二三四五六七八九十百千万两0-9]+)条(?:之([一二三四五六七八九十百]+))?`, 'g');
+  /** @type {Map<string, string>} */
   const bareStrippedToKey = new Map();
   for (const k of bareSortedNames) {
     const sk = k.replace(/^中华人民共和国/, '');
     if (!bareStrippedToKey.has(sk)) bareStrippedToKey.set(sk, k);
   }
+  /**
+   * @param {string} rawName
+   * @param {string} tArt
+   */
   const findBareTargetPool = (rawName, tArt) => {
     const key = bareNameCandidateFiles.has(rawName) ? rawName : bareStrippedToKey.get(rawName.replace(/^中华人民共和国/, ''));
     if (!key) return [];
-    const files = bareNameCandidateFiles.get(key);
+    const files = bareNameCandidateFiles.get(key) ?? [];
     const out = [];
     for (const f of files) {
       const n = nodeByFile.get(f);
@@ -201,10 +237,15 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     return out;
   };
 
+  /** @type {Map<string, GraphNode[]>} */
   const scopeCache = new Map();
+  /** @param {string} lawId */
   const scopeForLawId = (lawId) => {
-    if (scopeCache.has(lawId)) return scopeCache.get(lawId);
+    const cached = scopeCache.get(lawId);
+    if (cached) return cached;
+    /** @type {Map<string, GraphNode>} */
     const out = new Map();
+    /** @param {GraphNode[] | undefined} arr */
     const addAll = (arr) => { for (const n of arr || []) out.set(n.file, n); };
     addAll(byNatDir.get(lawId));
     addAll(filesForCorpusKey(lawId));
@@ -221,12 +262,18 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     return arr;
   };
 
+  /** @type {Map<string, GraphNode[]>} */
   const titleScopeMap = new Map();
   {
+    /**
+     * @param {string} t
+     * @param {GraphNode} n
+     */
     const addToTitle = (t, n) => {
       if (!t) return;
-      if (!titleScopeMap.has(t)) titleScopeMap.set(t, []);
-      titleScopeMap.get(t).push(n);
+      const nodes = titleScopeMap.get(t) ?? [];
+      nodes.push(n);
+      titleScopeMap.set(t, nodes);
     };
     for (const n of nodeByFile.values()) {
       addToTitle(n.heading, n);
@@ -234,21 +281,23 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       for (const t of n.titles) addToTitle(t, n);
     }
   }
+  /** @param {string | undefined} title */
   const titleScopeFor = (title) => {
     if (!title) return [];
     const arr = titleScopeMap.get(title) || [];
     return [...new Map(arr.map((n) => [n.file, n])).values()];
   };
 
+  /** @type {Map<string, string>} */
   const titleToUniquePackKeys = new Map();
   {
+    /** @type {Map<string, Set<string>>} */
     const counts = new Map();
     for (const [pk, info] of packTitleMap) {
       const names = new Set([info.canonicalTitle, ...(info.titles || [])]);
       for (const name of names) {
         if (!name) continue;
-        if (!counts.has(name)) counts.set(name, new Set());
-        counts.get(name).add(pk);
+        counts.set(name, (counts.get(name) ?? new Set()).add(pk));
       }
     }
     for (const [name, set] of counts) {
@@ -256,6 +305,12 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     }
   }
 
+  /**
+   * @param {GraphNode[]} scopeNodes
+   * @param {string} articleNum
+   * @param {string | undefined} quote
+   * @param {string | undefined} edition
+   */
   function pickNode(scopeNodes, articleNum, quote, edition) {
     if (!scopeNodes.length) return null;
     let cands = [...new Map(scopeNodes.map((n) => [n.file, n])).values()];
@@ -279,19 +334,22 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     return null;
   }
 
+  /** @type {Map<string, string>} */
   const titleForSupporting = new Map();
+  /** @param {import('./law-types.ts').SupportingSource} s */
   const resolvedTitleOf = (s) => {
     if (s.lawOfficialTitle && typeof s.lawOfficialTitle === 'string' && s.lawOfficialTitle.trim()) return s.lawOfficialTitle.trim();
     const key = String(s.lawId || '');
-    if (titleForSupporting.has(key)) return titleForSupporting.get(key);
+    const cached = titleForSupporting.get(key);
+    if (cached !== undefined) return cached;
     const r = resolveLawTitleForModel({ lawId: key, lawOfficialTitle: '', lawRegKind: s.lawRegKind || 'registered' }, registries, overrideTitles);
-    const t = r.lawTitle || '';
+    const t = 'lawTitle' in r ? r.lawTitle : '';
     titleForSupporting.set(key, t);
     return t;
   };
 
+  /** @type {Map<string, ModelOutLink[]>} */
   const modelOutLinks = new Map();
-  const modelMainNodeByModel = new Map();
   let mainLinkedModels = 0;
   let supportingTotalRaw = 0;
   let supportingMappedRaw = 0;
@@ -299,6 +357,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
 
   for (const m of models || []) {
     if (!m || !m.id) continue;
+    /** @type {ModelOutLink[]} */
     const links = [];
     const mArt = normArtNum(m.article);
     let mainNode = null;
@@ -310,7 +369,6 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     }
     if (mainNode) {
       mainLinkedModels += 1;
-      modelMainNodeByModel.set(m.id, mainNode);
       mainNode.mainModelIds.add(m.id);
       links.push({
         edgeKind: 'model-main',
@@ -323,7 +381,9 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       });
     }
 
+    /** @type {Map<string, number>} */
     const seenTargetKey = new Map();
+    /** @param {ModelOutLink} link */
     const pushDedup = (link) => {
       const k = `${link.targetArticleKey}::${link.targetArticle || ''}`;
       const prev = seenTargetKey.get(k);
@@ -335,6 +395,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
         if (link.edgeKind === 'model-supporting' && links[prev].edgeKind === 'model-supporting') {
           const prevL = links[prev];
           const merged = [...new Set([...(prevL.roles || [prevL.role]), ...(link.roles || [link.role])].filter((r) => ROLES.has(r)))];
+          /** @type {import('../lib/graph/types.ts').SupportRoleName[]} */
           const finalRoles = merged.length > 0 ? merged : ['none'];
           if (finalRoles.length > 1 && (prevL.roles || []).length < finalRoles.length) supportingMultiRoleMergedLinks += 1;
           prevL.roles = finalRoles;
@@ -388,7 +449,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
         if (tArt === (mArt || '__self__')) continue;
         if (seenArts.has(tArt)) continue;
         seenArts.add(tArt);
-        const mainPackKey = modelMainNodeByModel.get(m.id)?.packKey;
+        const mainPackKey = mainNode?.packKey;
         let candidates = mainPackKey ? [...(byPackAndArt.get(mainPackKey)?.get(tArt) || new Set())] : [];
         if (candidates.length === 0 && m.lawId) {
           candidates = scopeForLawId(m.lawId).filter((n) => n.numsSet.has(tArt)).map((n) => n.file);
@@ -415,6 +476,12 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     modelOutLinks.set(m.id, links);
   }
 
+  /**
+   * @param {GraphNode} srcNode
+   * @param {string} targetFile
+   * @param {string} targetArt
+   * @param {string} srcArt
+   */
   const addCitation = (srcNode, targetFile, targetArt, srcArt) => {
     if (!srcNode || !targetFile || !nodeByFile.has(targetFile)) return false;
     const sa = srcArt || srcNode.artNum || '';
@@ -429,7 +496,12 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
   // Article-to-article citation edges from citation_index.json incoming (resolved only).
   // Target key format is "<art>:<paragraph>" (e.g. "36:1" = 第36条第1款): split before numeric conversion.
   let ciCitesAdded = 0;
+  /** @type {Map<string, {node:GraphNode,art:string,para:string} | null>} */
   const ciTargetCache = new Map();
+  /**
+   * @param {string} corpusKey
+   * @param {string} artKey
+   */
   const resolveCiTarget = (corpusKey, artKey) => {
     const ck = `${corpusKey}#${artKey}`;
     if (ciTargetCache.has(ck)) return ciTargetCache.get(ck);
@@ -452,6 +524,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
       if (!Array.isArray(items)) continue;
       const target = resolveCiTarget(corpusKey, artKey);
       if (!target) continue;
+      /** @type {Map<string, string>} */
       const sourceCoords = new Map();
       for (const it of items) {
         if (it && it.status === 'resolved' && it.source && typeof it.source.file === 'string') {
@@ -515,21 +588,16 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
     }
   }
 
-  const articleItems = [];
   let articleCitesEdgeCount = 0;
   let articleCitesCrossLawEdgeCount = 0;
   for (const node of nodeByFile.values()) {
-    const outs = [...node.citesOutInternal.values()].map((c) => ({ articleKey: c.articleKey, article: c.article, srcArticle: c.srcArticle || '' })).sort(compareCiteRef);
     for (const c of node.citesOutInternal.values()) {
       const dn = nodeByFile.get(c.articleKey);
       if (!dn) continue;
-      dn.citedByInternal.set(`${node.file}::${c.srcArticle}`, { articleKey: node.file, article: c.srcArticle, srcArticle: c.article });
+      dn.citedByInternal.set(JSON.stringify([node.file, c.srcArticle, c.article]), { articleKey: node.file, article: c.srcArticle, srcArticle: c.article });
       articleCitesEdgeCount += 1;
       if (dn.lawTitle !== node.lawTitle) articleCitesCrossLawEdgeCount += 1;
     }
-    node.citesOutFinal = outs;
-    node.citedByFinal = [...node.citedByInternal.values()].sort(compareCiteRef);
-    articleItems.push(node);
   }
 
   // Pack into 64 model buckets and 64 article buckets
@@ -537,24 +605,29 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
   fs.rmSync(graphDir, { recursive: true, force: true });
   fs.mkdirSync(graphDir, { recursive: true });
 
+  /** @type {import('../lib/graph/codec.ts').ModelBucketEntry[][]} */
   const modelBucketMap = Array.from({ length: BUCKET_COUNT }, () => []);
   for (const [modelId, links] of modelOutLinks) {
     if (!links.length) continue;
     modelBucketMap[hashBucketKey(modelId, BUCKET_COUNT)].push({ modelId, links });
   }
+  /** @type {import('../lib/graph/codec.ts').ArticleBucketItem[][]} */
   const articleBucketMap = Array.from({ length: BUCKET_COUNT }, () => []);
-  for (const n of articleItems) {
+  // Complete all reverse edges before freezing either direction for the codec.
+  for (const n of nodeByFile.values()) {
     articleBucketMap[hashBucketKey(n.file, BUCKET_COUNT)].push({
       articleKey: n.file,
       lawTitle: n.lawTitle,
       article: n.artNum || '',
       mainModelIds: [...n.mainModelIds],
-      citesOut: n.citesOutFinal,
-      citedBy: n.citedByFinal,
+      citesOut: [...n.citesOutInternal.values()].sort(compareCiteRef),
+      citedBy: [...n.citedByInternal.values()].sort(compareCiteRef),
     });
   }
 
+  /** @type {import('../lib/graph/law-graph.ts').GraphPackManifest['modelBuckets']} */
   const modelBuckets = {};
+  /** @type {import('../lib/graph/law-graph.ts').GraphPackManifest['articleBuckets']} */
   const articleBuckets = {};
   let totalBinBytes = 0;
   let supportingMappedLinks = 0;
@@ -589,7 +662,7 @@ export function buildLawGraphPacks({ publicDir, subRoot, upstreamCommit, models,
 
   const supportingNonEmptyModels = (models || []).filter((m) => Array.isArray(m.supporting) && m.supporting.length > 0).length;
   const stats = {
-    articleNodeCount: articleItems.length,
+    articleNodeCount: nodeByFile.size,
     modelCount: (models || []).length,
     mainLinkedModels,
     unlinkedMainModels: (models || []).length - mainLinkedModels,

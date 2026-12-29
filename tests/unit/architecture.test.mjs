@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { isBuiltin } from 'node:module';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ function walkTs(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) out.push(...walkTs(p));
-    else if (e.isFile() && (e.name.endsWith('.ts') || e.name.endsWith('.tsx'))) out.push(p);
+    else if (e.isFile() && (/\.[cm]?[jt]sx?$/.test(e.name))) out.push(p);
   }
   return out;
 }
@@ -47,16 +48,35 @@ test('架构红线：共享 adapters（非 node-* 文件）不得 import node: �
   }
 });
 
+test('MCP SDK 和 zod 只进入 CLI 宿主', () => {
+  for (const dir of ['adapters', 'lib', 'web', 'client']) {
+    for (const file of walkTs(path.join(ROOT, dir))) {
+      for (const spec of importsOf(fs.readFileSync(file, 'utf8'))) {
+        assert.doesNotMatch(spec, /^(?:zod|@modelcontextprotocol\/sdk)(?:\/|$)/, path.relative(ROOT, file));
+      }
+    }
+  }
+});
+
+test('浏览器源码及动态导入不依赖 Node 宿主', () => {
+  for (const file of walkTs(path.join(ROOT, 'web'))) {
+    for (const spec of importsOf(fs.readFileSync(file, 'utf8'))) {
+      assert.equal(isBuiltin(spec) || /(?:^|\/)(?:cli\/|scripts\/|adapters\/node-)/.test(spec), false,
+        `${path.relative(ROOT, file)} 不得导入 ${spec}`);
+    }
+  }
+});
+
 test('架构红线：CLI 与 Web 默认自证/试算统一走共享 WasmModelBridge，不依赖 StaticRunner/summary.json/catalog.json', () => {
-  const nodeRt = fs.readFileSync(path.join(ROOT, 'cli/node-runtime.mjs'), 'utf8');
+  const nodeRt = fs.readFileSync(path.join(ROOT, 'cli/node-runtime.ts'), 'utf8');
   assert.ok(nodeRt.includes('WasmModelBridge'), 'node-runtime 必须使用共享 WasmModelBridge');
-  assert.equal(/getNodeBridge\('precompute'/.test(fs.readFileSync(path.join(ROOT, 'cli/mcp-server.mjs'), 'utf8')), false, 'MCP 工具不得使用 precompute 取参数 spec');
+  assert.equal(/getNodeBridge\('precompute'/.test(fs.readFileSync(path.join(ROOT, 'cli/mcp-server.ts'), 'utf8')), false, 'MCP 工具不得使用 precompute 取参数 spec');
 
   const appSrc = fs.readFileSync(path.join(ROOT, 'web/App.tsx'), 'utf8');
   assert.equal(appSrc.includes('StaticRunner'), false, 'Web App 不得默认挂载 StaticRunner 预计算桥');
   assert.equal(appSrc.includes('summary.json'), false, 'Web App 不得读取 summary.json');
   assert.equal(appSrc.includes('catalog.json'), false, 'Web App 不得读取 catalog.json');
 
-  const mcpSrc = fs.readFileSync(path.join(ROOT, 'cli/mcp-server.mjs'), 'utf8');
+  const mcpSrc = fs.readFileSync(path.join(ROOT, 'cli/mcp-server.ts'), 'utf8');
   assert.equal(mcpSrc.includes('factHint'), false, 'MCP 描述中不得残留 factHint');
 });

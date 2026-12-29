@@ -16,15 +16,23 @@
 | 命令 | 真实覆盖内容 | 前置条件 |
 | --- | --- | --- |
 | `npm test` | 全部 `tests/unit/*.test.mjs`：架构分层红线、自证四关/消元/`reportHash`、IR 与对撞、逻辑搭建器、元数据 spec 不拆句贴参数、`install/uninstall` 隔离、serve 鉴权、CDN 资源源与缓存、Z3 术语与 WASM，以及检索纯函数/SQLite 参数化与版本校验、图编解码/分桶按需拉取/查漏 strict 口径、真实构建分包（`search-packs`/`graph-packs`/`search-sqlite`）端到端查询等 | `npm ci`；部分用例需要已准备运行时资源（见下行） |
-| `npm run check` / `npm run lint` | `tsc --noEmit` 类型检查、`oxlint --deny-warnings` 静态检查 | `npm ci` |
+| `npm run check` / `npm run lint` | `tsc --noEmit`、检查范围和共享字段正反例、`oxlint --deny-warnings` 静态检查 | `npm ci` |
 | `npm run privacy:check` | 工作区敏感信息扫描（个人绝对路径、令牌等）；`verify` 内还会跑 `--history` 全历史扫描 | 无 |
 | `npm run verify` | **提交/交付前总门禁**（`scripts/verify.mjs`）：`prepare-vendor --include-qa` → 隐私全历史检查 → `tsc` → `oxlint` → 全部单测 → `smoke-bridge.mjs`（引文哈希与桥接冒烟）→ `check-wasm-native.mjs`（原生 vs 现场 WASM 全量 196,024 组向量 100% 对拍与 Lean 公式对拍）→ `npm run build` → 构建产物存在性与 `qa-data` 零泄漏/模型 JSON ≤8MB 瘦身断言 → CLI 正例退出码 0 与打回示例退出码 1 + `help` 契约 | 需完整运行时资源与 `qa-data`、原生桥接和 WASM 已构建（见 README「开发者从源码全量构建与验证」；只想快速拉取锁定预编译资源可先 `npm run fetch:artifacts`） |
-| `npm run test:e2e`（20 个用例：原 15 + 新增 `search-graph.spec.ts` 5 个全文检索/关联查漏/网页一键安装 SQLite/旧资源回退用例） | Playwright（chromium 项目，独立端口 `4185`，自动 `vite build` 并起 `serve-dist.mjs`）：`selfcheck.spec.ts`、`human-form.spec.ts`、`logic-builder.spec.ts`、`serve.spec.ts`、`workbench.spec.ts`（当前 15 项） | `npx playwright install --with-deps chromium` + 已构建运行时资源 |
+| `npm run test:e2e` | Playwright（chromium 项目，独立端口 `4185`，自动 `vite build` 并起 `serve-dist.mjs`）：`selfcheck.spec.ts`、`human-form.spec.ts`、`logic-builder.spec.ts`、`serve.spec.ts`、`workbench.spec.ts`（当前 15 项） | `npx playwright install --with-deps chromium` + 已构建运行时资源 |
 | `npm run build:exe` / `npm run package:local` | esbuild 静态打包并生成 Node SEA 单文件二进制，打出小首包（`small`）与全量离线包（`offline`）到 `release-dist/` 与 `.cache/sizhi-packages/` | 需本机平台工具链与 `postject`（CI 用 `npm install --no-save --package-lock=false postject`） |
 | `npm run verify:exe` | 在干净（无 Node PATH）环境实跑打包二进制：包内哈希与 QA 零泄漏、`--version` 纯净输出、CLI 自证 pass/rejected、`mcp` stdio 工具、`serve`（含发行包内置 `web-ui` 网页与模型索引、API 鉴权）、小首包 HTTP 按需拉取缓存与 `reportHash` 复跑一致、SHA-256 篡改拒绝、`--offline` 断网复跑、全量离线包 `--offline` 自证与 `serve`、`install`→MCP→`uninstall` 隔离闭环；另含 6 个 MCP 工具断言、小首包 `search`（scan `--json`/人类可读与 `--offline` 缓存复跑）与 `gaps`（默认 `strictOk=null`、`--strict` 退出码口径）、SQLite 一键安装全流程（未安装报错提示、非交互无 `--yes` 退出码 1 零写入、在线安装与 `status`、离线安装后 `--offline` 检索、`--from-file` 离线包导入与卸载）、stdio MCP 与 `serve` API 的新工具/新端点真实调用 | 已执行打包（先 `npm run package:local` 产出 `release-dist/sizhi-sqlite-search-pack.tar.gz`） |
 | `npm run verify:cdn` | 免装 exe 的远程客户端（`client/`）直连仅含运行时资源的静态 HTTP 源：磁盘缓存与纯内存模式全流程、自证 pass/rejected、离线缓存、零 `qa-data` 访问 | 已构建运行时资源与打包 bundle |
 
 日常改代码最小门禁：`npm run privacy:check && npm run check && npm run lint && npm test`；合并前必须通过 CI 的完整 `npm run verify` 与 `npm run test:e2e`。
+
+### 入口类型与构建数据检查
+
+- `npm run check:files` 按仓库相对路径列出 TypeScript 实际读取的文件和例外。`npm run check` 和 `npm run verify` 均开启 `strict`、`allowJs`、`checkJs`。检查覆盖 `cli/`、`client/`、`scripts/`、`lib/`、`adapters/`、`web/`、证明 Worker、构建配置、Playwright 用例和共享证明夹具。
+- `tests/unit/*.test.mjs` 由 Node 直接执行，包含刻意传错类型的运行时测试。构建产物、第三方包和 Lean/C++ 源码分别由打包、依赖和原生工具链检查。`web/vite-env.d.ts` 引入 Vite 环境，`bridge/proof/kernel.d.ts` 声明链接在 Worker 前面的 Emscripten 接口。CLI、客户端和脚本均检查实现文件。
+- `tests/types/release.ts` 使用真实发行版本类型。检查脚本只在内存中把 `upstreamCommit` 改成 `upstreamComit`，要求编译器在该字段准确报错。正例编译失败、负例被接受、文件漏检都会阻止通过。
+- `npm run build:models` 校验原生批处理键的唯一性和完整性。原生模型执行失败保留原因，批次漏回结果或混入其他结果会中止构建。`node scripts/check-graph-links.mjs` 解码所有法条图分包，核对摘要、节点数和正反两个方向的条号。若旧资源漏记反向引用，应重新生成模型数据和对应清单。
+- 架构测试检查 Web 源码的导入方向，Vite 在输出时再检查实际模块与动态依赖。`npm run verify:exe` 单独验证打包后的 CLI、stdio MCP 和 HTTP。单文件打包须先按发行流程生成待测版本。
 
 ## 3. CI 门禁与 Release 包纪律
 

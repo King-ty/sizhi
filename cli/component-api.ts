@@ -3,7 +3,7 @@ import { maxComponentBytes } from '../adapters/component-archive.ts';
 import { describeComponent, installComponent, uninstallComponent } from '../adapters/node-component-service.ts';
 import type { CatalogSource } from '../adapters/node-catalog-source.ts';
 import { readPreferences, setSearchEngine } from '../adapters/node-network.ts';
-import { RequestInputError } from '../adapters/request-schema.ts';
+import { RequestInputError } from './request-schema.ts';
 import { extensions } from '../lib/resources/manifest.ts';
 import { asExtension } from '../lib/resources/extensions.ts';
 import type { ComponentOptions } from '../adapters/node-components.ts';

@@ -29,8 +29,13 @@ export interface PortableBuild {
   trusted: string[];
 }
 
-export interface SnapshotHost {
+export interface SnapshotHost extends ReplayHost {
   build: PortableBuild;
+}
+
+/** Offline verification needs only previously reviewed origins. */
+export interface ReplayHost {
+  build: Pick<PortableBuild, 'trusted'>;
   source: ResourceSource;
   create(script: Uint8Array): WorkerPort;
   hash(bytes: Uint8Array): string;
@@ -70,21 +75,21 @@ export function assetPath(path: string) {
   return path;
 }
 
-export function verifyOrigin(origin: Origin, program: Uint8Array, host: SnapshotHost) {
+export function verifyOrigin(origin: Origin, program: Uint8Array, host: ReplayHost) {
   if (origin?.format !== 'sizhi-portable-origin' || origin.version !== 1 || !host.build.trusted.includes(digest(origin))) {
     throw new Error('快照来源未受信任或运行时版本不兼容。请使用对应发行版的可信宿主。');
   }
   if (origin.program !== host.hash(program)) throw new Error('快照程序摘要不一致，拒绝执行。');
 }
 
-export function verifyAsset(file: string, bytes: Uint8Array, origin: Origin, host: SnapshotHost) {
+export function verifyAsset(file: string, bytes: Uint8Array, origin: Origin, host: ReplayHost) {
   const expected = origin.files[assetPath(file)];
   if (!expected || !bytes?.length || expected[0] !== bytes.byteLength || expected[1] !== host.hash(bytes)) {
     throw new Error(`运行资源与受信任版本不一致或缺件。${file}`);
   }
 }
 
-export function readSnapshot(files: Members, host: SnapshotHost) {
+export function readSnapshot(files: Members, host: ReplayHost) {
   const get = (name: string) => {
     const bytes = files.get(name);
     if (!bytes) throw new Error(`快照缺少文件 ${name}。`);

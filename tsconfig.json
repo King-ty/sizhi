@@ -13,9 +13,15 @@
     "noEmit": true,
     "jsx": "react-jsx",
     "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "types": ["node"],
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["lib", "adapters", "web", "tests"]
+  "include": [
+    "lib", "adapters", "web", "cli", "client", "scripts", "bridge/proof/Worker.mjs", "bridge/proof/kernel.d.ts",
+    "tests/**/*.ts", "tests/**/*.tsx", "vite.config.ts", "playwright.config.ts"
+  ]
 }

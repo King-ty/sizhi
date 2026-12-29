@@ -4,6 +4,11 @@ import { gzip } from 'node:zlib';
 const compress = promisify(gzip);
 
 // Keep hashes defined over the original resource bytes. Only transport is compressed.
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {Uint8Array} bytes
+ */
 export async function sendCatalog(req, res, bytes) {
   const accepted = String(req.headers['accept-encoding'] ?? '').split(',');
   const enabled = accepted.some(value => {
