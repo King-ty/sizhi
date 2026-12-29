@@ -3,9 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { readyService, stopService } from '../../scripts/verify-runtime.mjs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { anchors, filesFor, inventoryPath, profiles } from '../../lib/resources/manifest.ts';
-import { budgets, checkContents, checkSize, DeliveryError, targets } from '../../scripts/delivery.ts';
+import { budgets, checkContents, checkSize, DeliveryError, deliveryDiagnostic, targets } from '../../scripts/delivery.ts';
 import { inspectArchiveHeaders, portableArchive } from '../../scripts/portable-archive.mjs';
 
 // Minimal metadata for checking archive policy. No test substitutes a model execution.
@@ -97,4 +100,63 @@ test('在解包前拒绝越界、重名、链接、截断、损坏的头和过�
       await deny(bytes);
     }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('成品服务由系统分配端口，等待完整一行且只接受本机地址与完整令牌', async () => {
+  const emitter = new EventEmitter();
+  const child = Object.assign(emitter, { exitCode: null, signalCode: null, stderr: new PassThrough() });
+  const token = 'a'.repeat(48);
+  const line = '[sizhi-serve] 已启动（仅监听本机回环）：';
+  const input = child.stderr;
+  let done = false;
+  const ready = readyService(child, 2000).then(value => { done = true; return value; });
+  input.write('unrelated http://127.0.0.1:13/?token=' + token + '\n');
+  for (const origin of ['http://example.invalid:80', 'http://127.0.0.1:65536', 'http://127.0.0.1:0']) {
+    input.write(line + origin + '/?token=' + token + '\n');
+  }
+  input.write(line + 'http://127.0.0.1:12/?token=aaa\n');
+  input.write(line + 'http://127.0.0.1:4');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false);
+  input.write('2190/?token=' + token.slice(0, 10));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false);
+  input.write(token.slice(10) + '\r\n');
+  assert.deepEqual(await ready, { address: 'http://127.0.0.1:42190', token });
+  assert.equal(child.listenerCount('exit'), 0);
+  assert.equal(child.listenerCount('error'), 0);
+  input.end();
+});
+
+test('成品服务提前退出、启动失败和超时都结束等待并清理监听器', async () => {
+  for (const event of ['exit', 'error', 'timeout', 'already']) {
+    const child = Object.assign(new EventEmitter(), {
+      exitCode: event === 'already' ? 1 : null, signalCode: null, stderr: new PassThrough(),
+    });
+    const ready = readyService(child, event === 'timeout' ? 10 : 2000);
+    if (event === 'exit') {
+      child.exitCode = 1;
+      child.emit('exit', 1);
+    }
+    if (event === 'error') child.emit('error', new Error('sensitive-arguments'));
+    const code = event === 'error' ? 'SERVICE_START' : event === 'timeout' ? 'ETIMEDOUT' : 'SERVICE_EXIT';
+    await assert.rejects(ready, err => err.code === code && !err.message.includes('sensitive-arguments'));
+    assert.equal(child.listenerCount('error'), 0);
+    assert.equal(child.listenerCount('exit'), 0);
+    await stopService(child);
+    child.stderr.end();
+  }
+});
+
+test('交付故障只记录已知异常代码和检查位置，去掉命令、路径、输出与未知标记', () => {
+  const inner = Object.assign(new Error('private arguments'), { code: 'ECONNRESET' });
+  const failure = Object.assign(new Error('private output', { cause: inner }), { code: 'SENSITIVE_CODE' });
+  const location = new URL('../../scripts/verify-exe.mjs', import.meta.url);
+  failure.stack = ['Error: private message', '    at test (' + location.href + ':347:20)',
+    '    at test (' + new URL('./personal.ts', location).href + ':5:2)', '    at run (node:internal/example:45:22)'].join('\n');
+  assert.equal(deliveryDiagnostic(failure), 'ECONNRESET / verify-exe.mjs:347');
+  assert.equal(deliveryDiagnostic({ code: 'SECRET', stack: 'not a stack' }), 'verification');
+  assert.equal(deliveryDiagnostic('raw child output'), 'verification');
+  assert.match(deliveryDiagnostic(new DeliveryError('sqlite', 'integrity')), /^sqlite\.integrity\b/);
+  assert.doesNotMatch(deliveryDiagnostic(new DeliveryError('private', 'sensitive')), /private|sensitive/);
 });

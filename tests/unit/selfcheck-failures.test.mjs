@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { runNode } from '../cli-process.ts';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -145,8 +146,8 @@ test('登记表故障隔离至核验，同一 MCP 会话与 HTTP 服务修复后
     assert.equal(httpRun.sourceVerification, 'not-checked');
     assert.deepEqual(httpRun, mcpRun);
     for (const argv of [['list', modelId], ['spec', modelId], ['run', modelId, JSON.stringify(args)]]) {
-      const out = spawnSync(process.execPath, ['cli/sizhi.mjs', ...argv, '--offline', '--compact'], {
-        cwd: root, encoding: 'utf8', env: { ...process.env, SIZHI_RESOURCES_DIR: dir },
+      const out = await runNode(['cli/sizhi.mjs', ...argv, '--offline', '--compact'], {
+        cwd: root, env: { ...process.env, SIZHI_RESOURCES_DIR: dir },
       });
       assert.equal(out.status, 0, out.stderr);
       assert.ok(JSON.parse(out.stdout));

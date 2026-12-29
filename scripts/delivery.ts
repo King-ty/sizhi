@@ -17,7 +17,8 @@ export const budgets: Record<Package, [number, number]> = {
   small: [64, 192], standard: [200, 768], full: [246, 824],
   sqlite: [40, 45], proof: [12, 18], z3: [14, 32],
 };
-export type Violation = 'missing' | 'unexpected' | 'size' | 'integrity' | 'structure' | 'qa';
+const violations = ['missing', 'unexpected', 'size', 'integrity', 'structure', 'qa'] as const;
+export type Violation = typeof violations[number];
 export class DeliveryError extends Error {
   declare profile: Package;
   declare reason: Violation;
@@ -27,6 +28,37 @@ export class DeliveryError extends Error {
     this.reason = reason;
   }
 }
+
+// Never copy exception messages, arbitrary error codes, arguments or raw
+// stack traces into a CI log. Source lines refer to the recorded commit.
+const systemCodes = new Set([
+  'SERVICE_START', 'SERVICE_EXIT', 'ERR_ASSERTION', 'ENOENT', 'ENOSPC', 'EACCES', 'EPERM', 'EBUSY',
+  'EADDRINUSE', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ECONNREFUSED', 'UND_ERR_SOCKET', 'ABORT_ERR',
+]);
+const checkFiles = new Set([
+  'delivery.ts', 'release.ts', 'verify-exe.mjs', 'verify-runtime.mjs', 'verify-cdn.mjs', 'package-local.mjs',
+  'package-artifacts.mjs', 'portable-archive.mjs', 'fetch-artifacts.mjs', 'build-exe.mjs', 'release-privacy.mjs',
+]);
+
+export function deliveryDiagnostic(error: unknown): string {
+  const codes = new Set<string>();
+  const sites = new Set<string>();
+  for (let i = 0; i < 3 && error instanceof Error; i++, error = error.cause) {
+    if (error instanceof DeliveryError && typeof error.profile === 'string'
+      && Object.hasOwn(budgets, error.profile) && violations.includes(error.reason)) {
+      codes.add(error.profile + '.' + error.reason);
+    }
+    if ('code' in error && typeof error.code === 'string' && systemCodes.has(error.code)) codes.add(error.code);
+    if (typeof error.stack !== 'string') continue;
+    for (const frame of error.stack.split('\n').slice(1)) {
+      if (sites.size === 3 || !frame.trimStart().startsWith('at ')) continue;
+      const match = frame.match(/\/(?:scripts|tests\/perf)\/([a-z-]+\.(?:mjs|ts)):(\d{1,4}):\d+\)?$/);
+      if (match && checkFiles.has(match[1])) sites.add(match[1] + ':' + match[2]);
+    }
+  }
+  return [...codes, ...sites].join(' / ') || 'verification';
+}
+
 export interface ArchiveCheck {
   profile: Package;
   budgetVersion: number;

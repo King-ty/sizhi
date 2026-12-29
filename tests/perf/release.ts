@@ -10,7 +10,7 @@ import { buildLocalPackages } from '../../scripts/package-local.mjs';
 import { verifyPackagedExecutables } from '../../scripts/verify-exe.mjs';
 import { verifyCdnMode } from '../../scripts/verify-cdn.mjs';
 import { currentRelease } from '../../scripts/runtime-hashes.mjs';
-import { budgets, budgetVersion, DeliveryError, type ArchiveCheck, type Package } from '../../scripts/delivery.ts';
+import { budgets, budgetVersion, deliveryDiagnostic, DeliveryError, type ArchiveCheck, type Package } from '../../scripts/delivery.ts';
 import { describe, environment } from './measure.ts';
 import { forDelivery, type Report } from './report.ts';
 
@@ -34,7 +34,7 @@ const all: Package[] = ['small', 'standard', ...extensions, 'full'];
 const files = new Map<ArchiveCheck, string>();
 const checks: Record<string, unknown> = {};
 const blocked = new Set<Package>();
-const failures: { step: string; reason: string; affected: Package[] }[] = [];
+const failures: { step: string; reason: string; diagnostic: string; affected: Package[] }[] = [];
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', stdio: 'pipe' }).trim();
 const code = git('rev-parse', 'HEAD');
 const dirty = Boolean(git('status', '--porcelain', '--untracked-files=no'));
@@ -58,9 +58,10 @@ async function step(name: string, scope: Package[], check: () => Promise<unknown
     const reason = e instanceof DeliveryError ? e.reason : 'verification';
     const affected = e instanceof DeliveryError ? [e.profile] : scope;
     for (const kind of affected) blocked.add(kind);
-    failures.push({ step: name, reason, affected });
+    const diagnostic = deliveryDiagnostic(e);
+    failures.push({ step: name, reason, diagnostic, affected });
     // Do not print a nested command line, child output, install location or token.
-    console.error(`[release] ${name} 失败。原因 ${reason}，影响 ${affected.join(', ')}。`);
+    console.error(`[release] ${name} 失败。原因 ${reason}，影响 ${affected.join(', ')}。诊断 ${diagnostic}。`);
   }
 }
 
