@@ -28,6 +28,11 @@ test('实际模型共用输入，逐模型只 B 冲突，AND 与 OR 取不同组
     const original = JSON.stringify(targets);
     const r = await run(targets, { simplify: true });
     assert.equal(r.scenes.length, 1);
+    assert.equal(r.completedCount, 1);
+    const events = [];
+    const withLog = await run(targets, { onProgress: (n, total) => events.push([n, total]) });
+    assert.equal(withLog.completedCount, r.completedCount);
+    assert.deepEqual(events, [[1, 1]]);
     assert.deepEqual(r.scenes[0].values, ['established', 'negated']);
     assert.equal(r.scenes[0].root, expected);
     assert.deepEqual(r.nodes.map(n => n.summary.conflictCount), [0, 1]);
@@ -129,9 +134,11 @@ test('CLI 从标准输入恢复单模型或多模型备份与报告，区分冲�
   const single = invoke(persisted(undefined));
   assert.equal(single.status, 0, single.stderr);
   assert.equal(JSON.parse(single.stdout).mode, 'single');
+  assert.equal(JSON.parse(single.stdout).completedCount, 1);
   const each = invoke(persisted(set('separate')), '--strict-equivalence');
   assert.equal(each.status, 1, each.stderr);
   const report = JSON.parse(each.stdout);
+  assert.equal(report.completedCount, 1);
   assert.equal(report.conflictMode, 'strict-equivalence');
   assert.equal(report.nodes[1].sources.lockedArticle.status, 'verified');
   const or = invoke(persisted(set('or')));

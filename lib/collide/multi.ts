@@ -143,7 +143,8 @@ export async function runTargetSet(rule: DraftRule, raw: TargetSet, bridge: Mode
       rootLog.add(index, input, c);
       scene.root = 'kind' in c ? c.kind : c.modelConclusion;
     }
-    opts.onProgress?.(++completedCount, plannedCount);
+    completedCount++;
+    opts.onProgress?.(completedCount, plannedCount);
   }
   const origins = await Promise.all(set.models.map(n => ready.get(n.id)?.sources));
   let cancelled = !!opts.shouldCancel?.();
