@@ -1,0 +1,73 @@
+// Run through both compiled model bridges. A matching pair of wrong answers must fail as well.
+import assert from 'node:assert/strict';
+import { getNodeRuntimeDeps } from '../cli/node-runtime.mjs';
+import { runSelfCheck } from '../lib/selfcheck/engine.ts';
+
+/** @typedef {import('../lib/bridge/types.ts').JsonValue} JsonValue */
+/** @param {JsonValue} value */
+const lit = value => ({ op: 'lit', value });
+/** @param {JsonValue} a @param {JsonValue} b @param {string} [cmpOp] */
+const cmp = (a, b, cmpOp = '==') => ({ op: 'cmp', cmpOp, args: [a, b] });
+
+const calendarId = 'CnLaw.Semantics.CivilCommercial.TrademarkLaw.ExaminationAndOpposition.art33OppositionStandingAndWindow';
+const facts = {
+  publicationDate: { year: 2025, month: 1, day: 1 },
+  filingDate: { year: 2025, month: 4, day: 2 },
+  filingClock: [660, 1440], isPriorRightHolderOrInterested: 'negated',
+  assertsRelativeGround: 'negated', assertsAbsoluteGround: 'established',
+};
+const excerpts = [
+  '模拟日历中2025年4月1日的性质尚未核实，其他日期按工作日处理',
+  '2025年1月1日公告，2025年4月2日提出，提交时间为当日第660分钟，截止时间为当日第1440分钟，仅主张绝对事由，并非在先权利人或利害关系人',
+];
+
+/** @param {JsonValue} cond */
+function calendar(cond) {
+  return { op: 'if', cond, then: lit('unknown'), else: lit('workday') };
+}
+
+export async function checkDslParity() {
+  const runtimes = await Promise.all(['native', 'wasm'].map(engine => getNodeRuntimeDeps(engine)));
+  const date = { year: 2025, month: 4, day: 1 };
+  const reversed = { day: 1, month: 4, year: 2025 };
+  const changed = { ...date, day: 2 };
+  for (const deps of runtimes) {
+    /** @param {JsonValue} cond @param {boolean} expected */
+    async function check(cond, expected) {
+      const r = await deps.bridge.run(calendarId, [calendar(cond), facts]);
+      assert.equal(r.status, 'ok', JSON.stringify(r));
+      assert.equal(r.result, expected ? 'undetermined' : 'negated', JSON.stringify(cond));
+    }
+    for (const order of ['012', '021', '102', '120', '201', '210']) {
+      const day = Object.fromEntries([...order].map(i => Object.entries(date)[Number(i)]));
+      const cond = cmp({ op: 'arg', index: 0 }, lit(day));
+      await check(cond, true);
+      const claim = {
+        id: 'A', modelId: calendarId, args: [calendar(cond), facts], expectedConclusion: 'negated',
+        evidence: excerpts.map((excerpt, argIndex) => ({ excerpt, argIndex, materialId: 'm' })),
+      };
+      const report = await runSelfCheck({
+        claims: [claim], conclusion: 'negated', logic: { op: 'var', id: 'A' },
+        caseMaterials: [{ id: 'm', text: '虚构复核记录。' + excerpts.join('。') + '。' }],
+      }, deps);
+      assert.equal(report.overall, 'rejected', order);
+    }
+    /** @type {[JsonValue, JsonValue, boolean][]} */
+    const pairs = [
+      [date, reversed, true], [date, changed, false],
+      [{ date, items: [date, null] }, { items: [reversed, null], date: reversed }, true],
+      [[1, 2], [2, 1], false], [[1], [1, 2], false], [{ x: null }, {}, false],
+      [{ x: 1 }, { y: 1 }, false], [1, '1', false], [false, 0, false],
+      [null, null, true], [[1, null, true], [1, null, true], true],
+    ];
+    for (const [a, b, equal] of pairs) {
+      await check(cmp(lit(a), lit(b)), equal);
+      await check(cmp(lit(a), lit(b), '!='), !equal);
+    }
+    for (const other of [reversed, changed]) {
+      const merged = { op: 'if', cond: lit('undetermined'), then: lit(date), else: lit(other) };
+      await check(cmp(merged, lit(date)), other === reversed);
+    }
+  }
+  console.log('[parity] 两种引擎各通过 6 种日期排列的试算与自证、24 组结构比较。');
+}

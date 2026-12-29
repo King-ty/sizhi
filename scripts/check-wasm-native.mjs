@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { checkDslParity } from './check-dsl.mjs';
 import { callModelOnModule } from '../adapters/wasm-model-bridge.ts';
 import { getNodeWasmBridge, getNodeLogicEval } from '../cli/node-runtime.mjs';
 import { validateArgsAgainstSchema } from './schema-samples.mjs';
@@ -100,6 +101,7 @@ async function main() {
       || !native.error?.includes(field + ' 重复赋值')) throw new Error('JSON 重复字段诊断对拍失败：' + field);
   }
   console.log('[parity] 原生与 WASM 直接拒绝同名、同值和转义重复键，路径一致。');
+  await checkDslParity();
   const packIdxJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/wasm/wasm-packs.json'), 'utf8'));
   const modelToPack = packIdxJson.modelToPack || {};
   const order = vectors.map((_, i) => i).sort((a, b) => {
