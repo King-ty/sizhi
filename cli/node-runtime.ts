@@ -126,7 +126,7 @@ function getNativeBridge(root = REPO_ROOT): ModelBridge {
       try {
         const out = execFileSync(bin, ['--eval', modelId, JSON.stringify(args)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
         const parsed = JSON.parse(out.trim());
-        if (!parsed.ok) return { status: 'error', message: parsed.error || '原生模型执行报错', engine: 'native', exhaustive: false };
+        if (!parsed.ok) return { status: 'error', ...(parsed.inputError === 'formula' ? { inputError: 'formula' as const } : {}), message: parsed.error || '原生模型执行报错', engine: 'native', exhaustive: false };
         return { status: 'ok', result: parsed.result, engine: 'native', exhaustive: false };
       } catch (e) {
         return { status: 'error', message: String(e instanceof Error ? ('stdout' in e && e.stdout) || e.message : e), engine: 'native', exhaustive: false };

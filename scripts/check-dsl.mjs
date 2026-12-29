@@ -38,6 +38,45 @@ export async function checkDslParity() {
       assert.equal(r.status, 'ok', JSON.stringify(r));
       assert.equal(r.result, expected ? 'undetermined' : 'negated', JSON.stringify(cond));
     }
+    const unselected = { op: 'if', cond: lit(false), then: lit('unknwon'), else: lit('workday') };
+    const badField = { op: 'field', field: 'invalidDate', arg: { op: 'arg', index: 0 } };
+    const missing = await deps.bridge.run(calendarId, [facts]);
+    assert.equal(missing.status, 'error');
+    assert.equal(missing.result, undefined);
+    for (const value of ['unknown', 'workday']) {
+      const run = await deps.bridge.run(calendarId, [lit(value), facts]);
+      assert.equal(run.status, 'ok');
+      assert.equal(run.result, value === 'workday' ? 'negated' : 'undetermined');
+    }
+    /** @type {JsonValue[]} */
+    const invalid = [
+      null, { op: 'lit' }, lit(null), lit('unknwon'), unselected, calendar(cmp(badField, lit(1))), calendar(lit('undetermined')),
+      { op: 'not', arg: { op: 'not', arg: lit('workday') } },
+    ];
+    for (const expr of invalid) {
+      const run = await deps.bridge.run(calendarId, [expr, facts]);
+      assert.equal(run.status, 'error', JSON.stringify(expr));
+      assert.equal(run.inputError, 'formula');
+      assert.equal(run.result, undefined);
+      assert.match(run.message || '', /公式 \$\[0\]/);
+    }
+    const claim = {
+      modelId: calendarId, expectedConclusion: 'negated',
+      evidence: excerpts.map((excerpt, argIndex) => ({ excerpt, argIndex, materialId: 'm' })),
+    };
+    for (const expr of [unselected, calendar(lit('undetermined'))]) {
+      const rejected = await runSelfCheck({
+        claims: [{ ...claim, id: 'A', args: [expr, facts] }, { ...claim, id: 'B', args: [lit('workday'), facts] }],
+        conclusion: 'negated', logic: { op: 'var', id: 'A' },
+        caseMaterials: [{ id: 'm', text: '虚构复核记录。' + excerpts.join('。') + '。' }],
+      }, deps);
+      assert.equal(rejected.overall, 'rejected');
+      assert.deepEqual(rejected.checks.filter(c => c.code === 'model-truth').map(c => c.ok), [false, true]);
+      assert.match(rejected.checks[0].reason, /claims\[0\]\.args\[0\]/);
+      assert.match(rejected.checks.find(c => c.code === 'logic-validity')?.reason || '', /缺少模型输出/);
+      assert.deepEqual(rejected.reproducibility.modelOutputs, { B: 'negated' });
+      assert.deepEqual(rejected.keyFacts, { critical: [], irrelevant: [] });
+    }
     for (const order of ['012', '021', '102', '120', '201', '210']) {
       const day = Object.fromEntries([...order].map(i => Object.entries(date)[Number(i)]));
       const cond = cmp({ op: 'arg', index: 0 }, lit(day));

@@ -173,11 +173,13 @@ export function domainForParam(p) {
         else if (retSpec.kind === 'bool') out.push({ op: 'toBool', arg: cmpCond });
       }
       const uniq = dedupeJsonList(out);
-      let pad = 0;
-      while (uniq.length < 8) {
-        uniq.push({ op: 'not', arg: { op: 'not', arg: lit0 } });
-        pad += 1;
-        if (pad > 5) break;
+      // Bind an existing well-typed value. Double negation is invalid for dates,
+      // records, numeric results and other non-truth types.
+      if (uniq.length === 0) throw new Error('函数返回类型没有可用的合法样本');
+      const literals = uniq.slice();
+      for (let i = 0; uniq.length < 8; i++) {
+        const name = 'sample' + i;
+        uniq.push({ op: 'let', name, value: literals[i % literals.length], body: { op: 'var', name } });
       }
       return uniq;
     }

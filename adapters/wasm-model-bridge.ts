@@ -28,14 +28,14 @@ export function callModelOnModule(mod: EmscriptenBridgeModule, modelId: string, 
 }
 
 export function parseWasmRunOutput(rawStr: string): RunResult {
-  let parsed: { ok?: boolean; result?: JsonValue; error?: string };
+  let parsed: { ok?: boolean; result?: JsonValue; error?: string; inputError?: unknown };
   try {
-    parsed = JSON.parse(rawStr) as { ok?: boolean; result?: JsonValue; error?: string };
+    parsed = JSON.parse(rawStr) as { ok?: boolean; result?: JsonValue; error?: string; inputError?: unknown };
   } catch {
     return { status: 'error', message: `WASM 返回非 JSON：${rawStr.slice(0, 120)}`, engine: 'wasm', exhaustive: false };
   }
   if (!parsed.ok) {
-    return { status: 'error', message: parsed.error || 'WASM 模型执行返回错误', engine: 'wasm', exhaustive: false };
+    return { status: 'error', ...(parsed.inputError === 'formula' ? { inputError: 'formula' as const } : {}), message: parsed.error || 'WASM 模型执行返回错误', engine: 'wasm', exhaustive: false };
   }
   return { status: 'ok', result: parsed.result, engine: 'wasm', exhaustive: false };
 }

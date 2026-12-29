@@ -178,23 +178,14 @@
 
 - **Schema**：`kind: "fn-expr"`，`args`（各定义域参数的 Schema 数组）、`ret`（函数返回值 Schema）。
 - **JSON 传参**：一个 JSON 公式对象（见下节 DSL 语法），通过 `{"op":"arg","index":i}` 引用第 `i` 个函数参数。
-- **解析期严格校验**：`parseFunExpr_<idx>` 先调用 `BridgeRuntime.parseFnExprDsl dslJ numArgs`（内部运行 `validateDslLoop`），检查：
-  - 节点必须是含 `op` 字符串的对象，`op` 必须在支持白名单内；
-  - `arg` 的 `index` 必须为非负整数且 `< numArgs`（函数实参个数）；
-  - `var` 引用的变量名必须在当前词法作用域已绑定变量列表中（`let` 的 `body` 内新增绑定）；
-  - `cmp` 的 `cmpOp` 必须是六种合法比较符之一且 `args` 长度恰为 2；各算子必需的子表达式字段齐全。
-  校验失败直接返回 `Except.error`，不会生成函数值。
-- **生成真实闭包调用模型**：校验通过后生成多参数闭包：
-  `fun (x0 : D0) (x1 : D1) ... => runDslInto (<fallback>) (<parseRet>) validDsl #[<ser0 x0>, <ser1 x1>, ...]`
-  其中：
-  1. 各输入参数用其类型对应的 `genSerFnRef` 序列化成 JSON 值数组；
-  2. `BridgeRuntime.evalDsl`（**纯 Lean 代码**，编译进原生与 WASM）在词法环境中对公式求值得到结果 JSON 值 `resJ`；
-  3. 用返回类型的原解析器 `parseRet`（`genParseFnRef ret`）把 `resJ` 解析回**真正的 Lean 返回值类型**（如 `FactStatus`、`Bool`、`Nat` 或 `Scale` 枚举构造器等），传给原版模型使用。
-- **关于兜底值的诚实说明**：`evalDsl` 与 `parseRet` 在 `runDslInto` 内若发生运行期错误会返回 `fallback`（`tri` 的 fallback 是 `undetermined`）。由于解析阶段已通过严格静态结构与变量校验、样本生成器只生成合法类型匹配的公式，正常合法公式不会触发失败；若确实出现 `undetermined` 兜底，自证第②关会因结论为 `undetermined` 直接打回，不会把异常洗成确定结论。对返回 `Prop` 的函数参数（`ret` 为 `propD`），闭包调用 `evalDslPropVal` 把求值三值是否为 `established` 映射为 `True` / `False` 命题值。
+- **构造期检查**　`BridgeMeta` 从实际 Lean 签名生成入参、结构字段访问器和返回值解析器。`BridgeRuntime.compileDsl` 先检查整棵表达式树，包括两个条件分支。所有节点合法后，模型才会收到可直接调用的 Lean 函数。网页和调用方也可用参数规格预先定位字面量及字段错误。
+- **未知与错误**　合法的三值未知和日历枚举 `unknown` 保持原义。拼错枚举、读取不存在的字段、转为无法保证的返回类型，或超过展开预算时，构造失败。若三值条件可能未确定且分支值不同，目标须能表达未确定。命题返回值须有确定的真假。
+- **诊断**　自证在对应主张列出参数位置、实际输入和期望类型。该主张不产生模型输出，引用它的逻辑无法求值，其他独立主张和证据照常检查。实际运行故障走执行错误通道。
+- **预算**　单个公式最多 96 层、4096 个展开节点。`let` 绑定及每次引用的代价均计入，用于限制重复展开。
 
-#### DSL 完整算子语义表（`BridgeRuntime.lean` 的 `evalDsl` / `validateDslLoop`）
+#### DSL 完整算子语义表
 
-求值返回 `BJson.Val`（JSON 值），三值用字符串 `"established"`/`"negated"`/`"undetermined"` 表示（与 `FactStatus` 对应），整数用 `Val.num`（`Int`），布尔用 `Val.bool`。`fuel` 预算充足防深嵌套。
+以下 JSON 是调用协议。Lean 在构造阶段生成相应的有类型函数。
 
 | `op` | 必需字段 | 语义与结果 |
 | --- | --- | --- |
@@ -202,12 +193,12 @@
 | `arg` | `index`（非负整数） | 返回当前函数第 `index` 个实参对应的 JSON 值（由 `0` 起计） |
 | `var` | `name`（字符串） | 查找当前词法环境中该变量名绑定的值 |
 | `let` | `name`、`value`、`body` | 先求 `value`，把 `(name, 值)` 压入词法环境后求 `body`（支持嵌套遮蔽） |
-| `field` | `field`（字段名字符串）、`arg` | 对 `arg` 求值；若为 JSON 对象则取该字段值，若为 `null` 则传播 `null`，其他类型报错 |
+| `field` | `field`（字段名字符串）、`arg` | 从对象读取签名中存在的字段，缺失或不适用时报错 |
 | `not` | `arg` | 对 `arg` 结果按 K3 取反（`triNot`），返回三值字符串 |
 | `toBool` | `arg` | 输入布尔原样返回；三值中 `established` 转 `true`、其余转 `false`（`Val.bool`） |
 | `toTri` | `arg` | 输入布尔 `true/false` 转 `"established"`/`"negated"`；三值字符串原样规范化返回 |
-| `and` | `args`（JSON 数组） | 各子项求三值后按 K3 `triAnd` 从左到右折叠（初值 `established`；空数组合法，结果为 `established`） |
-| `or` | `args`（JSON 数组） | 各子项求三值后按 K3 `triOr` 折叠（初值 `negated`；空数组合法，结果为 `negated`） |
+| `and` | `args`（JSON 数组） | 各子项求三值后按 K3 `triAnd` 从左到右折叠（初值 `established`；至少一项） |
+| `or` | `args`（JSON 数组） | 各子项求三值后按 K3 `triOr` 折叠（初值 `negated`；至少一项） |
 | `implies` | `a`、`b` | K3 语义 `¬a ∨ b`（`triOr (triNot a) b`），返回三值字符串 |
 | `cmp` | `cmpOp`、`args`（长度 2 数组） | `cmpOp` 为 `==`/`!=` 时按 JSON 结构递归比较两值是否相等；`<`/`<=`/`>`/`>=` 用 `parseInt` 取整数比较。结果均返回三值 `"established"` 或 `"negated"` |
 | `if` | `cond`、`then`、`else` | `cond` 为 `established`（或 `true`）求 `then`；为 `negated`（或 `false`）求 `else`；为 `undetermined` 时分别求两支，若两值按结构相等则返回该值，否则返回 `"undetermined"`（K3 条件语义） |
