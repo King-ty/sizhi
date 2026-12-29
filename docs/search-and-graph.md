@@ -32,7 +32,7 @@
 
 `articleHits` 和 `modelHits` 只列本条款的直接结果。`related` 单列同条其他款或其他条文和模型说明提到的条号，不计入直接命中。例中的第 33 条模型 `disposition` 只能作相关线索。不同版次保留独立出处。浏览器、CLI、MCP 和 HTTP 共用规则。可运行 `node --experimental-strip-types scripts/check-search-locations.mjs` 对照两套索引回查全库。
 
-### 2.1 默认引擎 `scan`（原文内存精确扫描，零安装）
+### 2.1 初始默认引擎 `scan`（原文内存精确扫描，零安装）
 
 - **数据包**：构建脚本 `scripts/build-search-packs.mjs` 生成两个 gzip JSON 包（放在 `public/model-data/search-packs/`）：
   - `articles-text.json.gz` 使用 `sizhi-search-text-pack` v3。每条记录有 `ref`、`lawTitle`、`article`、`edition`、`text` 和 `source`。`source.lawKey` 指向语料登记项，`sha256` 核对原始 UTF-8 文件，`[start,end)` 是原文 UTF-16 偏移。标题或专用文件可确认时 `level=article`，模糊来源和附录按 `document` 标明，不补造条号。
@@ -83,23 +83,13 @@
 - **补查动作边界**：MCP 返回结构化 `suggestedCall: { query, lawTitle, exactLawTitle: true, scope: 'all' }`，可直接展开再调 `legal_search`；网页点击「一键补查」按钮只会把 `suggestedCall` 代入现有搜索框并执行一次普通搜索展示结果（显示可清除的「精确限定法名」标签），**不自动把补查模型塞进 `selfcheck` 论据包、不自动重试、不调大模型**。
 - **Skill / MCP 描述流程义务（不改 `selfcheck` 判定）**：`skills/legal-verifier/SKILL.md` 铁律第 6 条与 MCP `legal_search`/`legal_selfcheck` 描述统一写明「强流程义务 + 允许如实声明例外」：答复依据含非全国人大法律层模型时先查 `guidance` 补查上位法并同包自证；查不到或认为不适用时可不纳入，但必须在最终答复明确声明「未核验适用上位法」，严禁硬凑模型。`selfcheck` 四关判定、两态 `overall` 与 `reportHash` 完全不受影响。
 
-## 3. 一键安装三种方式（绝不叫用户手动复制文件）
+## 3. 安装与偏好
 
-1. **CLI 在线一键安装**：`sizhi search-engine install sqlite [--install-dir <目录>] [--yes] [--dry-run]`
-   - 先打印中文计划：来源资源基 URL/资源源、目标目录、4 个文件清单、预计下载大小、SHA-256 校验说明；
-   - 交互 TTY 询问确认（`--yes`/`-y` 跳过）；**非交互必须显式 `--yes`，否则打印计划并以退出码 `1` 拒绝且零写入**；`--dry-run` 只预览退出码 `0`；
-   - 通过 `ResourceSource` 下载 `pack-index.json`、`sqlite3.wasm` 与两个 `.sqlite.gz`，同时核对 `pack-index.json` 哈希与 `resource-hashes.json`（在线源）哈希，原子写入 `<installRoot>/model-data/search-sqlite/`（临时文件 + `rename`），最后写完成标记 `<installRoot>/installed.json`（记录 `upstreamCommit`、各文件 `sha256` 与字节数）。
-2. **CLI 离线包一键导入**：`sizhi search-engine install sqlite --from-file <sizhi-sqlite-search-pack.tar.gz> [--install-dir <目录>] [--yes]`
-   - 本地打包 `npm run package:local`（或单独 `node scripts/package-search-sqlite.mjs`）产出 `release-dist/sizhi-sqlite-search-pack.tar.gz`（含 4 个文件与顶层 `SHA256SUMS`）；
-   - 命令自动解到系统临时目录 → 校验每个文件 `SHA256SUMS` 且文件名不得含路径分隔符 → 复核 `pack-index.json` 内部哈希 → 原子复制进目标目录并写 `installed.json`，全程无需用户手动解压或复制文件；
-   - 同样遵守 `--dry-run` / 交互确认 / 非交互强制 `--yes` 规则。
-3. **网页一键安装按钮**：「法条与模型库」→「全文检索」卡片把引擎下拉切到 `SQLite FTS5`，即出现 `sqlite-install-panel` 与「一键安装并启用 SQLite FTS5」按钮；点击后通过 `ResourceSource` 拉取、SHA-256 校验并在浏览器本地完成 WASM 实例化与 `deserialize`，状态区显示「SQLite FTS5 引擎已就绪（已缓存）」。下载字节额外缓存进浏览器 Cache Storage（`sizhi-web-sqlite-engine-v1`），`localStorage` **只写**布尔偏好键 `sizhi.webSqliteEngineReady='1'`，**绝不记录任何搜索词或案情内容**。
-
-管理命令：
-- `sizhi search-engine status [--install-dir <目录>] [--json]`：查看默认 `scan` 包可用性、SQLite 是否安装完整、安装目录、已安装语料 `upstreamCommit` 与占用字节数，退出码恒 `0`（运行正常时）。
-- `sizhi search-engine remove sqlite [--install-dir <目录>] [--yes]`：只删除 `installed.json` 记录且路径位于安装目录内的文件和 `installed.json`，空目录用非递归 `rmdir` 尝试清理，**绝不触碰同目录下用户的其他文件**。
-
-**运行时查找优先级**：显式 `--install-dir` 或环境变量 `SIZHI_SEARCH_SQLITE_DIR` 最优先（显式指定了目录但没装时直接报清晰中文安装指引，不偷偷去别处找）；未显式指定时先查默认目录 `<SIZHI_CACHE_DIR 或 ~/.cache/sizhi>/search-sqlite-installed`，其次回退主 `ResourceSource`（本地全量离线包内置 `resources/model-data/search-sqlite/`，所以离线包开箱即可断网使用 `sqlite-fts5`）。安装后 `--offline` 直接读本地安装目录，零网络访问。
+- 本机命令 `sizhi component install sqlite --dry-run` 可预览，再交互确认或加 `--yes` 执行。`--from-file` 可导入同版离线扩展。`sizhi search-engine install sqlite` 和 `search-engine status` 保持兼容。
+- 交互安装后会说明 Scan 与 SQLite FTS5 的检索区别，并询问是否设为默认。非交互安装仅在指定 `--set-default` 时修改偏好。也可用 `sizhi config set search-engine scan` 切回扫描。
+- 网页“组件管理”可查询、安装和移除独立扩展。纯静态站的缓存、偏好与本机服务隔离。
+- 指定一次 `engine` 的优先级最高。未指定时才使用用户偏好。SQLite 与实际语料版本不匹配或无法打开时，仅偏好路径可回到同版 Scan，保留偏好并用 `engineFallback` 解释。显式 SQLite 返回错误。
+- 包格式、版本校验和缓存回收见[组件和快照指南](components-and-snapshots.md)。
 
 ## 4. 关系图（`LawGraphEngine`）与边定义
 
@@ -144,7 +134,7 @@
 - **CLI（`cli/search-cli.mjs`）**：
   - `sizhi search <词...> | --query <词>`：`--engine`、`--scope`、`--law-title`、`--exact-law-title`、`--edition`、`--exact-total`、`--no-guidance`、`--limit`、`--offset`、`--install-dir`、`--cache-dir`、`--base-url`、`--offline`、`--json`；`--json` 时 stdout 只输出纯 JSON，退出码 `0` 正常（含 0 命中）/`2` 参数或运行错误。
   - `sizhi gaps --model <id>`（可重复）/`--bundle <论据包.json>`/`--stdin`：`--strict`、`--max-depth`、`--limit`、`--per-gap-limit` 与通用资源参数；退出码非严格正常 `0`，`--strict` 下 `strictOk=true` 退 `0`、`strictOk=false` 退 `1`，参数/运行错误退 `2`。
-- **HTTP API 与 `serve`**：`serve` 的 `/mcp` 自动暴露全部 6 个工具；另提供带 token 鉴权的 `GET|POST /api/search` 与 `POST /api/gaps`（缺 token 401，参数/配置错误 400，`strictOk=false` 为 HTTP 200 正常结论）。
+- **HTTP API 与 `serve`**：`serve` 的 `/mcp` 暴露 6 个只读工具与独立的本机保存请求工具；另提供带 token 鉴权的 `GET|POST /api/search` 与 `POST /api/gaps`（缺 token 401，参数/配置错误 400，`strictOk=false` 为 HTTP 200 正常结论）。
 - **网页「法条与模型库」**：顶部新增独立「全文检索」卡片（`data-testid="fulltext-search-card"`）与「关联查漏」卡片（`data-testid="graph-gaps-card"`），保留原有 `lib-search` / `lib-model-item` 按 ID/法名快筛完全不变；全文检索命中模型可一键「载入下方表单试算」。
 
 ## 6. 未来扩展位置（本期未实现）

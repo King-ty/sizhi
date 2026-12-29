@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { CacheLifetime } from './node-cache-lifetime.ts';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Inventory } from '../lib/resources/manifest.ts';
@@ -15,7 +16,9 @@ export function contentKey(file: string, digest: string) {
 export class ResourceUsage {
   private readonly directory?: string;
   private readonly seen = new Set<string>();
+  readonly lifetime: CacheLifetime;
   constructor(cacheDir?: string) {
+    this.lifetime = new CacheLifetime(cacheDir, () => this.list());
     if (cacheDir) this.directory = path.join(cacheDir, 'usage');
   }
 
@@ -40,10 +43,15 @@ export class ResourceUsage {
     const temp = target + '.' + randomUUID();
     try {
       const text = JSON.stringify(usageOf(m, file));
-      if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== text) {
+      const prior = fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(target, 'utf8') : '';
+      if (prior !== text) {
         fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
         fs.writeFileSync(temp, text, { flag: 'wx', mode: 0o600 });
         fs.renameSync(temp, target);
+        if (prior) {
+          const old = JSON.parse(prior);
+          if (validUsage(old) && old.file === file && old.digest !== m.hashes[file]) this.lifetime.retire(old);
+        }
       }
       this.seen.add(file);
     } catch {

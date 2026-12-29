@@ -32,11 +32,11 @@ export class Z3WorkerClient {
     };
   }
 
-  async init(wasmBaseUrl: string, timeoutMs = 60_000): Promise<void> {
-    await this.sendRaw({ initBase: wasmBaseUrl }, timeoutMs);
+  async init(glue: Uint8Array, wasm: Uint8Array, timeoutMs = 60_000): Promise<void> {
+    await this.sendRaw({ glue, wasm }, timeoutMs);
   }
 
-  private sendRaw(payload: { initBase?: string; request?: Z3SolveRequest }, timeoutMs: number): Promise<unknown> {
+  private sendRaw(payload: { glue?: Uint8Array; wasm?: Uint8Array; request?: Z3SolveRequest }, timeoutMs: number): Promise<unknown> {
     const id = `z3-${++this.seq}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

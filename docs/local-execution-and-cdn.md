@@ -20,22 +20,11 @@
 
 依赖工具说明：`postject` 只在构建机使用（本机 PoC 装于 `/tmp` 隔离目录，不改项目 `package.json`/锁文件；CI 中 `npm install --no-save --package-lock=false postject` 临时安装）。CI 三平台矩阵配置见 `.github/workflows/build-exe.yml`（仅 `workflow_dispatch` 手动触发，只上传 workflow artifact，**不创建 GitHub Release、不部署 Pages**）。**验证边界**：本机完整实机验证为 macOS arm64；Linux x64 / Windows x64 只提供脚本与 CI 矩阵配置，未在本机实机运行验证。
 
-## 2. 小首包与全量离线包（`npm run package:local`）
+## 2. 小首包、标准离线包、独立扩展和完整离线包
 
-`scripts/package-local.mjs` 生成（暂存目录 `.cache/sizhi-packages/`，tar.gz 输出 `release-dist/packages/`，均 gitignore）：
+规格、安装和检查命令见[组件和快照指南](components-and-snapshots.md)。默认 `npm run package:local` 生成小首包及标准离线包。小首包通过同版资源源按需取用，标准版随附核心模型、语料、执行、扫描、依据与图。`--with-extensions` 单独生成 SQLite、Z3 和 Lean 证明包，`--profile full` 将全部必需扩展随附在完整离线目录。
 
-- **小首包 `sizhi-<platform>-small.tar.gz`（实测 38.41 MB）**：仅含单文件二进制 `sizhi`（Windows 为 `sizhi.exe`）、`install.sh`、`install.ps1`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`SHA256SUMS` 与 `README-PACKAGE.txt`；不含 `resources/`、不含任何 `.wasm` 或模型 JSON。二进制在干净目录下自动落到 `CachedHttpSource`（默认基 URL 为 `https://king-ty.github.io/sizhi/`，可用 `--base-url` / `SIZHI_BASE_URL` 覆盖）。
-- **全量离线包 `sizhi-<platform>-offline.tar.gz`（实测 130.52 MB）**：在小首包基础上多一个同级 `resources/` 目录（`model-data/` 仅含 `models-index.json`、`spec-packs/`、`corpus-*`、`resource-hashes.json`；`wasm/` 含全部 `.wasm`/`.mjs` 与 `wasm-packs.json`）。打包脚本与验收脚本均断言包内不存在 `manifest.json`、`catalog.json`、`summary.json`、`verification-vectors.json` 或任何 `precompute-*` 文件（无 `qa-data`）。
-
-`npm run verify:exe` 实测全部通过（完整机器可读报告写到 gitignore 的 `release-dist/exe-verification-report.json`）：
-
-- 无 Node PATH（`PATH=/usr/bin:/bin`）干净环境下 `--version` 返回 `0.3.0`；
-- 小首包指向只含运行时资源的本地静态 HTTP 源：在线 `selfcheck` pass 退出码 0 / reject 退出码 1，`list`/`spec` 正常（`spec` 返回 `assumptions` 与 `externalFactsArr`）；
-- **按需缓存**：缓存目录里只缓存了 **2/84** 个 `.wasm` 分包（首次自证实际发起 2 次 `.wasm` HTTP 请求），未一次性下载全部 84 个分包；客户端从未请求任何胖清单/预计算/向量 URL；
-- **SHA-256 篡改拒绝**：HTTP 源篡改某个 `.wasm` 返回字节后，独立干净缓存目录下的模型运行以非零退出码失败并报告 `SHA-256` 校验失败（fail-closed，不写入坏缓存）；
-- **离线缓存复跑**：关闭 HTTP 源（`server.listening === false`）后，`--offline` 用已缓存资源跑 `selfcheck` 仍 `pass`；同离线缓存环境（含无效 base URL）下官方 MCP stdio Client 完成握手、列出 6 个只读工具并自证 `pass`（同时验证离线缓存下 `legal_search`/`legal_check_gaps` 与已安装 `sqlite-fts5` 调用）；
-- **真实二进制 `install` → MCP → `uninstall`**：二进制 `install` 写出的配置 `command` 为二进制绝对路径、保留原有其他 MCP 条目，写入 `SKILL.md`；直接拿该配置中的 `command`/`args` 用官方 MCP stdio Client 拉起服务并调用 `legal_run_model` 成功；`uninstall` 移除我方条目并清理 `SKILL.md`，保留用户原有条目；
-- **全量离线包 `--offline`**：把离线包目录整体复制到新的隔离目录，断网环境带 `--offline` 跑 `selfcheck` 得 `overall: 'pass'` 且 `quote-verbatim` 检查 `ok:true`（法条原文逐字核验通过）；启动包内 `serve` 实测无 token 返回 401、带 token `/api/run` 正常返回模型真值。
+`npm run verify:exe` 在临时目录和独立缓存中运行二进制，包含按需获取、篡改拒绝、关掉资源源后离线复跑、CLI 和 stdio MCP、带令牌的本地 HTTP、安装升级和卸载。用 `--with-extensions` 打出标准版时还逐个执行在线安装和离线导入。每次以本机实际产生的 `release-dist/packages/packages-summary.json` 和 `release-dist/exe-verification-report.json` 为准。不要将临时路径或原始报告写入提交。
 
 ## 3. `install` / `uninstall` 与 `serve` 设计要点
 

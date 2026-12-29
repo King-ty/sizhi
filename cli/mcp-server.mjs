@@ -18,7 +18,8 @@ import {
 import { catalogDate } from '../adapters/catalog-date.ts';
 import { modelPage } from '../lib/app/model-list.ts';
 import { runModelUseCase, selfCheckUseCase } from '../lib/app/usecases.ts';
-import { createNodeRuntime, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
+import { requestSnapshot } from './snapshot.ts';
+import { createNodeRuntime, PARAM_FORMAT_HINT, REPO_ROOT, resolveNodeResourceSource } from './node-runtime.mjs';
 import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
 
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
@@ -149,8 +150,8 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     description: [
       '在锁定全语料法条正文与上游模型说明中做全文检索，帮助从案情口语/法律概念找到相关法条原文和候选 modelId（再配 legal_get_model_spec 看参数、legal_selfcheck 自证）。',
       '指定法条时先看 location、articleHits 和 modelHits。choose-law 要核对法名，related 和 crossArticleHints 仅为相关线索，不计入直接结果。',
-      '默认 engine="scan"：对锁定原文做内存精确子串扫描，支持中文条号数字归一化（“第四十二条”等价“第42条”）、空格分词 AND、透明打分与命中原因，零安装开箱即用。',
-      '可选 engine="sqlite-fts5"：使用官方 SQLite FTS5 bm25 索引（需先通过 sizhi search-engine install sqlite 一键安装，或网页一键安装按钮）；未安装或索引版本不匹配时返回明确中文错误（isError=true），请按提示安装或改用 scan，不要反复盲试。',
+      '省略 engine 时跟随本机设置。SQLite 偏好不可用时回退同版 Scan 并返回 engineFallback。初始 engine="scan"：对锁定原文做内存精确子串扫描，支持中文条号数字归一化（“第四十二条”等价“第42条”）、空格分词 AND、透明打分与命中原因，零安装开箱即用。',
+      '单次指定 engine="sqlite-fts5"：使用官方 SQLite FTS5 bm25 索引（需先通过 sizhi search-engine install sqlite 一键安装，或网页一键安装按钮）；未安装或索引版本不匹配时返回明确中文错误（isError=true），请按提示安装或改用 scan，不要反复盲试。',
       '注意：本工具只做文本检索找线索，不判断结论对错，也不改变 legal_selfcheck 的四关与 pass/rejected。',
       '上位法核对提示 guidance（includeGuidance 默认 true，传 false 关闭且响应不含 guidance 键）：按三类给出只读建议——statutory-basis（来源法规在上游行政法规库锁定表中明文登记的制定依据，附第一条原句 clause，可信优先）、scenario（处罚/许可/强制场景通用建议，非明文依据）、non-law-level（命中来源在上游登记为非全国人大法律层级的事实提醒）。',
       '补查与组包义务：guidance 项带 suggestedCall 时，可直接把 suggestedCall（{ query, lawTitle, exactLawTitle: true, scope }）展开再调一次 legal_search 查看目标母法候选条文与模型（本工具不会替你自动多跳检索或自动塞进论据包）。引用行政法规/规章等非全国人大法律层模型作答时，必须把查到的相关上位法模型与下位法模型一并放进同一个 legal_selfcheck 包自证；查不到或认为不适用时可以不纳入，但必须在最终答复中明确声明「未核验适用上位法」，严禁硬凑模型。',
@@ -186,6 +187,26 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
       return textResult(res);
     } catch (e) {
       return textResult({ ok: false, error: errText(e) }, true);
+    }
+  });
+
+  // This tool is intentionally separate from the six read-only tools. There
+  // is no agent-visible capability to choose the contents, path or password.
+  server.registerTool('legal_request_snapshot', {
+    title: '请求用户在本机保存一次核验',
+    description: '仅在用户明确要求保存该次核验时调用。用户在本机确认范围、保存位置和加密。不接收密码或路径。拒绝、超时或无本机界面时停止，禁止自动重试。',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: z.strictObject({
+      userRequested: z.literal(true).describe('用户已明确要求保存这次核验'),
+      request: selfcheckSchema.shape.request,
+      reportHash: z.string().regex(/^[a-f0-9]{64}$/).describe('本次 legal_selfcheck 返回的原报告指纹'),
+    }),
+  }, async ({ request, reportHash }, extra) => {
+    try {
+      const source = opts.resources || resolveNodeResourceSource(root, bridgeOpts);
+      return textResult(await requestSnapshot(source, request, reportHash, extra.signal, opts.launchConfirmation));
+    } catch {
+      return textResult({ ok: false, message: '无法发起保存请求，请核对论据包与本地环境。' }, true);
     }
   });
 

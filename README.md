@@ -116,7 +116,10 @@ npm run build && npm run preview:static
 
 ```sh
 # 已准备标准资源后本地打包
-npm run package:local     # 小首包和标准离线包保存在 release-dist/
+npm run package:local     # 小首包和标准离线包保存在 release-dist/packages/
+# 已备齐三个扩展并校验后可选
+npm run package:local -- --with-extensions    # 另提供 SQLite、Z3、Lean 证明三个独立包
+npm run package:local -- --profile full      # 完整离线版
 
 # 在解压后的发行包目录内安装（自动校验包内 SHA256SUMS）：
 bash install.sh --prefix ~/.local --setup-agent
@@ -226,6 +229,20 @@ MCP 调用 `legal_selfcheck` 时，官方 Skill 用 `{ "request": { … }, "incl
 `legal_list_models` 的 `detail` 有三档。只找模型位置用 `basic`，默认 `summary` 附上游结论原文。两档均仅读紧凑索引。`full` 按需取本页引文与来源，分包缺失会报告失败。旧版 v1 索引仍可用 `basic` 或 `full`，要读取默认摘要请重建或更新匹配的资源。查到模型后再用 `legal_get_model_spec` 看原始参数与完整说明。
 
 MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。共 6 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）、`legal_search`（全文检索，默认 `scan`，可选 `sqlite-fts5`）、`legal_check_gaps`（关系图查漏，默认 `strict: false` 时 `strictOk` 为 `null`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。
+
+另有独立工具 `legal_request_snapshot`。仅用户明确要求保存该次核验时，Agent 才能发起请求。用户在本机决定是否包含材料、密码加密和保存位置。默认快照只保留运行环境与摘要，复算需另提供原输入。请将文件摘要另行保存，勿把密码交给 Agent。
+
+#### 组件与跨平台快照
+
+```sh
+./sizhi component status
+./sizhi component install sqlite --dry-run
+./sizhi config set search-engine scan
+./sizhi snapshot save input.json
+./sizhi snapshot replay review.sizhi.zip --receipt review.sizhi.zip.sha256 --input input.json --offline
+```
+
+初始默认 Scan。按偏好选择的 SQLite 不可用会给出原因并改用同版 Scan。单次显式要求 SQLite 时直接报告缺件或版本错误。安装、更新、移除、快照范围与原环境复算见[组件和快照指南](docs/components-and-snapshots.md)。
 
 #### 资源缺失时的行为
 

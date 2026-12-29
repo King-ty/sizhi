@@ -554,3 +554,34 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
 .proof-controls .toolbar > * { min-width: 0; max-width: 100%; }
 .proof-result, .proof-controls { overflow-wrap: anywhere; min-width: 0; }
 .proof-result p { margin-block: 6px; }
+
+.component-dialog {
+  width: min(35rem, calc(100vw - 2rem));
+  max-height: 89dvh;
+  padding: clamp(1rem, 3vw, 1.6rem);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.component-dialog::backdrop { background: #0b162c80; }
+.component-dialog h2 { font-size: 1.24rem; margin: 0; }
+.component-dialog .row-between { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem; }
+.component-item { padding: .8rem 0; border-top: 1px solid var(--line); }
+.component-preference { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
+.component-item p { margin: .45rem 0; }
+.component-item .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.local-file { position: relative; display: inline-block; overflow: hidden; cursor: pointer; }
+.local-file:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.local-file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+
+.snapshot-dialog { width: min(50rem, calc(100vw - 2rem)); text-align: left; }
+.snapshot-dialog fieldset { border: 0; margin: .8rem 0; padding: 0; min-inline-size: 0; }
+.snapshot-dialog label { display: block; padding: .28rem 0; font-size: .92rem; color: var(--secondary); }
+.snapshot-dialog input:not([type=checkbox]) { display: block; width: 100%; max-width: 100%; margin: .35rem 0; }
+.snapshot-dialog .toolbar, .snapshot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.snapshot-actions { margin: .35rem 0 1rem; }
+.snapshot-dialog code { white-space: normal; overflow-wrap: anywhere; }
+.snapshot-dialog article { border-top: 1px solid var(--line); margin-top: 1.2rem; }
+.snapshot-dialog .copy-value { margin-top: .5rem; }

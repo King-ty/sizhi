@@ -1,5 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const home = process.platform === 'darwin' ? process.env.SIZHI_TEST_FIREFOX_HOME : undefined;
+const firefoxOptions = home ? {
+  env: {
+    PATH: process.env.PATH ?? '', LANG: 'en_US.UTF-8', TMPDIR: home + '/', HOME: home, CFFIXED_USER_HOME: home,
+    MOZ_HEADLESS: '1', XRE_PROFILE_PATH: home + '/profile', XRE_PROFILE_LOCAL_PATH: home + '/profile',
+  },
+} : undefined;
+
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: false,
@@ -16,7 +24,13 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    ...(process.env.SIZHI_SNAPSHOT_BROWSERS === '1' ? [
+      { name: 'firefox', use: { ...devices['Desktop Firefox'], launchOptions: firefoxOptions }, testMatch: /snapshot\.spec\.ts/ },
+      { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /snapshot\.spec\.ts/ },
+    ] : []),
+  ],
   webServer: {
     command: 'npm run build && node scripts/serve-dist.mjs --host 127.0.0.1 --port 4185',
     url: 'http://127.0.0.1:4185/',

@@ -116,6 +116,7 @@ export interface SearchPage {
 
 export interface SearchResponse {
   engine: SearchEngineKind;
+  engineFallback?: { preferred: 'sqlite-fts5'; reason: string };
   query: string;
   scope: SearchScope;
   articleHits: ArticleHit[];

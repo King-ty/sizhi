@@ -1,5 +1,7 @@
 import { type ResourceSource, normalizeRelPath } from '../lib/bridge/resource-source.ts';
-import { componentOf, inventoryPath, readInventory, type Inventory } from '../lib/resources/manifest.ts';
+import { extensionTarget, type ComponentFiles, verifyExtension } from '../lib/resources/extensions.ts';
+import { localHost } from './local-host.ts';
+import { type Extension, extensions, componentOf, inventoryPath, readInventory, type Inventory } from '../lib/resources/manifest.ts';
 import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { updateUsed, planUpdates, usageOf, validUsage, type ResourceUse } from '../lib/resources/updates.ts';
 import { sha256Hex } from '../lib/selfcheck/sha256.ts';
@@ -9,6 +11,12 @@ import { resourceFetch, extensionFetch } from './resource-access.ts';
 
 export const dataCacheName = 'sizhi-content-v2';
 const ledgerPrefix = 'sizhi.resource.v2.';
+export const browserExtensions = globalThis.__SIZHI_EXTENSIONS__ ?? {};
+
+function pinned(file: string) {
+  const component = componentOf(file) as Extension;
+  return extensions.includes(component) ? extensionTarget(browserExtensions, component) : undefined;
+}
 
 async function matches(bytes: Uint8Array, file: string, target: Inventory) {
   if (target.files[file].bytes !== bytes.byteLength) return false;
@@ -69,14 +77,31 @@ export class WebCatalog implements ResourceSource {
     this.pending.set(file, p);
     try {
       const result = await p;
-      try { localStorage.setItem(ledgerPrefix + file, JSON.stringify(usageOf(m, file))); } catch { /* Optional usage record. */ }
+      await this.remember(file, m);
       return result;
     } finally { this.pending.delete(file); }
   }
 
+  private objectKey(digest: string) {
+    return new URL(`.sizhi/objects/${digest}`, this.base).href;
+  }
+
+  private async remember(file: string, m: Inventory) {
+    try {
+      const key = ledgerPrefix + file;
+      const prior = JSON.parse(localStorage.getItem(key) || 'null');
+      const next = usageOf(m, file);
+      localStorage.setItem(key, JSON.stringify(next));
+      if (validUsage(prior) && prior.file === file && prior.digest !== next.digest && !used().some(u => u.digest === prior.digest)) {
+        await (await this.cache())?.delete(this.objectKey(prior.digest));
+      }
+    } catch { /* Private browsing or a read-only origin. */ }
+  }
+
   private async load(file: string, target: Inventory) {
-    const key = new URL(`.sizhi/objects/${target.hashes[file]}`, this.base).href;
-    const storage = await this.cache();
+    const key = this.objectKey(target.hashes[file]);
+    const isExtension = extensions.includes(target.files[file].component as Extension);
+    const storage = localHost && isExtension ? null : await this.cache();
     const hit = await storage?.match(key).catch(() => null);
     if (hit) {
       const bytes = new Uint8Array(await hit.arrayBuffer());
@@ -96,6 +121,43 @@ export class WebCatalog implements ResourceSource {
     return { bytes, reused: false };
   }
 
+  async hasComponent(id: Extension) {
+    const target = browserExtensions[id];
+    const storage = await this.cache();
+    if (!storage || !target || localHost) return false;
+    for (const name of Object.keys(target.files)) {
+      const hit = await storage.match(this.objectKey(target.hashes[name]));
+      if (!hit || !await matches(new Uint8Array(await hit.arrayBuffer()), name, target)) return false;
+    }
+    return true;
+  }
+
+  async installComponent(id: Extension, files?: ComponentFiles) {
+    const target = extensionTarget(browserExtensions, id);
+    const storage = await this.cache();
+    if (!storage || localHost) throw new Error('当前浏览器无法持久缓存组件。请使用安全上下文或完整离线包。');
+    if (files) {
+      verifyExtension(target, files, sha256Hex);
+      for (const [name, bytes] of files) {
+        await storage.put(this.objectKey(target.hashes[name]), new Response(new Uint8Array(bytes)));
+        await this.remember(name, target);
+      }
+    } else {
+      for (const name of Object.keys(target.files)) await this.acquire(name, target);
+    }
+    if (!await this.hasComponent(id)) throw new Error('组件缓存校验失败。请检查可用空间和浏览器权限。');
+  }
+
+  async removeComponent(id: Extension) {
+    const target = extensionTarget(browserExtensions, id);
+    const storage = await this.cache();
+    if (!storage || localHost) throw new Error('无法访问浏览器缓存。');
+    for (const file of Object.keys(target.files)) {
+      await storage.delete(this.objectKey(target.hashes[file]));
+      localStorage.removeItem(ledgerPrefix + file);
+    }
+  }
+
   async refresh() {
     const target = await this.inventory();
     return updateUsed(target, used(), async file => (await this.acquire(file, target)).reused ? 'reused' : 'updated');
@@ -103,9 +165,8 @@ export class WebCatalog implements ResourceSource {
 
   async readBytes(rel: string): Promise<Uint8Array> {
     const file = normalizeRelPath(rel);
-    if (file !== inventoryPath) componentOf(file);
-    const target = await this.inventory();
-    if (file === inventoryPath) return new TextEncoder().encode(JSON.stringify(target));
+    if (file === inventoryPath) return new TextEncoder().encode(JSON.stringify(await this.inventory()));
+    const target = pinned(file) ?? await this.inventory();
     return (await this.acquire(file, target)).bytes;
   }
   async readJson(file: string) {

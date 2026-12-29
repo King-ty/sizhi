@@ -14,6 +14,7 @@ import { IndexModelBridge } from '../lib/bridge/index-model-bridge.ts';
 import { joinRelPath } from '../lib/bridge/resource-source.ts';
 import { WasmModelBridge } from '../adapters/wasm-model-bridge.ts';
 import os from 'node:os';
+import { installedOverlay } from '../adapters/node-components.ts';
 import { CatalogSource } from '../adapters/node-catalog-source.ts';
 import { isOffline } from '../adapters/node-network.ts';
 import { inventoryPath } from '../lib/resources/manifest.ts';
@@ -192,7 +193,8 @@ export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
   const cacheDir = resourceCacheDir(opts.cacheDir);
   const source = { localDir, baseUrl, cacheDir, offline, identity: opts.identity ?? runtime?.target.identity,
     trackUsage: localDir !== path.join(root, 'public') || Boolean(opts.cacheDir || process.env.SIZHI_CACHE_DIR) };
-  const key = JSON.stringify(source);
+  const key = JSON.stringify([source, opts.cacheDir ?? null, opts.installDir ?? null, process.env.SIZHI_SEARCH_SQLITE_DIR ?? null]);
+  source.overlay = installedOverlay(opts);
   if (runtime) source.target = runtime.target;
   if (opts.prompt || opts.fetchFn || opts.bypassCache) return new CatalogSource({ ...source, prompt: opts.prompt, fetchFn: opts.fetchFn });
   if (!httpSourceCache.has(key)) httpSourceCache.set(key, new CatalogSource(source));

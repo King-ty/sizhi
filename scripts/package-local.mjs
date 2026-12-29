@@ -7,11 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { thirdPartyNotices } from './license-notices.mjs';
+import { portableArchive } from './portable-archive.mjs';
 import { fileURLToPath } from 'node:url';
 import { build as viteBuild } from 'vite';
 import { checkResources, copyResources } from '../adapters/node-resource-inventory.ts';
-import { selectInventory, profileName } from '../lib/resources/manifest.ts';
+import { packageArtifact } from './package-artifacts.mjs';
+import { selectInventory, profileName, extensions } from '../lib/resources/manifest.ts';
 import { currentRelease } from './runtime-hashes.mjs';
 import { inspectDelivery } from './release-privacy.mjs';
 import { buildJsBundle, buildWithNodeSea } from './build-exe.mjs';
@@ -49,9 +51,8 @@ function copyCommonFiles(stageDir, binPath, binName) {
   fs.copyFileSync(path.join(ROOT, 'packaging/install.sh'), path.join(stageDir, 'install.sh'));
   fs.chmodSync(path.join(stageDir, 'install.sh'), 0o755);
   fs.copyFileSync(path.join(ROOT, 'packaging/install.ps1'), path.join(stageDir, 'install.ps1'));
-  for (const doc of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
-    if (fs.existsSync(path.join(ROOT, doc))) fs.copyFileSync(path.join(ROOT, doc), path.join(stageDir, doc));
-  }
+  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(stageDir, 'LICENSE'));
+  fs.writeFileSync(path.join(stageDir, 'THIRD_PARTY_NOTICES.md'), thirdPartyNotices());
 }
 
 async function buildLightweightWebUiToStage(stageDir) {
@@ -158,8 +159,8 @@ export async function buildLocalPackages(opts = {}) {
 
   const smallTar = path.join(outDir, `${smallName}.tar.gz`);
   const offlineTar = path.join(outDir, `${offlineName}.tar.gz`);
-  execFileSync('tar', ['-czf', path.basename(smallTar), '-C', stageRoot, smallName], { cwd: outDir, env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: 'pipe', timeout: 180_000 });
-  execFileSync('tar', ['-czf', path.basename(offlineTar), '-C', stageRoot, offlineName], { cwd: outDir, env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: 'pipe', timeout: 300_000 });
+  await portableArchive(smallTar, stageRoot, [smallName]);
+  await portableArchive(offlineTar, stageRoot, [offlineName]);
 
   for (const file of [smallTar, offlineTar]) {
     fs.writeFileSync(`${file}.sha256`, `${sha256File(file)}  ${path.basename(file)}\n`);
@@ -180,8 +181,13 @@ export async function buildLocalPackages(opts = {}) {
     offlineTarBytes: fs.statSync(offlineTar).size,
   };
   // Optional import packs are independently requested and validated.
+  if (opts.extensions) {
+    const archives = {};
+    for (const id of extensions) archives[id] = relative(await packageArtifact(id, false, outDir));
+    summary.extensions = archives;
+  }
   if (opts.sqlite) {
-    const sqlite = buildSqliteOfflineImportPack({ publicDir: source, outDir: path.join(ROOT, 'release-dist') });
+    const sqlite = await buildSqliteOfflineImportPack({ publicDir: source, outDir: path.join(ROOT, 'release-dist') });
     summary.sqliteSearchPackTar = relative(sqlite.path);
     summary.sqliteSearchPackSha256 = relative(sqlite.sha256File);
     summary.sqliteSearchPackBytes = sqlite.bytes;
@@ -194,7 +200,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const tIdx = args.indexOf('--platform-target');
   const profile = args.indexOf('--profile');
-  buildLocalPackages({ profile: profile >= 0 ? profileName(args[profile + 1]) : 'standard', sqlite: args.includes('--with-sqlite-pack'), platformTarget: tIdx >= 0 ? args[tIdx + 1] : undefined })
+  buildLocalPackages({
+    profile: profile >= 0 ? profileName(args[profile + 1]) : 'standard',
+    sqlite: args.includes('--with-sqlite-pack'), extensions: args.includes('--with-extensions'),
+    platformTarget: tIdx >= 0 ? args[tIdx + 1] : undefined,
+  })
     .then((s) => {
       console.log(`[package:local] 完成：小首包 ${(s.smallTarBytes / 1048576).toFixed(2)} MB，${s.profile} 离线包 ${(s.offlineTarBytes / 1048576).toFixed(2)} MB`);
     })

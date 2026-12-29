@@ -26,6 +26,7 @@ export interface CatalogOptions {
   importOnly?: boolean;
   target?: Inventory;
   trackUsage?: boolean;
+  overlay?: (file: string) => Uint8Array | null;
 }
 
 export function resourceAddress(source: string) {
@@ -47,11 +48,13 @@ export class CatalogSource implements ResourceSource {
   readonly inventory: () => Promise<Inventory>;
   private readonly identity?: string;
   private target?: Inventory;
+  private overlay?: CatalogOptions['overlay'];
   readonly usage: ResourceUsage;
   readonly importOnly: boolean;
 
   constructor(opts: CatalogOptions) {
     this.localDir = opts.localDir;
+    this.overlay = opts.overlay;
     this.usage = new ResourceUsage(opts.memoryOnly || opts.trackUsage === false ? undefined : opts.cacheDir);
     this.importOnly = Boolean(opts.importOnly);
     this.identity = opts.identity;
@@ -80,8 +83,16 @@ export class CatalogSource implements ResourceSource {
         : local ?? await this.cache.readBytes(inventoryPath, opts.refresh);
 
       this.target = this.parse(data);
+      this.usage.lifetime.pin(this.target);
       return this.target;
     });
+  }
+
+  /** parse() rejects any other commit. An independent SQLite install can work
+   * even when the small package has not yet fetched its first inventory. */
+  async upstreamCommit() {
+    if (this.localDir) return (await this.inventory()).upstreamCommit;
+    return this.target?.upstreamCommit ?? upstream.commit;
   }
 
   private parse(bytes: Uint8Array) {
@@ -98,7 +109,11 @@ export class CatalogSource implements ResourceSource {
 
   async readBytes(relPath: string): Promise<Uint8Array> {
     const file = normalizeRelPath(relPath);
-    if (file !== inventoryPath) componentOf(file);
+    if (file !== inventoryPath) {
+      componentOf(file);
+      const installed = this.overlay?.(file);
+      if (installed) return installed;
+    }
     const target = await this.inventory();
     if (file === inventoryPath) return new TextEncoder().encode(JSON.stringify(target));
     if (!Object.hasOwn(target.files, file)) {
@@ -133,6 +148,8 @@ export class CatalogSource implements ResourceSource {
     if (this.importOnly && !result.failed.length) await this.cache.save(inventoryPath, new TextEncoder().encode(JSON.stringify(target)));
     return result;
   }
+
+  release() { this.usage.lifetime.release(); }
 
   async readJson(file: string) {
     if (file === inventoryPath) return this.inventory();

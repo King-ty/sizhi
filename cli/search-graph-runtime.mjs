@@ -3,7 +3,8 @@ import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
 // Shared Node runtime assembly for search (scan / sqlite-fts5) and law graph gap checking.
 // Used by CLI (search/gaps), MCP tools (legal_search / legal_check_gaps) and serve HTTP API.
 
-import { LocalFsSource } from '../adapters/node-resource-sources.ts';
+import { readPreferences } from '../adapters/node-network.ts';
+import { installationSource } from '../adapters/node-components.ts';
 import { loadSearchTextPacks } from '../adapters/search-text-packs.ts';
 import { loadLawBasisPack } from '../adapters/law-basis-pack.ts';
 import { createSearchSession } from '../adapters/search-session.ts';
@@ -28,13 +29,12 @@ export function createSearchGraphRuntime(opts = {}) {
   const getLawBasisIndexSafe = () => getLawBasis().catch(() => null);
   const getGraphEngine = sharedLoad(() => createShardedLawGraphEngine({ resources, sha256HexFn: sha256Hex }));
 
-  const installedSource = info => new LocalFsSource({
-    rootDir: info.installDir, name: `installed:${info.installDir}:${info.upstreamCommit}:${info.installedAt}`,
-  });
+  const installedSource = info => installationSource(info.installDir, 'sqlite');
   const resolveSqliteResourceSource = () => {
     const explicitDir = opts.installDir || process.env.SIZHI_SEARCH_SQLITE_DIR || '';
     if (explicitDir) {
       const info = getInstalledSqliteInfo(explicitDir);
+      if (info.broken) return installedSource(info);
       if (!info.installed) {
         const cmd = `sizhi search-engine install sqlite --install-dir "${info.installDir}"`;
         throw new Error(`指定目录尚未安装完整的 SQLite FTS5 检索引擎（${info.installDir}）。请先一键安装：${cmd}（非交互环境加 --yes），或改用 --engine scan`);
@@ -43,18 +43,28 @@ export function createSearchGraphRuntime(opts = {}) {
     }
     const target = resolveTargetInstallDir({ bridgeOpts });
     const defaultInfo = getInstalledSqliteInfo(target.installDir);
-    if (defaultInfo.installed) {
+    if (defaultInfo.installed || defaultInfo.broken) {
       return installedSource(defaultInfo);
     }
     return resources;
   };
 
+  const currentVersion = sharedLoad(async () => {
+    const commit = typeof resources.upstreamCommit === 'function' ? await resources.upstreamCommit()
+      : resources.inventory ? (await resources.inventory()).upstreamCommit : await indexBridge.getUpstreamCommit();
+    if (!commit || commit === 'unknown' || (opts.expectedUpstreamCommit && commit !== opts.expectedUpstreamCommit)) {
+      throw new Error('无法核对当前语料版本。');
+    }
+    return commit;
+  });
   const session = createSearchSession({
-    resources, sqliteSource: resolveSqliteResourceSource, expectedUpstreamCommit: opts.expectedUpstreamCommit,
+    resources, sqliteSource: resolveSqliteResourceSource, expectedUpstreamCommit: currentVersion,
     idleMs: searchIdleMs(opts.searchIdleMs ?? process.env.SIZHI_SEARCH_IDLE_MS), schedule: opts.schedule,
   });
-  const runSearch = async (req, engineKind = 'scan') => {
+  const runSearch = async (req, engineKind) => {
     if (req.exactLawTitle && !String(req.lawTitle || '').trim()) throw new Error('exactLawTitle=true 时必须同时提供非空 lawTitle');
+    // A missing explicit installation can be diagnosed without asking for an unrelated base download.
+    if (engineKind === 'sqlite-fts5' && (opts.installDir || process.env.SIZHI_SEARCH_SQLITE_DIR)) resolveSqliteResourceSource();
     const searchReq = { ...req };
     const packPromise = searchReq.includeGuidance === false ? Promise.resolve(null) : getLawBasisIndexSafe();
     if (engineKind === 'sqlite-fts5') {
@@ -65,10 +75,10 @@ export function createSearchGraphRuntime(opts = {}) {
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (msg.includes('search-engine install sqlite')) throw e;
-        throw new Error(`SQLite FTS5 检索引擎尚未就绪：${msg}。${SQLITE_NOT_INSTALLED_HELP}`);
+        throw new Error(`SQLite FTS5 检索引擎尚未就绪：${msg}。${SQLITE_NOT_INSTALLED_HELP}`, { cause: e });
       }
     }
-    const rawRes = await session.search(searchReq);
+    const rawRes = await session.searchPreferred(searchReq, engineKind, readPreferences().searchEngine);
     const pack = await packPromise;
     return applySearchGuidance(searchReq, rawRes, pack);
   };
@@ -93,7 +103,7 @@ export function createSearchGraphRuntime(opts = {}) {
 
   const getScanAvailability = async () => {
     try {
-      const packs = await loadSearchTextPacks({ resources });
+      const packs = await loadSearchTextPacks({ resources, expectedUpstreamCommit: await currentVersion() });
       return { available: true, articleCount: packs.articles.length, modelCount: packs.models.length, upstreamCommit: packs.upstreamCommit };
     } catch (e) {
       return { available: false, error: e instanceof Error ? e.message : String(e) };

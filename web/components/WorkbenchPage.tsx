@@ -212,8 +212,11 @@ export function WorkbenchPage(props: Props) {
             const client = z3ClientRef.current ??= new Z3WorkerClient();
             if (!z3InitRef.current) {
               setProgress('正在加载 Z3 WASM…');
-              const wasmBase = new URL(`${import.meta.env.BASE_URL || './'}wasm-z3/`.replace(/\/\.\//g, '/'), document.baseURI).href;
-              await client.init(wasmBase);
+              const { webResources } = await import('../versioned-resources.ts');
+              const source = webResources();
+              const glue = await source.readBytes('wasm-z3/z3_bridge.mjs');
+              const binary = await source.readBytes('wasm-z3/z3_bridge.wasm');
+              if (!shouldCancel()) await client.init(glue, binary);
               if (!shouldCancel()) z3InitRef.current = true;
             }
             if (!shouldCancel()) {

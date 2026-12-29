@@ -120,7 +120,7 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     try {
       const tools = await client.listTools();
       const names = tools.tools.map((t) => t.name).sort();
-      assert.deepEqual(names, ['legal_check_gaps', 'legal_get_model_spec', 'legal_list_models', 'legal_run_model', 'legal_search', 'legal_selfcheck']);
+      assert.deepEqual(names, ['legal_check_gaps', 'legal_get_model_spec', 'legal_list_models', 'legal_request_snapshot', 'legal_run_model', 'legal_search', 'legal_selfcheck']);
 
       const mcpSearch = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', scope: 'articles', limit: 3 } });
       assert.notEqual(mcpSearch.isError, true);

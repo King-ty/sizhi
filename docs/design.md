@@ -163,7 +163,7 @@ sizhi/
 
 ### 8.1 MCP（stdio 与 `serve` Streamable HTTP 共用同一工具实现）
 
-固定 6 个只读工具（设计细节见 [`search-and-graph.md`](search-and-graph.md)）：
+常规接口保留 6 个只读工具，另有仅用户明确要求才发起本机确认的 [`legal_request_snapshot`](components-and-snapshots.md)（设计细节见 [`search-and-graph.md`](search-and-graph.md)）：
 
 | 工具 | 作用 | 错误语义 |
 | --- | --- | --- |
@@ -171,7 +171,7 @@ sizhi/
 | `legal_get_model_spec` | 取指定模型完整参数 schema 与四段上游说明原文 | 正常返回 spec |
 | `legal_run_model` | 用给定参数直接跑原版 Lean 模型（WASM） | 模型实算返回；schema/参数解析失败标 `isError` |
 | `legal_selfcheck` | 提交论据包做四关核验 + 消元 | **`rejected` 是正常业务结论，不标 `isError`**；只有请求 schema 非法或运行异常才标 `isError: true` |
-| `legal_search` | 双引擎全文检索（默认 `scan` 原文精确扫描 + 中文条号归一化；可选 `sqlite-fts5` BM25 索引） | 正常（含 0 命中）返回结果；空查询、schema 非法、未安装却请求 `sqlite-fts5` 标 `isError: true` 并附安装指引 |
+| `legal_search` | 双引擎全文检索（初始 `scan` 原文精确扫描 + 中文条号归一化；可选 `sqlite-fts5` BM25 索引） | 正常（含 0 命中）返回结果；空查询、schema 非法、未安装却请求 `sqlite-fts5` 标 `isError: true` 并附安装指引 |
 | `legal_check_gaps` | 基于图关系提示可能遗漏的关联条文与候选模型（`strict` 仅统计 mapped supporting） | 正常判定（含 `strictOk=false`）返回结果不标 `isError`；`modelIds`/`bundle` 为空或超 200 个等参数错误标 `isError: true` |
 
 ### 8.2 CLI 与统一二进制子命令

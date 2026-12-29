@@ -98,6 +98,16 @@ export default function WorkbenchHost({ active: visible, requested, builder }: T
 
   const z3ClientRef = useRef<Z3WorkerClient | null>(null);
   const z3InitRef = useRef<boolean>(false);
+  useEffect(() => {
+    const reset = () => {
+      z3ClientRef.current?.dispose();
+      z3ClientRef.current = null;
+      z3InitRef.current = false;
+    };
+    const invalidate = (event: Event) => { if ((event as CustomEvent).detail.id === 'z3') reset(); };
+    window.addEventListener('sizhi-component', invalidate);
+    return () => { window.removeEventListener('sizhi-component', invalidate); reset(); };
+  }, []);
   const activeBridge: ModelBridge = wasmBridge;
 
   if (!visible) return null;

@@ -26,3 +26,8 @@ dist-exe/
 # Goal temporary planning drafts (local only, never commit)
 docs/plan-*.md
 public/proof/
+# Local review exports and detached receipts
+*.sizhi.zip
+*.sizhi.zip.age
+*.sizhi.zip.sha256
+*.sizhi.zip.age.sha256

@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   verify:
+    outputs:
+      snapshot_origin: ${{ steps.snapshots.outputs.origin }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -144,7 +146,50 @@ jobs:
           EMSDK_ROOT: /tmp/emsdk
       - name: Verify and unit tests (includes native vs WASM parity)
         run: npm run verify
+      - name: Confirm terminal handling and generate four public example snapshots
+        id: snapshots
+        run: |
+          python3 tests/tty/snapshot.py
+          node scripts/verify-snapshot.mjs create "$RUNNER_TEMP/snapshot-fixtures" | tee "$RUNNER_TEMP/fixtures.log"
+          grep -E '^origin=[a-f0-9]{64}$' "$RUNNER_TEMP/fixtures.log" >> "$GITHUB_OUTPUT"
+        shell: bash
+      - name: Share only the four synthetic inputs and their detached checksums
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: snapshot-fixtures
+          path: ${{ runner.temp }}/snapshot-fixtures/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
       - name: Playwright end-to-end tests
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox webkit
           npm run test:e2e
+          SIZHI_SNAPSHOT_BROWSERS=1 npx playwright test --project=firefox --project=webkit snapshot.spec.ts
+
+  replay:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: snapshot-fixtures
+          path: ${{ runner.temp }}/snapshot-fixtures
+      - name: Replay offline without a model directory or native Lean
+        env:
+          SIZHI_OFFLINE: '1'
+          SNAPSHOT_ORIGIN: ${{ needs.verify.outputs.snapshot_origin }}
+        shell: bash
+        run: node scripts/verify-snapshot.mjs check "$RUNNER_TEMP/snapshot-fixtures" "$SNAPSHOT_ORIGIN"

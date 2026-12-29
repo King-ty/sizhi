@@ -30,7 +30,11 @@ run(process.execPath, ['--experimental-strip-types', 'scripts/build-status.mjs',
 run(process.execPath, ['scripts/check-source-privacy.mjs', '--history']);
 run(path.join(BIN, 'tsc'), ['--noEmit']);
 run(path.join(BIN, 'oxlint'), ['--deny-warnings']);
-run(process.execPath, ['--experimental-strip-types', '--no-warnings', '--test', ...unitFiles]);
+// Memory-intensive WASM and password tests may be run on a shared machine.
+const concurrency = process.env.SIZHI_TEST_CONCURRENCY;
+if (concurrency && !/^[1-9]\d*$/.test(concurrency)) throw new Error('SIZHI_TEST_CONCURRENCY 须为正整数。');
+run(process.execPath, ['--experimental-strip-types', '--no-warnings', '--test',
+  ...(concurrency ? ['--test-concurrency=' + concurrency] : []), ...unitFiles]);
 run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/smoke-bridge.mjs']);
 run(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/check-wasm-native.mjs']);
 run('npm', ['run', 'build']);

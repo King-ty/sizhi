@@ -16,24 +16,19 @@ interface Z3BridgeModule {
   _zs_free: (ptr: number) => void;
 }
 
-let wasmBase = '';
 let modulePromise: Promise<Z3BridgeModule> | null = null;
 
-function getModule(): Promise<Z3BridgeModule> {
-  if (!modulePromise) {
-    modulePromise = (async () => {
-      if (!wasmBase) throw new Error('尚未初始化 Z3 WASM 路径');
-      const base = wasmBase.endsWith('/') ? wasmBase : `${wasmBase}/`;
-      const glueUrl = `${base}z3_bridge.mjs`;
-      const factoryMod = (await import(/* @vite-ignore */ glueUrl)) as {
-        default: (opts?: { locateFile?: (file: string, prefix: string) => string }) => Promise<Z3BridgeModule>;
-      };
-      return factoryMod.default({
-        locateFile: (file: string) => `${base}${file}`,
-      });
-    })();
-  }
+function getModule() {
+  if (!modulePromise) throw new Error('尚未初始化 Z3 WASM');
   return modulePromise;
+}
+
+async function initialize(glue: Uint8Array, wasm: Uint8Array): Promise<Z3BridgeModule> {
+  const url = URL.createObjectURL(new Blob([new Uint8Array(glue)], { type: 'text/javascript' }));
+  try {
+    const { default: create } = await import(/* @vite-ignore */ url);
+    return await create({ wasmBinary: wasm, locateFile: (file: string) => file });
+  } finally { URL.revokeObjectURL(url); }
 }
 
 function solveOnce(mod: Z3BridgeModule, req: Z3SolveRequest): Z3SolveResult {
@@ -58,11 +53,10 @@ function solveOnce(mod: Z3BridgeModule, req: Z3SolveRequest): Z3SolveResult {
 }
 
 self.onmessage = async (ev: MessageEvent) => {
-  const msg = ev.data as { id: string; initBase?: string; request?: Z3SolveRequest };
+  const msg = ev.data as { id: string; glue?: Uint8Array; wasm?: Uint8Array; request?: Z3SolveRequest };
   try {
-    if (msg.initBase !== undefined) {
-      wasmBase = msg.initBase;
-      modulePromise = null;
+    if (msg.glue && msg.wasm) {
+      modulePromise = initialize(msg.glue, msg.wasm);
       await getModule();
       self.postMessage({ id: msg.id, initOk: true });
       return;

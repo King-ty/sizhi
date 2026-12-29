@@ -41,3 +41,10 @@
 
 - `@modelcontextprotocol/sdk`（Model Context Protocol 官方 TypeScript SDK）：许可证 **MIT**，仅在本地 CLI/MCP stdio 服务端使用，不打包进浏览器网页产物。
 - `zod`（TypeScript schema 校验库）：许可证 **MIT**，用于 MCP 工具入参校验。具体版本由 `package-lock.json` 锁定。
+
+## 7. 快照压缩、加密与构建依赖
+
+- `fflate` 0.8.4 (MIT) 提供 ZIP 读写，`age-encryption` 0.4.0 (BSD-3-Clause) 提供可选的整包密码加密。
+- `@noble/hashes`、`@noble/curves`、`@noble/ciphers`、`@noble/post-quantum` 与 `@scure/base` 使用 MIT 许可。版本由 `package-lock.json` 锁定。
+- `esbuild` 0.25.12 (MIT) 仅用于构建，包括可移植程序与 Worker。
+- 源码安装后可在 `node_modules/<包名>/LICENSE` 查看对应许可原文。网页和本地发行包在构建时由 `scripts/license-notices.mjs` 把上述运行依赖的许可原文附在本节后。

@@ -120,6 +120,14 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
   4. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。
   5. `legal_check_gaps` `{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`：关系图查漏（提示可能遗漏的关联条文与候选补充模型）。`modelIds` 与 `bundle.claims[].modelId` 合并去重（为空或超 200 个报 `isError: true`）。**默认 `strict: false` 仅返回提示报告，`strictOk` 为 `null`（未作严格判定），不判失败**；`strict: true` 时也只把「作者显式 `supporting`（`model-supporting` 边）且目标已映射到锁定语料法条节点」的未覆盖关联计入 `strictGapCount`，只有 `complete=true` 且 `strictGapCount=0` 才严格通过。出现 `invalidModelIds` 时，`checkedModelIds` 仅列有效模型，查漏未完成，请更正后重查全部模型，法条引用与说明提及即使 strict 也只提示。`strictOk: false` 属正常业务结果（不标 `isError`）。
   6. `legal_selfcheck` 默认调用 `{ request, includeTextDiagnostic: false }`，开关与 `request` 同级。保留 `overall`、全部 `checks[]`、原因和帮助、`keyFacts`（含 `joint`）、`stats`、`reportHash`、`reproducibility` 与 `boundaryNotes`。用户需要完整中文诊断时再传 `includeTextDiagnostic: true`。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；请求非法或执行失败返回 `isError: true`，没有 `overall`。按 `stage`、`resource` 与 `help` 修复后重新提交。已完成的 `completedChecks` 仅供定位，不能作为通过证据。
+### 仅用户明确要求保存这次核验时使用
+
+- 平时完成核验即可。不要自动发起保存、记录案情或留存快照。只要求展示报告、引用或指纹不算授权保存。
+- 已有用户明确要求时，带本次核验原输入和原始指纹调用独立工具 `legal_request_snapshot`，参数为 `{ userRequested: true, request, reportHash }`。它会请求本机确认，不属于上面六个只读工具。没有该工具时，可在用户本机将同一输入送入 `sizhi snapshot request --stdin --user-requested --report-hash <本次报告指纹>`。
+- 范围、保存位置与加密均由用户在本机选择。默认只保存环境和摘要，需另存原输入。不得索要、读取、传递或保存密码。不得替用户选择路径、点击确认或通过其他方式写入。
+- 拒绝、关闭、取消、超时、没有本机确认通道或请求失败时停止，不自动重试。`download_requested` 仅表示用户已请求保存，请用户核对实际下载并单独保管外部摘要。
+- 检索未指定引擎时遵从用户偏好。检查 `engineFallback` 并说明本次使用的实际引擎。显式请求 SQLite 失败时报告诊断，不暗中换用 Scan。
+
 ### 方式二：免装本地 exe，直接用静态站 WASM（CDN 模式，适合可联网的沙箱 Agent）
 
 Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13，Node 22 需加 `--experimental-strip-types`）且能访问静态资源站 URL 时，可以直接拉取公网静态站的 `.wasm` 分包、参数分包与法条语料在沙箱本地计算（静态站只出静态文件，无后端服务器）：
