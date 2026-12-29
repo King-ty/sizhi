@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { checkResources, digestFile } from '../adapters/node-resource-inventory.ts';
 import {
   extensions, filesFor, inventoryPath, profiles, readInventory, type Extension, type Inventory,
 } from '../lib/resources/manifest.ts';
 import type { PackageSummary } from './package-types.ts';
-import { inspectArchiveHeaders } from './portable-archive.mjs';
+import { extractLocalArchive, inspectArchiveHeaders } from './portable-archive.mjs';
 
 export type Package = 'small' | 'standard' | 'full' | Extension;
 export const budgetVersion = 1;
@@ -151,11 +150,7 @@ export async function extractDelivery(summary: PackageSummary, profile: Package,
   }
 
   const target = fs.mkdtempSync(path.join(tmp, profile + '-'));
-  const env: NodeJS.ProcessEnv = { ...process.env, COPYFILE_DISABLE: '1' };
-  delete env.TAR_OPTIONS;
-  execFileSync('tar', ['-xzf', path.basename(archive), '-C', target], {
-    cwd: path.dirname(archive), env, stdio: 'pipe', timeout: 300_000,
-  });
+  extractLocalArchive(archive, target);
   const dir = path.join(target, base);
   for (const [name, size] of files) {
     const item = fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false });

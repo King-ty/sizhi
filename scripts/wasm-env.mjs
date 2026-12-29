@@ -1,10 +1,11 @@
 // Shared Emscripten toolchain resolution and subprocess helpers for WASM build scripts.
 // All machine-specific locations come from environment variables or PATH; none are hardcoded here.
 
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { extractLocalArchive, listLocalArchive } from './portable-archive.mjs';
 
 // Keep __FILE__ and compiler debug locations independent of the builder's username and checkout.
 /** @param {...(string | undefined)} locations */
@@ -183,12 +184,12 @@ export async function fetchRepoFiles(repo, ref, pathsOrPredicate, destDir) {
     try {
       const tgzPath = path.join(tmpDir, 'repo.tar.gz');
       fs.writeFileSync(tgzPath, tgzBuf);
-      const firstLine = execFileSync('tar', ['-tzf', tgzPath], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      const firstLine = listLocalArchive(tgzPath, { maxBuffer: 64 * 1024 * 1024 })
         .split('\n').map((s) => s.trim()).filter(Boolean)[0] || '';
       const rootDir = firstLine.split('/')[0];
       if (!rootDir) throw new Error('压缩包为空');
       const members = pending.map((rel) => `${rootDir}/${rel}`);
-      execFileSync('tar', ['-xzf', tgzPath, '-C', tmpDir, ...members], { stdio: 'pipe', maxBuffer: 16 * 1024 * 1024 });
+      extractLocalArchive(tgzPath, tmpDir, members);
       for (const rel of pending) {
         const src = path.join(tmpDir, rootDir, rel);
         if (!fs.existsSync(src)) throw new Error(`压缩包缺少预期文件：${rel}`);

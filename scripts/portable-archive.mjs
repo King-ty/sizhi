@@ -80,20 +80,75 @@ export async function inspectArchiveHeaders(filename, maximumBytes = Number.MAX_
   } finally { input.destroy(); gzip.destroy(); }
 }
 
+function archiveEnv() {
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...process.env, COPYFILE_DISABLE: '1' };
+  delete env.TAR_OPTIONS;
+  return env;
+}
+
+// GNU tar can interpret a Windows drive letter as a remote host. Open the
+// input file in Node and let tar read stdin in its own working directory.
+/**
+ * @param {string} file
+ * @param {string[]} args
+ * @param {{cwd?: string, maxBuffer?: number}} [options]
+ */
+function readLocalTar(file, args, { cwd, maxBuffer = 16 * 1024 * 1024 } = {}) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    return execFileSync('tar', args, {
+      cwd, env: archiveEnv(), timeout: 300_000, maxBuffer, encoding: 'utf8',
+      stdio: [fd, 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    throw Object.assign(new Error('无法处理本地归档，请检查 tar、gzip 和归档内容。'), { code });
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
+ * @param {string} file
+ * @param {{verbose?: boolean, maxBuffer?: number}} [options]
+ */
+export function listLocalArchive(file, { verbose, maxBuffer } = {}) {
+  return readLocalTar(file, [verbose ? '-tvzf' : '-tzf', '-'], { maxBuffer });
+}
+
+/**
+ * @param {string} file
+ * @param {string} target
+ * @param {string[]} [members]
+ */
+export function extractLocalArchive(file, target, members = []) {
+  readLocalTar(file, ['-xzf', '-', '--', ...members], { cwd: target });
+}
+
+/**
+ * @param {string} file
+ * @param {string} source
+ * @param {string[]} names
+ */
+export function writeLocalArchive(file, source, names) {
+  const version = execFileSync('tar', ['--version'], { env: archiveEnv(), encoding: 'utf8' });
+  const owner = /bsdtar|libarchive/i.test(version) ? ['--uid', '0', '--gid', '0'] : ['--owner=0', '--group=0'];
+  // bsdtar pads stdout to a tape block, which Web DecompressionStream rejects.
+  // Use a local name in the output directory, even for paths on another drive.
+  execFileSync('tar', ['--format=ustar', '--numeric-owner', ...owner, '-czf', './' + path.basename(file),
+    '-C', path.resolve(source).split(path.sep).join('/'), '--', ...names], {
+    cwd: path.dirname(path.resolve(file)), env: archiveEnv(), stdio: 'pipe', timeout: 300_000,
+  });
+}
+
 /**
  * @param {string} file
  * @param {string} source
  * @param {string[]} names
  */
 export async function portableArchive(file, source, names) {
-  const version = execFileSync('tar', ['--version'], { encoding: 'utf8' });
-  const owner = /bsdtar|libarchive/i.test(version) ? ['--uid', '0', '--gid', '0'] : ['--owner=0', '--group=0'];
-  /** @type {NodeJS.ProcessEnv} */
-  const env = { ...process.env, COPYFILE_DISABLE: '1' };
-  delete env.TAR_OPTIONS;
-  execFileSync('tar', ['--format=ustar', '--numeric-owner', ...owner, '-czf', path.basename(file),
-    '-C', path.resolve(source), '--', ...names], {
-    cwd: path.dirname(path.resolve(file)), env, stdio: 'pipe', timeout: 300_000,
-  });
+  writeLocalArchive(file, source, names);
   await inspectArchiveHeaders(file);
 }

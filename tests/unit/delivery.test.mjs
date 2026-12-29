@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +11,8 @@ import { readyService, stopService } from '../../scripts/verify-runtime.mjs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { anchors, filesFor, inventoryPath, profiles } from '../../lib/resources/manifest.ts';
 import { budgets, checkContents, checkSize, DeliveryError, deliveryDiagnostic, targets } from '../../scripts/delivery.ts';
-import { inspectArchiveHeaders, portableArchive } from '../../scripts/portable-archive.mjs';
+import { extractLocalArchive, inspectArchiveHeaders, listLocalArchive, portableArchive } from '../../scripts/portable-archive.mjs';
+import { fetchArtifacts, sha256File } from '../../scripts/fetch-artifacts.mjs';
 
 // Minimal metadata for checking archive policy. No test substitutes a model execution.
 const inventory = { files: Object.fromEntries(Object.entries(anchors)
@@ -65,6 +68,65 @@ test('体积按原始字节判定，压缩包、展开文件和单 JSON 各有�
     const key = profile === 'small' ? 'runtime-index.json' : [...map.keys()].find(k => k.endsWith(inventoryPath));
     check(profile, map.set(key, 8 * unit));
     assert.throws(() => check(profile, map.set(key, 8 * unit + 1)), violation(profile, 'size'));
+  }
+});
+
+test('读取归档通过文件句柄，写入使用本地文件名，盘符不作远端主机', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), '归档 测试-'));
+  const archive = path.join(dir, '输入 文件.tar.gz');
+  const destDir = path.join(dir, '安装 目标');
+  const calls = [];
+  const exec = childProcess.execFileSync;
+  // Observe the real tar calls even on POSIX, where drive-letter parsing does not normally occur.
+  const observer = t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    if (file === 'tar' && !args.includes('--version')) {
+      const flag = args.find(arg => /^-[ctxv]+zf$/.test(arg));
+      const name = args[args.indexOf(flag) + 1];
+      const writing = flag === '-czf';
+      const local = writing ? name === './' + path.basename(archive) : name === '-' && Number.isInteger(options.stdio[0]);
+      calls.push([flag, local]);
+    }
+    return exec(file, args, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    fs.mkdirSync(path.join(dir, 'model-data'));
+    fs.writeFileSync(path.join(dir, 'model-data', 'models-index.json'), '{"upstreamCommit":"wrong"}');
+    await portableArchive(archive, dir, ['model-data']);
+    await assert.rejects(fetchArtifacts({ archive, destDir, sha256: sha256File(archive) }), /上游提交不一致/);
+    assert.equal(fs.existsSync(destDir), false);
+    assert.deepEqual(calls, ['-czf', '-tzf', '-tvzf', '-xzf'].map(flag => [flag, true]));
+  } finally {
+    observer.mock.restore();
+    syncBuiltinESMExports();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('按名展开仅保留所选文件的原始字节，归档损坏时不回显本机路径', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tar-local-'));
+  try {
+    const archive = path.join(root, 'files.tar.gz');
+    const target = path.join(root, 'target');
+    fs.mkdirSync(target);
+    const payload = Buffer.from([0, 255, 13, 10, 26, 10, 0]);
+    fs.writeFileSync(path.join(root, 'input'), payload);
+    fs.writeFileSync(path.join(root, 'other'), 'other');
+    await portableArchive(archive, root, ['input', 'other']);
+    // bsdtar can pad stdout after the gzip footer. Web imports reject trailing bytes.
+    const bytes = fs.readFileSync(archive);
+    const decoded = gunzipSync(bytes, { info: true });
+    assert.equal(decoded.engine.bytesWritten, bytes.length);
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    assert.deepEqual(Buffer.from(await new Response(stream).arrayBuffer()), decoded.buffer);
+    extractLocalArchive(archive, target, ['input']);
+    assert.deepEqual(fs.readdirSync(target), ['input']);
+    assert.deepEqual(fs.readFileSync(path.join(target, 'input')), payload);
+    fs.writeFileSync(archive, 'invalid');
+    assert.throws(() => listLocalArchive(archive), error =>
+      error.message.includes('无法处理本地归档') && !error.message.includes(root));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import sqlite3Init from '@sqlite.org/sqlite-wasm';
+import { writeLocalArchive } from './portable-archive.mjs';
 import { canonicalEdition } from '../lib/bridge/catalog-editions.ts';
 import { normalizeSearchText } from '../lib/search/normalize.ts';
 import { bigramTokens } from '../lib/search/bigram.ts';
@@ -249,7 +249,7 @@ export function createSqliteSearchOfflineTarball({ publicDir, outTarPath }) {
     }
     fs.writeFileSync(path.join(tmp, 'SHA256SUMS'), sums.join('\n') + '\n', 'utf8');
     fs.mkdirSync(path.dirname(outTarPath), { recursive: true });
-    execFileSync('tar', ['-czf', outTarPath, '-C', tmp, ...fs.readdirSync(tmp).sort()], { stdio: 'pipe' });
+    writeLocalArchive(outTarPath, tmp, fs.readdirSync(tmp).sort());
     const tarBuf = fs.readFileSync(outTarPath);
     return { path: outTarPath, bytes: tarBuf.length, sha256: sha256HexOfBytes(tarBuf) };
   } finally {

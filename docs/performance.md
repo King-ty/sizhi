@@ -76,4 +76,6 @@ npm run perf:compare -- --baseline ../A --fixed ../B --candidate ../C --out .cac
 
 `npm run verify:exe -- --profile standard` 可单独复验上次标准版。小首包用 `small`，完整包用 `full`。仅指定扩展名时只核对该归档，导入、执行和卸载由不带 `--profile` 的全套检查覆盖。`npm run perf:release -- --packages-dir release-dist/accepted` 只向新目录交付已实跑的归档和对应 SHA-256。第二次构建附带的小首包会丢弃，防止覆盖之前验证的文件。
 
+列出和解压本地归档时，Node 打开文件并将文件句柄传给 `tar`，解压位置由工作目录指定。打包时在目标目录用相对文件名写入。这既避免 Windows 上的 GNU tar 把盘符解析为远程主机，也避免 macOS 的 bsdtar 在压缩流末尾补零，导致浏览器拒绝导入。导入仍需先核对 SHA-256 和归档成员。
+
 PR 的 CI 在 Linux 生成并回读经隐私检查的运行资源及四份虚构样例，留存一天供三种系统使用。先在没有本地模型目录的检出中复算，再校验传入的运行资源，以原生架构构建和验收六个归档。单文件程序不在 PR 流程上传。手动构建从发行锁取资源，锁定包缺少声明能力时停止。只有发布方另行批准的发行流程可以修改下载锁、发布或部署。

@@ -1,4 +1,4 @@
-# 司直 sizhi Windows 本地安装脚本（无需用户预装 Node）
+﻿# 司直 sizhi Windows 本地安装脚本（无需用户预装 Node）
 # 用法：powershell -ExecutionPolicy Bypass -File .\install.ps1 [-SetupAgent]
 param(
   [string]$Prefix = "$env:LOCALAPPDATA\sizhi",
