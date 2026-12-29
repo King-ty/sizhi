@@ -1,6 +1,7 @@
 // Public remote client entry for Agents that do NOT want to install the sizhi binary:
 // loads runtime resources directly from a static site URL (public Pages or any static mirror) via WASM.
 
+import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createNodeRemoteClient, type NodeRemoteClientOptions } from '../adapters/node-remote-client.ts';
@@ -62,7 +63,7 @@ export async function runRemoteCli(argv = process.argv.slice(2), opts: RemoteCli
   const out = opts.stdout || process.stdout;
   if (flags.help || pos.length === 0) { out.write(HELP); return 0; }
 
-  const client = await createSizhiRemoteClient({
+  const openClient = () => createSizhiRemoteClient({
     baseUrl: flags.baseUrl,
     cacheDir: flags.cacheDir,
     offline: flags.offline,
@@ -71,20 +72,23 @@ export async function runRemoteCli(argv = process.argv.slice(2), opts: RemoteCli
 
   const cmd = pos[0];
   if (cmd === 'list') {
+    const client = await openClient();
     const list = await client.listModels({ text: pos.slice(1).join(' ') || undefined, limit: 200 });
     out.write(JSON.stringify(list) + '\n');
     return 0;
   }
   if (cmd === 'spec') {
     if (!pos[1]) throw new Error('spec 需要 <modelId>');
+    const client = await openClient();
     const spec = await client.getModelSpec(pos[1]);
     out.write(JSON.stringify(spec) + '\n');
     return 0;
   }
   if (cmd === 'run') {
     if (!pos[1] || pos[2] === undefined) throw new Error('run 需要 <modelId> <argsJson数组>');
-    const args = JSON.parse(pos[2]);
+    const args = parseExactJson(pos[2]);
     if (!Array.isArray(args)) throw new Error('run 第二个参数须为 JSON 数组');
+    const client = await openClient();
     const r = await client.run(pos[1], args);
     out.write(JSON.stringify(r) + '\n');
     return r.status === 'ok' ? 0 : 1;
@@ -92,7 +96,8 @@ export async function runRemoteCli(argv = process.argv.slice(2), opts: RemoteCli
   if (cmd === 'selfcheck') {
     const raw = pos[1] && pos[1] !== '--stdin' ? fs.readFileSync(path.resolve(pos[1]), 'utf8') : await readStdin(opts.stdin || process.stdin);
     let parsed;
-    try { parsed = JSON.parse(raw); } catch (e) { throw new Error(`自证输入不是合法 JSON：${e instanceof Error ? e.message : String(e)}`); }
+    try { parsed = parseExactJson(raw); } catch (e) { throw new Error(`自证输入不是合法 JSON：${e instanceof Error ? e.message : String(e)}`); }
+    const client = await openClient();
     const rep = await client.selfCheck(parsed);
     out.write(JSON.stringify(rep) + '\n');
     return rep.overall === 'rejected' ? 1 : 0;

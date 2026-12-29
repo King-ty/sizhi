@@ -1,3 +1,4 @@
+import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import type { BridgeOptions } from './contracts.ts';
 import type { ProofRequest } from '../lib/proof/compile.ts';
 import type { RunOptions } from '../lib/proof/run.ts';
@@ -47,8 +48,7 @@ export async function runProofCli(args: string[], bridgeOpts: BridgeOptions) {
   let previous;
   let request: ProofRequest | undefined;
   if (replay) {
-    try { previous = JSON.parse(await read(replay)); }
-    catch { throw new Error('请提供有效的证明报告 JSON。'); }
+    previous = parseExactJson(await read(replay), '请提供有效的证明报告 JSON。');
   } else {
     if (!input) throw new Error(usage);
     const snapshot = await readWorkspace(input);

@@ -1,3 +1,4 @@
+import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { useBuilderExecution, useBuilderSpecs, usePendingInputs } from '../useBuilderExecution.ts';
 import { useBuilderGraph, type BuilderSession } from '../useBuilderGraph.ts';
 import { GraphStorage } from './GraphStorage.tsx';
@@ -362,7 +363,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
                             <div className="small muted">参数 {idx + 1}（{ps.typeLabel}）</div>
                             <ParamValueInput
                               spec={ps}
-                              onDraftError={error => mark(n.id, String(idx), error)}
+                              onDraftError={(error, field) => mark(n.id, field, error)}
                               value={n.args[idx] !== undefined ? n.args[idx] : defaultArgForParam(ps)}
                               onChange={next => update({ ...n, args: spec.params.map((p, j) =>
                                 j === idx ? next : n.args[j] !== undefined ? n.args[j] : defaultArgForParam(p)) })}
@@ -499,7 +500,7 @@ export function LogicBuilderPage({ bridge, logicEval, session }: Props) {
                   setImportOkMsg('');
                   let parsed: unknown;
                   try {
-                    parsed = JSON.parse(importText);
+                    parsed = parseExactJson(importText);
                   } catch (e) {
                     setImportError(`画布 JSON 解析失败：${e instanceof Error ? e.message : String(e)}`);
                     return;
@@ -537,7 +538,7 @@ function ArgsJsonTextarea({ nodeId, args, onApply, onDraftError }: { onDraftErro
         data-testid={`builder-args-json-${nodeId}`}
         onChange={(e) => {
           try {
-            const v = JSON.parse(e.target.value) as unknown;
+            const v = parseExactJson(e.target.value);
             if (!Array.isArray(v)) { onDraftError(true); setErr('须为 JSON 数组'); return; }
             onDraftError(false);
             setErr('');

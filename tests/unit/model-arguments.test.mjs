@@ -93,7 +93,12 @@ test('CLI、HTTP、MCP 共享具名入口与模型输出，重复原始字段不
     assert.deepEqual(await response.json(), expected);
     const bad = await call(`{"modelId":"${modelId}","args":{"value":3,"value":35,"flag":"negated"}}`);
     assert.equal(bad.status, 400);
-    assert.match((await bad.json()).error, /重复/);
+    assert.match((await bad.json()).error, /\$\.args\.value 重复/);
+    const mcpBad = await fetch(server.url + '/mcp', {
+      method: 'POST', headers, body: '{"jsonrpc":"2.0","params":{"arguments":{"args":[{"value":1,"value":1}]}}}',
+    });
+    assert.equal(mcpBad.status, 400);
+    assert.match((await mcpBad.json()).error.message, /\$\.params\.arguments\.args\[0\]\.value 重复/);
     await client.connect(new StreamableHTTPClientTransport(new URL(server.url + '/mcp'), { requestInit: { headers } }));
     const mcp = await client.callTool({ name: 'legal_run_model', arguments: { modelId, args: named } });
     assert.deepEqual(JSON.parse(mcp.content[0].text).run, expected);
@@ -104,4 +109,47 @@ test('CLI、HTTP、MCP 共享具名入口与模型输出，重复原始字段不
     const wrong = await client.callTool({ name: 'legal_run_model', arguments: { modelId, args: { ...named, p1: true } } });
     assert.equal(wrong.isError, true);
   } finally { await client.close(); await server.close(); }
+});
+
+test('原始 JSON 逐对象查重，按解码后的键名和嵌套数组位置定位', () => {
+  for (const raw of [
+    '{"value":"unknown","value":"workday"}',
+    '{"value":"workday","value":"unknown"}',
+    '{"value":1,"value":1}',
+    '{"value":1,"\\u0076alue":1}',
+  ]) {
+    const nested = '{"claims":[{"value":2},{"args":[[],{"a.b":' + raw + '}]}]}';
+    assert.throws(() => parseExactJson(nested), /\$\.claims\[1\]\.args\[1\]\["a\.b"\]\.value 重复赋值，请只保留一个值/);
+  }
+  assert.throws(() => parseExactJson('{"🚀":1,"\\ud83d\\ude80":2}'), /重复赋值/);
+  assert.throws(() => parseExactJson('{"__proto__":1,"__proto__":2}'), /重复赋值/);
+  const ok = '[{"value":1,"text":"[{},]"},{"value":1,"inner":{"value":2}}]';
+  assert.deepEqual(parseExactJson(ok), JSON.parse(ok));
+});
+
+test('MCP 标准输入按行检查跨块 UTF-8，重复键不能改变下一条请求', async () => {
+  const { strictStdioInput } = await import('../../cli/stdio-input.ts');
+  const errors = [];
+  const stream = strictStdioInput(message => errors.push(message));
+  const invalid = '{"params":{"arguments":{"数值":1,"数值":2}}}\r\n';
+  const valid = '{"params":{"arguments":{"数值":3}}}\n';
+  const raw = Buffer.from(invalid + valid + valid);
+  const start = raw.indexOf('数值') + 1;
+  stream.write(raw.subarray(0, start));
+  stream.end(raw.subarray(start));
+  const chunks = [];
+  for await (const part of stream) chunks.push(part);
+  assert.equal(Buffer.concat(chunks).toString(), valid + valid);
+  assert.deepEqual(errors, ['JSON 字段 $.params.arguments["数值"] 重复赋值，请只保留一个值。']);
+});
+
+test('对撞备份、原始参数和远程 CLI 共享重复键诊断，读原文时拒绝', async () => {
+  const { parseBackupJson } = await import('../../lib/collide/workspace.ts');
+  const { parseRawParamInput } = await import('../../lib/bridge/param-defaults.ts');
+  const { runRemoteCli } = await import('../../client/index.ts');
+  const raw = '[{"value":1,"value":2}]';
+  const duplicate = /\$\[0\]\.value 重复赋值/;
+  assert.throws(() => parseBackupJson(raw), duplicate);
+  assert.throws(() => parseRawParamInput(raw, { kind: 'fn-expr', index: 0 }), duplicate);
+  await assert.rejects(runRemoteCli(['--offline', '--memory', 'run', modelId, raw]), duplicate);
 });

@@ -187,8 +187,9 @@ export async function startSizhiServe(opts: ServeOptions = {}) {
         let parsedBody;
         if (method === 'POST') {
           const raw = await readRawBody(req);
-          try { parsedBody = raw ? parseExactJson(raw) : undefined; } catch {
-            sendJson(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'JSON 解析失败' }, id: null });
+          try { parsedBody = raw ? parseExactJson(raw) : undefined; } catch (err) {
+            const message = err instanceof ModelInputError ? err.message : 'JSON 解析失败';
+            sendJson(res, 400, { jsonrpc: '2.0', error: { code: -32700, message }, id: null });
             return;
           }
         }

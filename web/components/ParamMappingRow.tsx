@@ -1,3 +1,4 @@
+import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { useEffect, useState } from 'react';
 import type { ParamSpec } from '../../lib/bridge/types.ts';
 import type { JsonValue } from '../../lib/bridge/types.ts';
@@ -45,7 +46,7 @@ export function ParamMappingRow({ param, pending, binding, draftVars, onChange }
     try {
       if (param.kind === 'enum') {
         const t = text.trim();
-        onChange({ ...binding, constValue: t.startsWith('"') ? JSON.parse(t) : t });
+        onChange({ ...binding, constValue: t.startsWith('"') ? parseExactJson(t) as string : t });
         return;
       }
       if (param.kind === 'tri') {
@@ -71,7 +72,7 @@ export function ParamMappingRow({ param, pending, binding, draftVars, onChange }
         onChange({ ...binding, constValue: n });
         return;
       }
-      const parsed: JsonValue = JSON.parse(text);
+      const parsed = parseExactJson(text) as JsonValue;
       onChange({ ...binding, constValue: parsed });
     } catch (e) {
       onChange({ ...binding, constValue: undefined });

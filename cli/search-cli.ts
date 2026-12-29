@@ -1,3 +1,4 @@
+import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 // CLI subcommands: sizhi search, sizhi gaps, sizhi search-engine (install/status/remove).
 // Exit codes: search 0 ok (incl. 0 hits) / 2 error; gaps non-strict 0 / strict 0 pass, 1 strictOk=false / 2 error;
 // search-engine install|remove non-interactive without --yes exit 1 (zero writes), dry-run 0.
@@ -265,18 +266,17 @@ export async function runGapsCli(argv: string[] = [], io: CliIO = {}) {
 
     if (flags.bundle) {
       let parsed;
-      try { parsed = JSON.parse(fs.readFileSync(flags.bundle, 'utf8')); } catch (e) { throw new Error(`读取或解析论据包文件失败（--bundle ${flags.bundle}）：${e instanceof Error ? e.message : String(e)}`); }
-      const { bundle } = parseInput(gapsSchema, { bundle: parsed?.request ?? parsed });
+      try { parsed = parseExactJson(fs.readFileSync(flags.bundle, 'utf8')); } catch (e) { throw new Error(`读取或解析论据包文件失败（--bundle ${flags.bundle}）：${e instanceof Error ? e.message : String(e)}`); }
+      const { bundle } = parseInput(gapsSchema, { bundle: parsed && typeof parsed === 'object' && 'request' in parsed ? parsed.request : parsed });
       if (!bundle) throw new Error('论据包文件中缺少 bundle');
       for (const c of bundle.claims) ids.add(c.modelId);
     }
     if (flags.stdin) {
       const raw = (await readStdinAll(io.inStream || process.stdin)).trim();
       if (raw) {
-        let parsed;
-        try { parsed = JSON.parse(raw); } catch { throw new Error('--stdin 输入不是合法 JSON'); }
+        const parsed = parseExactJson(raw, '--stdin 输入不是合法 JSON');
         const data = Array.isArray(parsed) ? { modelIds: parsed }
-          : parsed?.claims ? { bundle: parsed } : parsed;
+          : parsed && typeof parsed === 'object' && 'claims' in parsed ? { bundle: parsed } : parsed;
         const { modelIds, bundle } = parseInput(gapsSchema.pick({ modelIds: true, bundle: true }), data);
         for (const id of modelIds ?? []) ids.add(id);
         for (const c of bundle?.claims ?? []) ids.add(c.modelId);
