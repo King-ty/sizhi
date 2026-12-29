@@ -3,9 +3,9 @@ import { describeDownload, type DownloadRequest } from '../lib/resources/network
 const prompts = new Map<string, Promise<boolean>>();
 
 /** Only a same-origin local host can request a one-file grant. A grant is never stored. */
-async function resource(input: string, sqlite: boolean) {
+async function resource(input: string, extension?: 'sqlite' | 'proof' | 'z3') {
   const headers = new Headers();
-  if (sqlite) headers.set('X-Sizhi-Selected-Extension', 'sqlite');
+  if (extension) headers.set('X-Sizhi-Selected-Extension', extension);
   const send = () => fetch(input, { headers, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-cache', redirect: 'error' });
   let response = await send();
   const attempted = new Set<string>();
@@ -29,5 +29,6 @@ async function resource(input: string, sqlite: boolean) {
   return response;
 }
 
-export const resourceFetch = (input: string) => resource(input, false);
-export const sqliteResourceFetch = (input: string) => resource(input, true);
+export const resourceFetch = (input: string) => resource(input);
+export const sqliteResourceFetch = (input: string) => resource(input, 'sqlite');
+export const extensionFetch = resource;

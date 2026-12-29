@@ -5,7 +5,7 @@ import { updateUsed, planUpdates, usageOf, validUsage, type ResourceUse } from '
 import { sha256Hex } from '../lib/selfcheck/sha256.ts';
 import application from '../package.json';
 import upstream from '../config/upstream.json';
-import { resourceFetch, sqliteResourceFetch } from './resource-access.ts';
+import { resourceFetch, extensionFetch } from './resource-access.ts';
 
 export const dataCacheName = 'sizhi-content-v2';
 const ledgerPrefix = 'sizhi.resource.v2.';
@@ -83,8 +83,10 @@ export class WebCatalog implements ResourceSource {
       if (await matches(bytes, file, target)) return { bytes, reused: true };
       await storage?.delete(key).catch(() => false);
     }
-    const fetchFile = target.files[file].component === 'sqlite' ? sqliteResourceFetch : resourceFetch;
-    const res = await fetchFile(new URL(file, this.base).href);
+    const component = target.files[file].component;
+    const url = new URL(file, this.base).href;
+    const res = component === 'sqlite' || component === 'proof' || component === 'z3'
+      ? await extensionFetch(url, component) : await resourceFetch(url);
     if (!res.ok) throw new Error(`读取 ${file} 失败，HTTP ${res.status}。`);
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (!await matches(bytes, file, target)) throw new Error(`资源 SHA-256 校验失败 ${file}`);

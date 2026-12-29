@@ -149,7 +149,8 @@ export async function startSizhiServe(opts = {}) {
 
   const server = http.createServer((req, res) => {
     const grant = req.headers['x-sizhi-resource-grant'];
-    const extensions = req.headers['x-sizhi-selected-extension'] === 'sqlite' ? ['sqlite'] : [];
+    const selected = req.headers['x-sizhi-selected-extension'];
+    const extensions = ['sqlite', 'proof', 'z3'].includes(selected) ? [selected] : [];
     return withAccess({ grant, extensions }, () => handleRequest(req, res));
   });
   const handleRequest = async (req, res) => {

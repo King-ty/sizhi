@@ -138,6 +138,10 @@ jobs:
         with:
           path: .cache/wasm-build
           key: wasm-objs-${{ runner.os }}-${{ hashFiles('lean-toolchain', 'bridge/lean/*.lean', 'bridge/wasm/*', 'scripts/build-wasm.mjs', 'config/upstream.json') }}-${{ github.run_id }}
+      - name: Build and replay proof component against locked models
+        run: npm run build:proof && npm run verify:proof
+        env:
+          EMSDK_ROOT: /tmp/emsdk
       - name: Verify and unit tests (includes native vs WASM parity)
         run: npm run verify
       - name: Playwright end-to-end tests

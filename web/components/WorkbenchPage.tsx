@@ -1,3 +1,4 @@
+import { ProofControls, type ProofSettings } from './ProofControls.tsx';
 import { runTargetSet } from '../../lib/collide/multi.ts';
 import { multiHeadline, multiReport, renderMultiReport } from '../../lib/collide/multi-report.ts';
 import type { TargetSet } from '../../lib/collide/target-set.ts';
@@ -146,11 +147,11 @@ export function WorkbenchPage(props: Props) {
     setProgress('正在停止，整理已运行的结果…');
   };
 
-  const runCheck = async () => {
+  const runCheck = async (proof?: ProofSettings) => {
     const current = beginRun();
     setSummary(null);
     onReport(null, '');
-    if (issue || (!multi && (!mapping || !spec))) {
+    if (!proof?.replay && (issue || (!multi && (!mapping || !spec)))) {
       setRunError(issue || '请先选择模型并完成映射');
       return;
     }
@@ -164,6 +165,33 @@ export function WorkbenchPage(props: Props) {
     setProgressRatio(null);
     const z3Used = runMode === 'z3';
     try {
+      if (proof) {
+        const [{ runProof, replayProof }, { renderProof, proofHeadline }, { webProofHost }, { webResources }] = await Promise.all([
+          import('../../lib/proof/run.ts'), import('../../lib/proof/report.ts'), import('../proof-host.ts'), import('../versioned-resources.ts'),
+        ]);
+        if (!current()) return;
+        const options = {
+          bridge, logicEval: props.logicEval, host: webProofHost(webResources()), signal: controller.signal,
+          yieldControl, z3: proof.z3, limit: proof.limit, timeoutMs: proof.timeoutMs,
+          progress: (s: string) => { if (!shouldCancel()) setProgress(s); },
+          article: (model: ModelSpec, commit: string) => articleForReport(model, commit, controller.signal),
+        };
+        let saved;
+        if (proof.replay) {
+          try { saved = JSON.parse(await proof.replay.text()); }
+          catch { throw new Error('请提供有效的司直证明报告 JSON。'); }
+          if (!current()) return;
+        }
+        const result = proof.replay ? await replayProof(saved, options) : await runProof({
+          rule: draft, targets: multi ?? {
+            version: 1, mode: 'single', models: [{ id: 'm1', mapping: mapping!, target: props.target! }],
+          }, mode: conflictMode, knownNat: proof.knownNat, lean: proof.lean,
+        }, options);
+        if (!current()) return;
+        setProgress(proofHeadline(result));
+        onReport(result, renderProof(result));
+        return;
+      }
       const upstreamCommit = await bridge.getUpstreamCommit?.().catch(() => 'unknown') ?? 'unknown';
       if (!current()) return;
       const article = spec && !multi ? articleForReport(spec, upstreamCommit, controller.signal) : null;
@@ -411,17 +439,23 @@ export function WorkbenchPage(props: Props) {
             <div data-testid="rule-preview">{ruleToZhLines(draft).map((line, i) => <p className="small" key={i}>{line}</p>)}</div>
           </details>
 
-          <h2>4. 运行对撞</h2>
+          <h2>4. 检查草案</h2>
+          <div className="toolbar">
+            <label htmlFor="compare-proof">冲突口径</label>
+            <select id="compare-proof" data-testid="conflict-mode" value={conflictMode} onChange={e => setConflictMode(e.target.value as ConflictMode)}>
+              {Object.entries(conflictLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+            </select>
+          </div>
+          <ProofControls key={"proof-" + props.draftId} rule={draft} running={running} disabled={!!issue} run={runCheck}
+            invalidate={() => { onReport(null, ''); setSummary(null); setProgress('尚未运行'); setRunError(''); }} />
+          <h3>普通对撞</h3>
+          <p className="small">只比较选定场景的实算结果。没有发现冲突不能替代证明。</p>
           <div className="toolbar wrap">
             <label>模式：</label>
             <select data-testid="run-mode" value={runMode} onChange={(e) => setRunMode(e.target.value as typeof runMode)}>
               <option value="exhaustive">三值全穷举（全域精确）</option>
               <option value="sample">边界样本对撞</option>
               <option value="z3">Z3 帮出题 + 模型直调</option>
-            </select>
-            <label>冲突口径：</label>
-            <select data-testid="conflict-mode" value={conflictMode} onChange={(e) => setConflictMode(e.target.value as ConflictMode)}>
-              {Object.entries(conflictLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
             </select>
             {runMode === 'z3' && (
               <>
@@ -435,8 +469,8 @@ export function WorkbenchPage(props: Props) {
             )}
           </div>
           <div className="toolbar">
-            <button type="button" className="btn-primary" data-testid="run-check-btn" disabled={running || !!issue} onClick={runCheck}>
-              {running ? '运行中…' : '开始检查'}
+            <button type="button" className="btn" data-testid="run-check-btn" disabled={running || !!issue} onClick={() => runCheck()}>
+              {running ? '运行中…' : '运行普通对撞'}
             </button>
             <button type="button" className="btn" data-testid="cancel-check-btn" disabled={!running} onClick={cancelCheck}>取消</button>
           </div>
@@ -519,10 +553,11 @@ export function WorkbenchPage(props: Props) {
         <h2>草稿备份与恢复</h2>
         <p className="muted small">本机自动保存状态见工作区。备份包含当前草案、目标与映射，JSON 未加密。导入备份或多模型报告时另建一份，只恢复输入，结论需重新运行。</p>
         <div className="toolbar">
-          <button type="button" className="btn" data-testid="export-backup-btn" onClick={() => downloadTextFile('rule-sandbox-backup.json', backupJsonText, 'application/json')}>下载备份 JSON</button>
+          <button type="button" className="btn" data-testid="export-backup-btn" disabled={!!switchingTo} onClick={() => downloadTextFile('rule-sandbox-backup.json', backupJsonText, 'application/json')}>下载备份 JSON</button>
         </div>
         <label className="block-label">当前备份 JSON（实时）</label>
-        <textarea className="code-area" rows={4} readOnly data-testid="backup-json-text" value={backupJsonText} />
+        <textarea className="code-area" rows={4} readOnly data-testid="backup-json-text"
+          data-model={switchingTo ? '' : selectedModelId} aria-busy={!!switchingTo} value={switchingTo ? '' : backupJsonText} />
         <label className="block-label">粘贴备份 JSON 以恢复</label>
         <textarea className="code-area" rows={4} data-testid="import-json-text" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder='粘贴带 "format": "rule-sandbox" 标识的备份 JSON…' />
         <div className="toolbar">

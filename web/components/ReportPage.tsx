@@ -1,3 +1,5 @@
+import { ProofResult } from './ProofResult.tsx';
+import type { ProofReport } from '../../lib/proof/run.ts';
 import { MultiReportPanel } from './MultiReportPanel.tsx';
 import type { MultiReport } from '../../lib/collide/multi-report.ts';
 import { articleOrigin } from '../../lib/collide/report-sources.ts';
@@ -5,7 +7,7 @@ import { triToZh } from '../../lib/ir/print.ts';
 import { relationLabels } from '../../lib/collide/engine.ts';
 import { comparisonLine, countLine, type CollisionReport } from '../../lib/collide/report.ts';
 
-export type WorkbenchReport = CollisionReport | MultiReport;
+export type WorkbenchReport = CollisionReport | MultiReport | ProofReport;
 
 interface Props {
   report: WorkbenchReport | null;
@@ -40,6 +42,12 @@ export function ReportPage({ report, markdown }: Props) {
         <p className="muted" data-testid="no-report">还没有生成报告。请先到「对撞工作台」运行一次检查。</p>
       </section>
     );
+  }
+  if (report.format === 'sizhi-proof-report') {
+    return <section className="panel collision-report" data-testid="report-page">
+      <ProofResult report={report} />
+      <Downloads title={report.effectiveRule.title} markdown={markdown} jsonText={JSON.stringify(report)} />
+    </section>;
   }
   if (report.format === 'rule-sandbox-multi-report') {
     return <section className="panel collision-report" data-testid="report-page">

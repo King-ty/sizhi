@@ -5,4 +5,5 @@ export async function chooseTarget(page: Page, id: string) {
   const select = page.getByTestId('workbench-model-select');
   await select.selectOption(id);
   await expect(select).toHaveValue(id);
+  await expect(page.getByTestId('backup-json-text')).toHaveAttribute('data-model', id);
 }

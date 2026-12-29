@@ -546,3 +546,11 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
   .multi-formula { max-height: none; overflow: visible; }
   .multi-scene { break-inside: avoid; }
 }
+
+.proof-controls { border-block: 1px solid var(--line); padding: 0 0 14px; }
+.proof-controls details { margin: 12px 0; }
+.proof-controls summary { cursor: pointer; }
+.proof-controls input[type=number] { width: 92px; }
+.proof-controls .toolbar > * { min-width: 0; max-width: 100%; }
+.proof-result, .proof-controls { overflow-wrap: anywhere; min-width: 0; }
+.proof-result p { margin-block: 6px; }
