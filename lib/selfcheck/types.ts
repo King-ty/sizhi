@@ -40,6 +40,7 @@ export type VerifiedEvidence = {
   end: number;
   excerpt: string;
   numeric?: NumberMatch;
+  period?: { unit: PeriodInput['unit']; basis: { materialId: string; excerpt: string; start: number; end: number } };
 };
 
 export interface KeyFactItem {
@@ -91,7 +92,13 @@ export interface SelfCheckKeyFacts {
   critical: KeyFactItem[];
 }
 
+export type PeriodInput = {
+  unit: 'day' | 'workday';
+  basis?: { materialId: string; excerpt: string };
+};
+
 export interface ClaimEvidenceInput {
+  period?: PeriodInput;
   argIndex: number;
   excerpt: string;
   materialId?: string;

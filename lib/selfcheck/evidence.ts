@@ -1,3 +1,4 @@
+import { checkPeriodBasis, isPeriod, periodConflicts, periodLabel, periodUnit } from './period.ts';
 import { resolvedUnit } from '../bridge/quantity.ts';
 import type { JsonValue, ModelSpec, ParamSpec } from '../bridge/types.ts';
 import { argumentFields, pathSuffix } from '../bridge/argument-tree.ts';
@@ -24,7 +25,8 @@ function verifyExcerpt(
     const range = findNormalizedSpan(material.text, needle);
     if (!range) continue;
     const result = typeof value === 'number'
-      ? matchNumber(material.text, value, resolvedUnit(param, args), range.start, range.end)
+      ? matchNumber(material.text, value, ev.period ? periodUnit(resolvedUnit(param, args), ev.period) : resolvedUnit(param, args),
+        range.start, range.end, !!ev.period)
       : undefined;
     if (result && !result.ok) {
       mismatch ??= result.reason;
@@ -70,6 +72,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
   });
   const unique = [...byId.values()].filter(m => !duplicateIds.has(m.id));
 
+  const conflicts = periodConflicts();
   for (const claim of req.claims) {
     const { params } = specs.get(claim.modelId)!;
     const anchors = claim.args.map((): VerifiedEvidence[] => []);
@@ -96,13 +99,37 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
         continue;
       }
       const value = claim.args[argIndex];
+      const selectable = isPeriod(resolvedUnit(params[argIndex], claim.args)) && typeof value === 'number';
+      const period = ev.period;
+      if (selectable && !period) {
+        record(target, { ...context, value }, false, '计期口径待核，天数或日序须注明自然日或工作日。',
+          '请在该条 evidence 的 period 中填写 unit 和 basis 原文。不能根据起止日期自行换算。');
+        continue;
+      }
+      if (!selectable && period) {
+        record(target, context, false, '此位置没有可选择计期口径的已知数值。', '请移除该条 evidence 的 period，按原模型单位核对。');
+        continue;
+      }
       const result = verifyExcerpt(ev, i, value, params[argIndex], candidates, claim.args);
+      if (period) {
+        const id = period.basis?.materialId;
+        const basis = checkPeriodBasis(period, id && !duplicateIds.has(id) ? byId.get(id)?.text : undefined);
+        const conflict = conflicts(claim.id, period.unit, result.ok ? result.hit : undefined);
+        const ok = basis.ok && !conflict;
+        const reason = conflict ? '同一事实或日序与许可天数的计期口径冲突'
+          : !basis.ok ? basis.reason : '已定位计期依据，适用性仍须由提交人核实';
+        record(target + ' 计期依据', { ...context, ...(basis.ok ? basis.hit : period) }, ok,
+          periodLabel(period.unit) + (ok ? '，' : '待核，') + reason,
+          ok ? '仅确认所引规则明确该口径。' : '请在 period.basis 引用明确的适用规则，核对同一事实与同组日序的口径。');
+        if (ok && basis.ok && result.ok) result.hit.period = basis.hit;
+      }
       if (!result.ok) {
-        record(target, { ...context, value }, false, result.reason, result.help);
+        record(target, { ...context, value }, false, period ? periodLabel(period.unit) + '数值待核，' + result.reason : result.reason,
+          period ? '请提供该口径的实际天数或日序原文，不能只填起止日期、泛称天数或另一种口径。' : result.help);
         continue;
       }
       const { hit } = result;
-      anchors[argIndex].push(hit);
+      if (!period || hit.period) anchors[argIndex].push(hit);
       record(target, { ...hit, value }, true,
         `摘录在材料 ${hit.materialId} 位置 [${hit.start}, ${hit.end}) 逐字命中`
         + (hit.numeric ? `，${hit.numeric.conversion}（位置 [${hit.numeric.start}, ${hit.numeric.end})）` : ''),
@@ -147,6 +174,11 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
         return;
       }
       const exempt = explicitlyUnknown(value, params[i]);
+      if (!exempt && isPeriod(resolvedUnit(params[i], claim.args))) {
+        record(label(i), { value }, false, '计期口径和数值待核，缺少证据。',
+          '请附该口径的实际天数或日序原文及 period 计期依据。');
+        return;
+      }
       record(label(i), { value, evidenceCount: 0 }, exempt,
         exempt ? '显式未知参数未提交摘录，可免原话要求' : '非未知参数未附任何 evidence 证据摘录',
         exempt ? '答复时请说明尚待核实的事实。' : '请添加含 argIndex、materialId 和 excerpt 的摘录，无法核实时请把参数标为未知。');

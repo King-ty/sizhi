@@ -94,6 +94,15 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
         <h2>{story ? '试改虚构案例' : '审阅论据包'}</h2>
         <p className="muted">{story ? '修改样例的参数、期望值、连接公式或引文，观察结果怎样变化。此处与工作台的输入互相独立。'
           : '粘贴 Agent 生成的 JSON，或从本机选择文件。切换功能会保留本次输入和报告，刷新或关闭页面后清除。'}</p>
+        <details className="small" data-testid={prefix + '-period-help'}>
+          <summary>证据怎么写自然日或工作日</summary>
+          <p>仅当模型要求“同口径天数”或“同口径日序”时，在对应证据里加 period。自然日用 day，工作日用 workday。把下例中的实际记录和规则分别放入 caseMaterials。提交前核实该规则确实适用。</p>
+          <pre className="mono" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify({
+            argIndex: 0, materialId: '记录', excerpt: '审核实际用时共42个自然日。',
+            period: { unit: 'day', basis: { materialId: '规则', excerpt: '本次审核期限按自然日计算。' } },
+          }, null, 2)}</pre>
+          <p>同组日序和天数使用同一口径。只有起止日期或“42 天”时须补充原文。系统不会换算节假日。</p>
+        </details>
         {story && <div className="toolbar">
           <button type="button" className="btn" data-testid="manual-fill-pass" onClick={() => edit(JSON.stringify(story.manualPassBundle, null, 2))}>填入验证通过样例</button>
           <button type="button" className="btn" data-testid="manual-fill-reject" onClick={() => edit(JSON.stringify(story.manualRejectBundle, null, 2))}>填入打回重写样例</button>

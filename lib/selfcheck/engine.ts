@@ -7,6 +7,7 @@ import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
 import { eliminateFacts } from './elimination.ts';
+import { parsePeriod } from './period.ts';
 import { checkEvidence } from './evidence.ts';
 import { checkLegalSources } from './sources.ts';
 import type { QuoteInput } from '../verify/types.ts';
@@ -64,8 +65,9 @@ export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
         if (!isObj(e) || !Number.isInteger(e.argIndex) || typeof e.excerpt !== 'string') {
           throw new Error(`claims[${i}].evidence[${j}] 须含整数 argIndex 与字符串 excerpt`);
         }
-        checkFields(e, ['argIndex', 'materialId', 'excerpt'], `claims[${i}].evidence[${j}]`);
+        checkFields(e, ['argIndex', 'materialId', 'excerpt', 'period'], `claims[${i}].evidence[${j}]`);
         const item: ClaimEvidenceInput = { argIndex: e.argIndex as number, excerpt: e.excerpt };
+        if (e.period !== undefined) item.period = parsePeriod(e.period, `claims[${i}].evidence[${j}].period`);
         if (e.materialId !== undefined) {
           if (typeof e.materialId !== 'string') throw new Error(`claims[${i}].evidence[${j}].materialId 须为字符串`);
           item.materialId = e.materialId;
