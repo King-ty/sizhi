@@ -15,14 +15,17 @@ export function proofHeadline(r: ProofReport): string {
 
 export function scopeLines(r: ProofReport) {
   const { request: { mode, targets }, effectiveRule: rule } = r;
+  const names = new Map(r.variables.map(v => [v.id, v.name]));
   return [
+    `证明报告格式 v${r.version}`,
+    ...(r.recomputedFrom ? ['新版重算 · 来源为 v1 报告。原报告内容摘要 ' + r.recomputedFrom.reportSha256] : []),
     `${targets.mode === 'combined' ? '整体组合' : targets.mode === 'separate' ? '逐模型' : '单模型'} · ${conflictLabels[mode]}`,
-    ...rule.vars.map((v, i) => `x${i} · ${v.label}（${v.id}）· ${v.type === 'tri' ? '全部三种状态' : '已知的任意自然数（含 0），单位为' + (unitToZh(v.unit) || '无')}`),
+    ...rule.vars.map((v, i) => `${r.variables[i].name} · ${v.label}${v.id === r.variables[i].name ? '' : '（原 ID ' + v.id + '）'} · ${v.type === 'tri' ? '全部三种状态' : '已知的任意自然数（含 0），单位为' + (unitToZh(v.unit) || '无')}`),
     ...targets.models.flatMap(({ id, target, mapping }) => [
       `${id} · ${target.lawTitle || target.lawId} 第 ${target.article} 条 · ${target.edition} · ${target.modelId}.expected`,
       ...mapping.bindings.map(b => {
         const p = target.params[b.argIndex];
-        const val = b.source === 'var' ? b.varId : JSON.stringify(b.constValue);
+        const val = b.source === 'var' ? names.get(b.varId ?? '') ?? '未绑定' : JSON.stringify(b.constValue);
         return `${id} 的参数 #${b.argIndex + 1}（${p?.originalName || p?.name || '未命名'}，${p?.typeLabel}）${b.source === 'var' ? '取变量' : '固定为'} ${val}${(b.factor ?? 1) !== 1 ? ' × ' + b.factor : ''}`;
       }),
       `结果转换 · ${describeConversion(mapping.resultExtract, rule.vars)}`,

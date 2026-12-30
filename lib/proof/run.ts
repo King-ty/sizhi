@@ -6,9 +6,10 @@ import { planRuleBindings, uniqueCandidates } from '../collide/candidates.ts';
 import { type ArticleLookup, runTargetSet } from '../collide/multi.ts';
 import { type MultiReport, multiReport } from '../collide/multi-report.ts';
 import { canonicalJson, sha256Hex } from '../selfcheck/sha256.ts';
-import { parseLeanDraft } from './template.ts';
+import { proofVariables, type ProofVariable } from './names.ts';
+import { importV1Template, parseLeanDraft } from './template.ts';
 import { checkRequest, compileGoals, type ProofRequest } from './compile.ts';
-import { instantiate, proposition, type Goal } from './terms.ts';
+import { draftTerm, instantiate, leanTemplate, proposition, type Goal } from './terms.ts';
 import { proofAxioms, proofKernel } from './version.ts';
 import { budget, type KernelClient, type ProofHost, type Strategy } from './client.ts';
 import { acquireKernel, type KernelLease } from './session.ts';
@@ -27,9 +28,12 @@ export interface Limits {
   timeoutMs: number;
   z3: boolean;
 }
+export const proofReportVersion = 2;
 export interface ProofReport {
   format: 'sizhi-proof-report';
-  version: 1;
+  version: typeof proofReportVersion;
+  variables: ProofVariable[];
+  recomputedFrom?: { version: 1; taskSha256: string; reportSha256: string };
   request: ProofRequest;
   effectiveRule: DraftRule;
   taskSha256: string;
@@ -137,7 +141,8 @@ export async function runProof(input: ProofRequest, opts: RunOptions): Promise<P
     status: 'unproved', revision: proofKernel, allowedAxioms: proofAxioms, obligations: [], elapsedMs: 0,
   };
   const report: ProofReport = {
-    format: 'sizhi-proof-report', version: 1, request, taskSha256: taskDigest(request), effectiveRule,
+    format: 'sizhi-proof-report', version: proofReportVersion, variables: proofVariables(effectiveRule),
+    request, taskSha256: taskDigest(request), effectiveRule,
     upstreamCommit: await bridge.getUpstreamCommit?.().catch(() => 'unknown') ?? 'unknown', kernel, limits,
     solver: { status: 'not-needed' }, cancelled: false,
   };
@@ -158,7 +163,7 @@ export async function runProof(input: ProofRequest, opts: RunOptions): Promise<P
         kernel.models = request.targets.models.map(({ target: { modelId: id } }) => ({
           name: `SizhiModel.m${index.models.findIndex(x => x[0] === id)}`, id,
         }));
-        kernel.obligations = pending.map(({ id, goal }) => ({ id, goal, proposition: proposition(goal), strategy: null }));
+        kernel.obligations = pending.map(({ id, goal }) => ({ id, goal, proposition: proposition(goal, report.variables), strategy: null }));
         progress?.('Lean 内核正在检查上游声明和依赖公理');
         const client = await acquireKernel(host, index, stop);
         if (stop.aborted) { client.close(); stop.throwIfAborted(); }
@@ -191,16 +196,64 @@ export async function runProof(input: ProofRequest, opts: RunOptions): Promise<P
   return report;
 }
 
+type PriorFormat = { format?: unknown; version?: unknown };
+export function requireProofVersion(input: unknown, required: 1 | 2 = proofReportVersion) {
+  const header = input as PriorFormat;
+  if (header?.format !== 'sizhi-proof-report' || !Number.isSafeInteger(header.version)) {
+    throw new Error('请提供带格式版本的司直对撞证明报告。');
+  }
+  if (header.version === required) return;
+  if (required === 1) throw new Error('新版重算只接受 v1 证明报告。当前版本报告可直接重放。');
+  const help = header.version === 1 ? '也可单独选择新版重算，保留原报告。' : '';
+  throw new Error('当前对撞证明报告格式为 v' + proofReportVersion + '。重放此文件需使用支持 v'
+    + header.version + ' 的程序和对应证明资源。' + help);
+}
+
+/** Import only the original inputs. Neither the reported effective rule nor a
+ * supplied proof term is a source of executable input. */
+export async function recomputeProof(input: unknown, opts: RunOptions): Promise<ProofReport> {
+  requireProofVersion(input, 1);
+  const old = input as Pick<ProofReport, 'request' | 'taskSha256'>;
+  if (!old.request || old.taskSha256 !== taskDigest(old.request)) throw new Error('旧报告中的任务输入已变化。');
+  const request = structuredClone(old.request);
+  checkRequest(request);
+  const issue = draftIssue(request.rule);
+  if (issue) throw new Error(issue);
+  if (request.lean !== undefined) {
+    const imported = importV1Template(request.rule, request.lean);
+    request.lean = leanTemplate(imported);
+    // Reparse with the new binder checks before accepting the imported draft.
+    const current = parseLeanDraft(request.rule, request.lean);
+    if (canonicalJson(draftTerm(imported)) !== canonicalJson(draftTerm(current))) {
+      throw new Error('模板转换前后的表达式不同，未执行重算。');
+    }
+  }
+  const fresh = await runProof(request, opts);
+  fresh.recomputedFrom = { version: 1, taskSha256: old.taskSha256, reportSha256: sha256Hex(canonicalJson(input)) };
+  return fresh;
+}
+
+function provenance(value: ProofReport['recomputedFrom']) {
+  if (value === undefined) return;
+  if (value?.version !== 1 || ![value.taskSha256, value.reportSha256].every(s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s))) {
+    throw new Error('新版重算标记无效。');
+  }
+  return { version: 1 as const, taskSha256: value.taskSha256, reportSha256: value.reportSha256 };
+}
+
 /** Replay reconstructs goals from the inputs, rechecks the current build, and never executes a supplied term. */
 export async function replayProof(input: unknown, opts: RunOptions): Promise<ProofReport> {
+  requireProofVersion(input);
   const raw = input as ProofReport;
-  if (raw?.format !== 'sizhi-proof-report' || raw.version !== 1 || !raw.request || raw.taskSha256 !== taskDigest(raw.request)
+  if (!raw.request || raw.taskSha256 !== taskDigest(raw.request)
     || raw.kernel?.revision !== proofKernel || raw.kernel.indexSha256 !== opts.host.pins[proofIndexPath]) {
     throw new Error('不能重放，任务输入、工具链或构建摘要已变化。');
   }
+  const origin = provenance(raw.recomputedFrom);
   const fresh = await runProof(raw.request, opts);
+  if (origin) fresh.recomputedFrom = origin;
   const statement = (r: ProofReport) => canonicalJson({
-    effective: r.effectiveRule, commit: r.upstreamCommit, axioms: r.kernel.allowedAxioms,
+    effective: r.effectiveRule, variables: r.variables, commit: r.upstreamCommit, axioms: r.kernel.allowedAxioms,
     models: r.kernel.models, environment: r.kernel.environmentSha256, lean: r.kernel.version,
     goals: r.kernel.obligations.map(c => ({ id: c.id, goal: c.goal, proposition: c.proposition })),
   });

@@ -46,7 +46,7 @@ export function ReportPage({ report, markdown }: Props) {
   if (report.format === 'sizhi-proof-report') {
     return <section className="panel collision-report" data-testid="report-page">
       <ProofResult report={report} />
-      <Downloads title={report.effectiveRule.title} markdown={markdown} jsonText={JSON.stringify(report)} />
+      <Downloads title={report.effectiveRule.title + (report.recomputedFrom ? '-v2-新版重算' : '-v2')} markdown={markdown} jsonText={JSON.stringify(report)} />
     </section>;
   }
   if (report.format === 'rule-sandbox-multi-report') {

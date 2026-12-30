@@ -170,7 +170,7 @@ export function WorkbenchPage(props: Props) {
     const z3Used = runMode === 'z3';
     try {
       if (proof) {
-        const [{ runProof, replayProof }, { renderProof, proofHeadline }, { webProofHost }, { webResources }] = await Promise.all([
+        const [{ runProof, replayProof, recomputeProof }, { renderProof, proofHeadline }, { webProofHost }, { webResources }] = await Promise.all([
           import('../../lib/proof/run.ts'), import('../../lib/proof/report.ts'), import('../proof-host.ts'), import('../versioned-resources.ts'),
         ]);
         if (!current()) return;
@@ -185,7 +185,7 @@ export function WorkbenchPage(props: Props) {
           saved = parseExactJson(await proof.replay.text(), '请提供有效的司直证明报告 JSON。');
           if (!current()) return;
         }
-        const result = proof.replay ? await replayProof(saved, options) : await runProof({
+        const result = proof.replay ? await (proof.recompute ? recomputeProof : replayProof)(saved, options) : await runProof({
           rule: draft, targets: multi ?? {
             version: 1, mode: 'single', models: [{ id: 'm1', mapping: mapping!, target: props.target! }],
           }, mode: conflictMode, knownNat: proof.knownNat, lean: proof.lean,

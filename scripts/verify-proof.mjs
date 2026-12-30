@@ -142,9 +142,16 @@ for (const [op, k, ok] of /** @type {const} */ ([['above', 20, true], ['atLeast'
   const draft = ['branches', [op, x, ['nat', k]], no, yes, no, no];
   add({ ...q, domains: ['nat'], target: days, draft }, ok, 'days/' + k, manifest.models[find('art42GeneralTimeLimit')][2]);
 }
+// Have Lean itself check generated aliases, including a collision with a later ID.
+const names = ['条件一', 'sizhiVar1', 'by', '3%'];
+const customTemplate = leanTemplate({
+  ...template, vars: names.map(id => ({ id, label: id, type: 'tri' })),
+  when: names.map(name => ({ kind: 'var', name })), unless: [],
+});
 const generated = path.join(dir, 'Generated.lean');
 fs.writeFileSync(generated, [
   'import SizhiProof', 'open CnLaw.Organization',
+  'namespace AliasCheck', customTemplate, 'end AliasCheck',
   leanTemplate(template), 'def joined (p q : FactStatus) : FactStatus := FactStatus.and p q',
   'example (p q : FactStatus) : joined p q = p.and q := by rfl',
   'example (p q : FactStatus) : draft p q = SizhiProof.legacy p q .established := by rfl',

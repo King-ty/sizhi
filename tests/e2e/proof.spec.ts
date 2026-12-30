@@ -44,10 +44,14 @@ test('真实模型、两种入口、严格口径、重放和断网复用', async
   await page.locator('.proof-controls summary').click();
   await id('proof-template').click();
   await id('proof-code').fill('def joinTwo (a b : FactStatus) : FactStatus := FactStatus.and a b\n'
-    + 'def draft (x0 x1 : FactStatus) : FactStatus := joinTwo x0 x1');
+    + 'def draft (x1 x2 : FactStatus) : FactStatus := joinTwo x1 x2');
   await context.setOffline(true);
   const strict = await run();
   expect(strict.kernel.status).toBe('proved');
+  expect(strict.version).toBe(2);
+  expect(strict.variables.map((v: { name: string }) => v.name)).toEqual(['x1', 'x2']);
+  expect(strict.kernel.obligations[0].proposition).toContain('∀ (x1 : FactStatus) (x2 : FactStatus)');
+  await expect(page.locator('.proof-result')).not.toContainText('x0');
   expect(strict.kernel.obligations[0].goal.mode).toBe(3);
   expect(strict.search).toBeUndefined();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
@@ -62,7 +66,7 @@ test('真实模型、两种入口、严格口径、重放和断网复用', async
   expect(replayed.kernel.status).toBe('proved');
   expect(replayed.kernel.obligations).toEqual(strict.kernel.obligations);
   expect(requests).toHaveLength(files.length);
-  await id('proof-code').fill('axiom injected : False\ndef draft (x0 x1 : FactStatus) : FactStatus := by sorry');
+  await id('proof-code').fill('axiom injected : False\ndef draft (x1 x2 : FactStatus) : FactStatus := by sorry');
   await id('proof-run').click();
   await expect(id('run-error')).toBeVisible();
   await expect(id('proof-status')).toHaveCount(0);
