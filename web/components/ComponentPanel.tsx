@@ -47,8 +47,12 @@ export default function ComponentPanel({ close }: { close: () => void }) {
     if (action === 'remove' && !window.confirm('移除独立安装的' + extensionTitles[id] + '组件？偏好和发行包内置内容会保留。')) return;
     void perform(async () => {
       setAsk(false);
-      await manageComponent(id, action, file);
+      const { deferred } = await manageComponent(id, action, file);
       await refresh();
+      if (deferred) {
+        setMessage('有文件仍在使用或无法确认占用情况，已保留。请关闭其他页面后刷新，再检查组件状态。');
+        return;
+      }
       setMessage(extensionTitles[id] + (action === 'remove' ? ' 的独立组件已移除。' : ' 已完成安装和校验。'));
       if (id === 'sqlite' && action !== 'remove' && pref !== 'sqlite-fts5') setAsk(true);
     });

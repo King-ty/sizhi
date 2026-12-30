@@ -45,15 +45,16 @@ export async function componentList(): Promise<EngineReply & { components: Compo
 
 export async function manageComponent(id: Extension, action: ComponentAction, archive?: Blob) {
   if (action === 'import' && (!archive?.size || archive.size > maxComponentBytes(id))) throw new Error('请选择大小不超过 ' + (maxComponentBytes(id) >> 20) + ' MiB 的组件包。');
+  let deferred = false;
   if (localHost) {
     await localRequest(`/api/components/${id}/${action}`, archive ?? '', id);
   } else {
-    if (action === 'remove') await webResources().removeComponent(id);
+    if (action === 'remove') deferred = (await webResources().removeComponent(id)).deferred;
     else {
       const files = archive ? await importComponent(archive, extensionTarget(browserExtensions, id)) : undefined;
       await webResources().installComponent(id, files);
     }
-    if (id === 'sqlite') {
+    if (id === 'sqlite' && !deferred) {
       try {
         if (action === 'remove') localStorage.removeItem(sqliteReadyKey);
         else localStorage.setItem(sqliteReadyKey, '1');
@@ -61,4 +62,5 @@ export async function manageComponent(id: Extension, action: ComponentAction, ar
     }
   }
   window.dispatchEvent(new CustomEvent('sizhi-component', { detail: { id, action } }));
+  return { deferred };
 }
