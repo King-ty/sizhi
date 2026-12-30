@@ -60,7 +60,7 @@ function withReplacement(value: JsonValue, path: ArgumentPath, unknownValue: Jso
 function identifyFacts({ req, specs, verified }: Input) {
   const byIdentity = new Map<string, Group>();
   const variables = new Map<string, Variable>();
-  let skippedVariables = false;
+
   const excluded: JointElimination['excluded'] = [];
   for (const claim of req.claims) {
     const spec = specs.get(claim.modelId)!;
@@ -88,9 +88,9 @@ function identifyFacts({ req, specs, verified }: Input) {
             leaf.kind, leaf.leanDeclaration, leaf.typeLabel, leaf.unit, domain, canonicalKey(current)]);
           const variable = variables.get(key);
           if (variable) variable.refs.push(ref);
-          else if (variables.size < MAX_FACT_GROUPS) {
+          else {
             variables.set(key, { id: 'v' + (variables.size + 1), current, domain, refs: [ref] });
-          } else skippedVariables = true;
+          }
           excluded.push({ ...ref, reason: 'unsupported' });
           continue;
         }
@@ -110,7 +110,9 @@ function identifyFacts({ req, specs, verified }: Input) {
       excluded.push({ claimId, argIndex, ...(path ? { path } : {}), reason: 'budget' });
     }
   }
-  return { groups: all.slice(0, MAX_FACT_GROUPS), excluded, variables: [...variables.values()], skippedVariables, truncated: all.length > MAX_FACT_GROUPS };
+  const nonNullable = [...variables.values()];
+  return { groups: all.slice(0, MAX_FACT_GROUPS), excluded, variables: nonNullable.slice(0, MAX_FACT_GROUPS),
+    beyondLimit: nonNullable.slice(MAX_FACT_GROUPS).map(({ id, refs }) => ({ id, refs })), truncated: all.length > MAX_FACT_GROUPS };
 }
 
 // Enumerate without materializing the powerset. Even a large request generates only budgeted rows.
@@ -182,7 +184,7 @@ function recommendations(ids: string[], attempts: JointElimination['attempts'], 
 
 export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
   const { req, specs, runs, actualResults, computedConclusion, orGroups } = input;
-  const { groups, excluded, variables, skippedVariables, truncated } = identifyFacts(input);
+  const { groups, excluded, variables, beyondLimit, truncated } = identifyFacts(input);
   const jointBudget = Number.isSafeInteger(input.jointBudget)
     ? Math.max(0, Math.min(DEFAULT_JOINT_BUDGET, input.jointBudget!)) : DEFAULT_JOINT_BUDGET;
   const attempts: JointElimination['attempts'] = [];
@@ -263,12 +265,12 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     stop: !groups.length ? 'no-eligible' : untestedSets !== 0 ? 'budget' : unavailable.length ? 'incomplete' : 'complete',
     ...recommendations(groups.map(g => g.id), attempts, new Set(singles.map(i => groups[i].id))),
   };
-  if (!variables.length) return { critical, irrelevant, joint };
+  if (!variables.length && !input.dependenceProof) return { critical, irrelevant, joint };
   const budget = Number.isSafeInteger(input.dependenceBudget)
     ? Math.max(0, Math.min(DEFAULT_JOINT_BUDGET, input.dependenceBudget!)) : DEFAULT_JOINT_BUDGET;
   const dependence: DependenceReport = {
     groups: variables.map(({ id, refs, current }) => ({ id, refs, current })),
-    budget, checks: [], truncated: skippedVariables,
+    budget, checks: [], truncated: beyondLimit.length > 0, ...(beyondLimit.length ? { beyondLimit } : {}),
   };
   let remaining = budget;
   const test = async (varying: Variable[]) => {
@@ -295,20 +297,20 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     const check = await test([variable]);
     if (needsProof(check)) singlesToCheck.push({ variable, check });
   }
-  const prove = input.dependenceProof && input.upstreamCommit
+  const prover = input.dependenceProof && input.upstreamCommit
     ? (await import('./dependence-proof.ts')).makeProver(
       { req, specs, computedConclusion, actualResults, upstreamCommit: input.upstreamCommit },
       input.dependenceProof, singlesToCheck.map(item => item.variable))
     : undefined;
   const tryProof = async (check: DependenceReport['checks'][number], varying: Variable[]) => {
-    if (!prove || !needsProof(check)) return;
-    const result = await prove(varying);
-    if (result.status !== 'unsupported') Object.assign(check, result);
+    if (prover && needsProof(check)) Object.assign(check, await prover.prove(varying));
   };
   for (const { check, variable } of singlesToCheck) await tryProof(check, [variable]);
   const unchanged = variables.filter((_, i) => ['exhausted', 'proved'].includes(dependence.checks[i].status));
   // Only a separate, successful product check licenses a joint omission.
   if (unchanged.length > 1) await tryProof(await test(unchanged), unchanged);
-  if (dependence.checks.some(row => row.status === 'budget')) dependence.truncated = true;
+  if (prover) dependence.proofBatch = prover.finish(beyondLimit);
+  if (dependence.checks.some(row => row.status === 'budget') ||
+      (dependence.proofBatch && dependence.proofBatch.status !== 'complete')) dependence.truncated = true;
   return { critical, irrelevant, joint, dependence };
 }

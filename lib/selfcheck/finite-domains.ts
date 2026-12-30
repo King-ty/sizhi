@@ -8,7 +8,7 @@ export type Unavailable = { reason: 'constraint' | 'no-tri' };
 export type VariantResult = TriResult | Unavailable;
 export type CheckResult = {
   proof?: import('./dependence-proof.ts').Independence;
-  status: 'proved' | 'unproved' | 'exhausted' | 'counterexample' | 'budget' | 'unsupported' | 'fault';
+  status: import('./proof-progress.ts').ProofTaskStatus | 'exhausted' | 'counterexample' | 'budget';
   cardinality: number | null;
   evaluated: number;
   unavailable?: (Unavailable & { values: JsonValue[] })[];

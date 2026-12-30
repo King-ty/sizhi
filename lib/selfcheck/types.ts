@@ -80,6 +80,8 @@ export interface JointElimination {
 }
 
 export interface DependenceReport {
+  proofBatch?: import('./proof-progress.ts').ProofBatch;
+  beyondLimit?: { id: string; refs: FactPosition[] }[];
   budget: number;
   groups: { id: string; refs: FactPosition[]; current: JsonValue }[];
   checks: (CheckResult & { varying: string[] })[];

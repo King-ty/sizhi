@@ -42,6 +42,7 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
    - `counterexample` 给出实算能改变结论的值和新结论。`unproved`、`unsupported`、`budget`、`fault` 分别表示未证明、未覆盖、超出预算、执行故障。以上均保留事实。没有反例时不能声称事实一定影响结论。
    - 检查 `joint.unavailable` 和 `dependence.checks[].unavailable`。替换后违反模型约束（`constraint`）或原提取方式无法得到唯一三值（`no-tri`）时，保留相关事实。不要把缺少输出当成“未确定”或程序故障。有限域后续取值仍可能给出反例。
    - 需要尝试证明未穷尽的参数时，在 MCP `legal_selfcheck` 或 HTTP `/api/selfcheck` 的 `request` **同级**传 `"proveDependence": true`。传 `false` 可单次关闭。CLI 用 `--prove-dependence` 或 `--no-prove-dependence`，宿主可设 `SIZHI_DEPENDENCE_PROOF=auto`。不要求用户提供 Lean。遵守上面的下载授权流程。
+   - 启用消元证明后首批最多 32 个单项或联合命题。逐行核对 `keyFacts.dependence.proofBatch.items` 和 `checks`，告知已尝试、复用、未证出、跳过、停止、故障、超限和尚未尝试的项目。单项通过且联合命题待证时，不得合并省略。用户明确要求全部才用 `proofMode: "all"` 或 CLI `--prove-dependence=all`，无需逐批再问。续跑提交相同输入，在 `request` 同级传 `proofResume`，值取上次的 `proofBatch.continuation`。若用户已保存上一份 JSON 报告，CLI 可用 `--resume-dependence 报告文件`。凭据无效时重新核验。保留原下载授权约束，未经明确要求不保存材料或报告。
    - `critical`（关键前提）：改成未知后结论会变化，是结论成立的关键前提。给用户的回复里**必须**说明这些前提及其原话出处（`excerpt` / `materialId`），不得隐去前提打包票。
 5. **重试归你，解释归你**：核验器不调外部大模型、不自动循环。把 `textDiagnostic` 展示给人看很直观（编译器诊断风格），`JSON` 报告供你机器读取。
 6. **上位法核对义务（强流程义务，允许如实声明例外）**：当你的答复依据包含行政法规、部门规章、地方性规定等非全国人大法律层模型时，**必须先**用 `legal_search` 查看返回的 `guidance`（优先 `[statutory-basis]` 明文制定依据原句指引，其次 `[scenario]` 场景通用建议）补查相关上位法，并把查到的相关上位法模型与下位法模型**放进同一个 `legal_selfcheck` 论据包**一起自证。若确实查不到相关上位法模型，或你判断本案不适用该上位法，**允许不纳入**，但你必须在给用户的最终答复里**明确声明「未核验适用上位法」**（并说明原因），严禁硬凑模型或硬写公式刷 `pass`。注意：`selfcheck` 的 `pass` 只代表包内论据自洽为真；`guidance` 只是核对线索，不代表上位法必然适用，也不改变 `pass`/`rejected` 判定与 `reportHash`。

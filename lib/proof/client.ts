@@ -20,6 +20,13 @@ export async function budget<T>(ms: number, parent: AbortSignal, run: (signal: A
   const controller = new AbortController();
   const signal = AbortSignal.any([parent, controller.signal]);
   const timer = setTimeout(() => controller.abort(new Error('组件超时，未完成检查。')), ms);
+  try { return await interruptible(signal, run); }
+  finally { clearTimeout(timer); }
+}
+
+/** Cancellation without a deadline for optional self-check proofs. */
+export async function interruptible<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
   let abort: () => void;
   const stopped = new Promise<never>((_, reject) => {
     abort = () => reject(signal.reason);
@@ -27,13 +34,12 @@ export async function budget<T>(ms: number, parent: AbortSignal, run: (signal: A
   });
   try { return await Promise.race([stopped, run(signal)]); }
   finally {
-    clearTimeout(timer);
     signal.removeEventListener('abort', abort!);
   }
 }
 
 /** Serial RPC. Interrupt a running kernel or solver by discarding the entire worker. */
-export async function exchange(port: WorkerPort, input: unknown, signal: AbortSignal) {
+export async function exchange(port: WorkerPort, input: unknown, signal: AbortSignal, sent?: () => void) {
   signal.throwIfAborted();
   let remove: (() => void) | undefined;
   const interrupt = () => port.close();
@@ -45,6 +51,7 @@ export async function exchange(port: WorkerPort, input: unknown, signal: AbortSi
       remove = () => { done(); signal.removeEventListener('abort', stop); };
       signal.addEventListener('abort', stop, { once: true });
       port.post(input);
+      sent?.();
     });
   } finally {
     remove?.();
@@ -79,8 +86,8 @@ export async function openKernel(host: ProofHost, index: ProofIndex, signal: Abo
         port.idle?.(true);
         return () => { remove(); port.idle?.(false); };
       },
-      async check(goal: Goal, stop: AbortSignal): Promise<Strategy | null> {
-        const reply = await exchange(port, { query: JSON.stringify(goal) }, stop) as { result: string; heap: number };
+      async check(goal: Goal, stop: AbortSignal, sent?: () => void): Promise<Strategy | null> {
+        const reply = await exchange(port, { query: JSON.stringify(goal) }, stop, sent) as { result: string; heap: number };
         stop.throwIfAborted();
         this.heap = Math.max(this.heap, reply.heap);
         if (reply.result === 'failed') throw new Error('证明线程执行失败，未完成内核检查。');

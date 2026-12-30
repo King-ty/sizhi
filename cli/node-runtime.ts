@@ -1,3 +1,6 @@
+import { nodeProofReceipts } from '../adapters/node-proof-receipt.ts';
+import type { ProofControl } from '../lib/selfcheck/dependence-proof.ts';
+import { RequestInputError } from './request-schema.ts';
 import type { ModelBridge, ModelSpec } from '../lib/bridge/types.ts';
 import type { LogicEvalFn } from '../lib/bridge/logic-eval.ts';
 import type { CorpusBundle } from '../lib/verify/types.ts';
@@ -260,13 +263,19 @@ export function createNodeRuntime(engine = 'wasm', root = REPO_ROOT, opts: Bridg
   });
   const useProof = opts.dependenceProof ?? (process.env.SIZHI_DEPENDENCE_PROOF === 'auto');
   const proofHost = sharedLoad(async () => (await import('../adapters/node-proof.ts')).nodeProofHost(await source()));
-  const selected = { host: proofHost, access: withProofAccess };
+  const selected = { host: proofHost, access: withProofAccess, receipts: nodeProofReceipts };
   const getDeps = sharedLoad(async () => ({
     ...(useProof ? { dependenceProof: selected } : {}),
     ...await getQuotes(), logicEval: getNodeLogicEval(engine, root, await options()),
   }));
-  const forRequest = <T>(load: () => Promise<T>, enabled?: boolean) => enabled === undefined ? load
-    : async () => ({ ...await load(), dependenceProof: enabled ? selected : undefined });
+  function forRequest<T>(load: () => Promise<T>, enabled?: boolean,
+    proof: Pick<ProofControl, 'mode' | 'resume' | 'signal' | 'progress'> = {}) {
+    const specified = !!proof.mode || proof.resume !== undefined;
+    if (enabled === false && specified) throw new RequestInputError('关闭消元证明时不能指定证明批次或续跑。');
+    const on = enabled ?? (useProof || specified);
+    const mode = proof.mode ?? (proof.resume !== undefined ? 'all' : 'batch');
+    return async () => ({ ...await load(), dependenceProof: on ? { ...selected, ...proof, mode } : undefined });
+  }
   return { getModels, getQuotes, getDeps, forRequest };
 }
 

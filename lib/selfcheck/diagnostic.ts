@@ -132,9 +132,17 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
 export function dependenceSummary(d: NonNullable<SelfCheckReport['keyFacts']['dependence']>): string[] {
   const lines: string[] = [];
   lines.push('无法直接置为未知的参数。可省略仅指无需作为本次结论的必要前提。必填参数和证据仍须提交。每行单独判断，不可跨行合并。');
+  const batch = d.proofBatch;
+  if (batch) {
+    lines.push(`可选消元证明 · ${batch.limit === null ? '尝试全部' : '首批最多 ' + batch.limit + ' 个'}，本轮实际尝试 ${batch.attempted} 个，复用 ${batch.reused} 个，已证明 ${batch.counts.proved} 个，尚未尝试 ${batch.counts.pending} 个。`);
+    if (batch.issue) lines.push(batch.issue);
+    if (batch.continuation) lines.push('仍有未完成项。可用本次报告中的续跑凭据继续。');
+  }
   const titles = { exhausted: '全部合法值已穷尽，可省略', proved: 'Lean 已证明可省略',
     unproved: 'Lean 未证明，保留', unsupported: '未覆盖，保留', budget: '超过预算，保留',
+    pending: '尚未尝试，保留', skipped: '已跳过，保留', stopped: '已停止，保留', limit: '超出支持范围，保留',
     fault: '执行故障，保留', counterexample: '存在改变结论的取值，保留' };
+  const tasks = new Map(batch?.items.map(t => [t.varying.join(','), t]));
   for (const row of d.checks) {
     const names = row.varying.map(v => d.groups.find(g => g.id === v)!.refs.map(ref =>
       ref.claimId + '.args[' + ref.argIndex + ']' + pathSuffix(ref.path)).join('、')).join(' ＋ ');
@@ -142,8 +150,14 @@ export function dependenceSummary(d: NonNullable<SelfCheckReport['keyFacts']['de
       + ' 时结论为 ' + row.counterexample.conclusion : '';
     const missing = row.unavailable?.[0];
     const note = missing ? `。另有 ${row.unavailable!.length} 组无法判断，取值 ${JSON.stringify(missing.values)} 时${unavailableReason[missing.reason]}` : '';
-    lines.push('  - ' + names + '　' + titles[row.status] + example + note);
+    const task = tasks.get(row.varying.join(','));
+    const detail = task ? '。' + (task.reused ? '已复用' : task.attempted ? '已尝试' : '未尝试') + '。' + task.reason : '';
+    lines.push('  - ' + (row.varying.length > 1 ? '联合检查 ' : '') + names + '　' + titles[row.status] + example + note + detail);
   }
-  if (d.truncated) lines.push('预算未覆盖的参数需要保留。');
+  for (const group of d.beyondLimit ?? []) {
+    const names = group.refs.map(ref => ref.claimId + '.args[' + ref.argIndex + ']' + pathSuffix(ref.path)).join('、');
+    lines.push('  - ' + names + '　超过 256 个变量组，未检查，保留。');
+  }
+  if (d.truncated) lines.push('未覆盖的参数需要保留。没有通过联合检查时，不得将各项省略建议合并。');
   return lines;
 }

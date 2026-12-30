@@ -399,6 +399,18 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
 .home-sidebar input { width: 100%; }
 .home-sidebar .toolbar { margin: 14px 0 0; }
 .task-shortcut { width: 100%; padding: 12px; margin-top: 14px; border-radius: 8px; font-size: 15px; }
+.proof-batch {
+  margin: .65rem 0;
+  padding: .85rem 1rem;
+  border: 1px solid var(--info-line);
+  border-radius: 10px;
+  background: var(--info-bg);
+  overflow-wrap: anywhere;
+}
+.proof-batch label { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.proof-batch progress { display: block; width: 100%; accent-color: var(--accent); margin: .6rem 0; }
+.proof-batch p { margin: .45rem 0; }
+.proof-batch .toolbar { margin-top: .75rem; }
 .review-panel textarea { padding: 14px; resize: vertical; }
 .review-file { position: relative; overflow: hidden; }
 .review-file:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }

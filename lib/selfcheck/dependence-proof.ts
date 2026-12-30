@@ -1,6 +1,11 @@
+import { canonicalJson, sha256Hex } from './sha256.ts';
+import {
+  firstBatch, newBatch, newTask,
+  type ProofMode, type ProgressListener, type ProofTask, type Receipt, type ReceiptStore,
+} from './proof-progress.ts';
 import type { JsonValue, ModelSpec, ParamFieldSpec } from '../bridge/types.ts';
 import { bridgeGoal, proofSlot, ProofBudget, requireShape, Unsupported } from './bridge-proof.ts';
-import { budget, type ProofHost, type Strategy } from '../proof/client.ts';
+import { interruptible, type ProofHost, type Strategy } from '../proof/client.ts';
 import { acquireKernel } from '../proof/session.ts';
 import { proofDirectory, proofIndexPath, type ProofIndex } from '../proof/resources.ts';
 import { group, literal, modes, nat, type Goal, type Term } from '../proof/terms.ts';
@@ -9,7 +14,15 @@ import { isObj, parseTriValue } from './claim-value.ts';
 import type { DependenceReport, SelfCheckRequest } from './types.ts';
 import type { TriResult } from './verification-runs.ts';
 
-export type ProofControl = { host: () => Promise<ProofHost>; access?: <T>(run: () => Promise<T>) => Promise<T>; signal?: AbortSignal; timeoutMs?: number };
+export type ProofControl = {
+  host: () => Promise<ProofHost>;
+  access?: <T>(run: () => Promise<T>) => Promise<T>;
+  signal?: AbortSignal;
+  mode?: ProofMode;
+  progress?: ProgressListener;
+  resume?: string;
+  receipts?: ReceiptStore;
+};
 export type Independence = {
   goal: Goal; strategy: Strategy | null; kernel: string; upstreamCommit: string;
   indexSha256: string; environmentSha256: string; models: { id: string; slot: number; signature: string }[];
@@ -19,7 +32,6 @@ export type Context = {
   req: SelfCheckRequest; computedConclusion: TriResult; specs: ReadonlyMap<string, ModelSpec>;
   actualResults: Record<string, JsonValue>; upstreamCommit: string;
 };
-type Result = { status: 'proved' | 'unproved' | 'unsupported' | 'fault' | 'budget'; proof?: Independence };
 function tri(value: JsonValue) {
   const parsed = parseTriValue(value);
   requireShape(parsed === 'established' || parsed === 'negated' || parsed === 'undetermined');
@@ -116,63 +128,170 @@ export function independenceGoal(ctx: Context, variables: Varying, index: ProofI
   }
 }
 
+function receiptContext(ctx: Context, pending: Varying) {
+  return sha256Hex(canonicalJson({
+    input: ctx.req, outputs: ctx.actualResults, conclusion: ctx.computedConclusion, upstream: ctx.upstreamCommit,
+    signatures: [...ctx.specs.values()], groups: pending.map(v => [v.id, v.refs]),
+  }));
+}
+
 export function makeProver(ctx: Context, control: ProofControl, pending: Varying = []) {
   const signal = control.signal ?? new AbortController().signal;
-  const started = performance.now();
-  let allowance = 32;
+  const batch = newBatch(control.mode ?? 'batch');
+  const store = control.receipts;
+  const context = receiptContext(ctx, pending);
+  const receipt: Receipt = { version: 1, context, results: [] };
+  const saved = new Map<string, Receipt['results'][number]>();
+  function invalid() {
+    batch.status = 'invalid-resume';
+    batch.issue = '续跑凭据无效，或材料、模型、证明资源和命题已变化。请重新核验。';
+  }
+  if (control.resume !== undefined) {
+    let prior;
+    try { prior = store?.read(control.resume); } catch { /* A missing local key invalidates the receipt. */ }
+    if (!prior || prior.version !== 1 || prior.context !== context) invalid();
+    else {
+      receipt.index = prior.index;
+      for (const r of prior.results) saved.set(r.group, r);
+    }
+  }
+
   const modelIds = (groups: Varying) => {
     const claims = new Set(groups.flatMap(v => v.refs.map(r => r.claimId)));
     return new Set(ctx.req.claims.filter(c => claims.has(c.id)).map(c => c.modelId));
   };
-  // A single analysis can alternate between claims in different packs.
-  // Share a checked environment for the pending single-variable queries.
-  // Already exhausted or disproved fields do not trigger a download.
-  const shared = modelIds(pending.slice(0, allowance));
+  // Keep environment selection deterministic, even when earlier results are reused.
+  const shared = modelIds(pending.slice(0, firstBatch));
+  let standalone = false;
   let directory: {
     source: ProofHost['source']; pin: string; select: Awaited<ReturnType<typeof proofDirectory>>;
   } | undefined;
-  return async (variables: Varying): Promise<Result> => {
-    const remaining = Math.floor(Math.min(180000, control.timeoutMs ?? 45000) - (performance.now() - started));
-    if (--allowance < 0 || remaining <= 0) return {status:'budget'};
-    try {
-      const analyze = () => budget(remaining, signal, async stop => {
-        const host = await control.host();
-        stop.throwIfAborted();
-        const ids = [...modelIds(variables)];
-        const pin = host.pins[proofIndexPath];
-        if (!pin) throw new Error('缺少证明目录摘要。');
-        if (!directory || directory.source !== host.source || directory.pin !== pin) {
-          const select = await proofDirectory(host.source, host.pins, ctx.upstreamCommit);
-          directory = { source: host.source, pin, select };
-        }
-        stop.throwIfAborted();
-        const own = directory.select(ids);
-        const built = independenceGoal(ctx, variables, own);
-        let index = own;
-        let worker;
-        if (shared.size > ids.length && ids.every(id => shared.has(id))) {
-          try {
-            index = directory.select([...shared]);
-            worker = await acquireKernel(host, index, stop);
-          } catch (error) {
-            if (pendingDownload(error) || stop.aborted) throw error;
-            // Damage in an unrelated pack must not invalidate this query.
-            shared.clear();
-            index = own;
-          }
-        }
-        worker ??= await acquireKernel(host, index, stop);
-        try {
-          const strategy = await worker.check(built.goal, stop);
-          const proof = { ...built, strategy, kernel: index.kernel, upstreamCommit: ctx.upstreamCommit,
-            indexSha256: pin, environmentSha256: index.environmentSha256 };
-          return { status: strategy ? 'proved' : 'unproved', proof } as Result;
-        } finally { if (stop.aborted) worker.close(); else worker.release(); }
-      });
-      return await (control.access ? control.access(analyze) : analyze());
-    } catch (error) {
-      if (pendingDownload(error) || signal.aborted) throw error;
-      return { status: error instanceof Unsupported ? 'unsupported' : error instanceof ProofBudget ? 'budget' : 'fault' };
+
+  async function prove(variables: Varying) {
+    const task = newTask(variables);
+    const group = task.varying.join(',');
+    const prior = saved.get(group);
+    const skipped = new AbortController();
+    const stop = AbortSignal.any([signal, skipped.signal]);
+    const notify = (phase: 'preparing' | 'checking' | 'finished') => {
+      const completed = batch.items.length;
+      control.progress?.({ phase, task: structuredClone(task), completed, attempted: batch.attempted,
+        scheduled: Math.max(pending.length, completed + Number(phase !== 'finished')) }, () => skipped.abort());
+    };
+    function end(status: ProofTask['status'], reason: string, proof?: Independence) {
+      task.status = status;
+      task.reason = reason;
+      batch.items.push(task);
+      batch.counts[status]++;
+      notify('finished');
+      return proof ? { status, proof } : { status };
     }
-  };
+    if (batch.status === 'invalid-resume') return end('pending', batch.issue!);
+    if (signal.aborted) return end('pending', '已停止，尚未开始。');
+    if (variables.length > 64) return end('limit', '联合命题超过 64 个变量，无法整体检查。');
+    if (!prior && batch.limit !== null && batch.attempted >= batch.limit) {
+      return end('pending', '首批已达到 32 个命题，可继续尝试全部剩余项。');
+    }
+    let preparation = '无法打开本机证明资源。';
+    notify('preparing');
+    const analyze = async () => {
+      const host = await control.host();
+      stop.throwIfAborted();
+      const ids = [...modelIds(variables)];
+      preparation = '证明索引加载或校验失败，请检查资源版本与完整性。';
+      const pin = host.pins[proofIndexPath];
+      if (!pin) throw new Error('缺少证明目录摘要。');
+      if (receipt.index && receipt.index !== pin) { invalid(); return; }
+      if (!directory || directory.source !== host.source || directory.pin !== pin) {
+        const select = await proofDirectory(host.source, host.pins, ctx.upstreamCommit);
+        stop.throwIfAborted();
+        directory = { source: host.source, pin, select };
+      }
+      receipt.index = pin;
+      preparation = '无法绑定模型与待证命题，请检查模型签名。';
+      let own: ProofIndex;
+      try { own = directory.select(ids); }
+      catch { throw new Unsupported(); }
+      const built = independenceGoal(ctx, variables, own);
+      let useShared = prior?.shared ?? (!standalone && shared.size > ids.length && ids.every(id => shared.has(id)));
+      let index = own;
+      if (useShared) {
+        try { index = directory.select([...shared]); }
+        catch {
+          // A missing model elsewhere must not block a supported single.
+          if (prior) { invalid(); return; }
+          standalone = true;
+          useShared = false;
+        }
+      }
+      const digest = () => sha256Hex(canonicalJson({ ...built, kernel: index.kernel, environment: index.environmentSha256 }));
+      const proof = (strategy: Strategy | null): Independence => ({
+        ...built, strategy, kernel: index.kernel, upstreamCommit: ctx.upstreamCommit,
+        indexSha256: pin, environmentSha256: index.environmentSha256,
+      });
+      if (prior) {
+        if (digest() !== prior.digest) { invalid(); return; }
+        task.reused = true;
+        batch.reused++;
+        receipt.results.push(prior);
+        return proof(prior.strategy);
+      }
+      preparation = '证明资源读取或分包加载失败，请核对网络授权及本机资源。';
+      let worker;
+      try { worker = await acquireKernel(host, index, stop); }
+      catch (error) {
+        if (!useShared || pendingDownload(error) || stop.aborted) throw error;
+        // Damage in an unrelated pack must not invalidate this query.
+        standalone = true;
+        useShared = false;
+        index = own;
+        worker = await acquireKernel(host, index, stop);
+      }
+      try {
+        const strategy = await worker.check(built.goal, stop, () => {
+          task.attempted = true;
+          batch.attempted++;
+          notify('checking');
+        });
+        stop.throwIfAborted();
+        receipt.results.push({ group, digest: digest(), strategy, shared: useShared });
+        return proof(strategy);
+      } finally { if (stop.aborted) worker.close(); else worker.release(); }
+    };
+    try {
+      const result = await interruptible(stop, () => control.access ? control.access(analyze) : analyze());
+      if (!result) return end('pending', batch.issue!);
+      const note = task.reused ? '已核对此前结果。' : '';
+      return result.strategy ? end('proved', note + '内核证明通过。', result)
+        : end('unproved', note + '当前策略未证出，须保留。', result);
+    } catch (error) {
+      if (signal.aborted) return end('stopped', '用户已停止本项，未取得证明。');
+      if (skipped.signal.aborted) return end('skipped', '用户跳过本项，可稍后重试。');
+      if (pendingDownload(error)) throw error;
+      if (error instanceof Unsupported) return end('unsupported', '当前模型、类型或表达式不支持此命题。');
+      if (error instanceof ProofBudget) return end('limit', '命题超过结构或参数数量上限。');
+      if (task.attempted) return end('fault', '证明线程执行失败，未取得结果。');
+      // Do not include private paths, resource addresses or worker messages.
+      const message = error instanceof Error ? error.message : '';
+      if (/摘要|重组失败|decompress|gzip/i.test(message)) preparation = '证明资源完整性校验失败。';
+      else if (/线程|内核|公理|worker/i.test(message)) preparation = '证明线程或 Lean 内核初始化失败。';
+      return end('fault', '准备失败。' + preparation);
+    }
+  }
+
+  function finish(excess: NonNullable<DependenceReport['beyondLimit']>) {
+    for (const variable of excess) {
+      batch.items.push({ ...newTask([variable]), status: 'limit', reason: '超过 256 个变量组，本组未检查。' });
+      batch.counts.limit++;
+    }
+    if (batch.status === 'invalid-resume') return batch;
+    if (signal.aborted) batch.status = 'stopped';
+    else if (batch.items.some(t => t.status !== 'proved' && t.status !== 'unproved')) batch.status = 'partial';
+    if (store && batch.items.some(t => ['fault', 'skipped', 'pending', 'stopped'].includes(t.status))) {
+      try { batch.continuation = store.issue(receipt); }
+      catch { batch.issue = '无法生成本机续跑凭据。已保留本次结果，请检查本机配置目录后重新核验。'; }
+    }
+    return batch;
+  }
+  return { prove, finish };
 }

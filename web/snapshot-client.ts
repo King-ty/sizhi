@@ -33,7 +33,10 @@ async function codec<T>(message: unknown, signal: AbortSignal) {
 
 export async function prepareSnapshot(text: string, expected: SelfCheckReport, includeCase: boolean,
   password: string | undefined, signal: AbortSignal) {
-  const { files } = await capture(snapshotHost(), parseExactJson(text), { expected, includeCase, signal });
+  // Optional proof progress is host-bound. As in the CLI, rebuild the ordinary
+  // report and verify its case hash without exporting a continuation credential.
+  const check = expected.keyFacts.dependence?.proofBatch ? { expectedHash: expected.reportHash } : { expected };
+  const { files } = await capture(snapshotHost(), parseExactJson(text), { ...check, includeCase, signal });
   return codec<{ bytes: Uint8Array; hash: string }>({ type: 'save', files, password }, signal);
 }
 
