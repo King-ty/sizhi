@@ -1,3 +1,4 @@
+import { calendarWarnings, type CalendarWarning } from '../bridge/calendar.ts';
 // L3 use-case orchestration layer (pure TypeScript: depends only on L2 ports and pure functions).
 // No node:*, no fetch, no DOM, no web/ imports.
 
@@ -41,13 +42,15 @@ export function getModelSpecUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: 
 
 export async function runModelUseCase(
   deps: Pick<RuntimeDeps, 'bridge'>, modelId: string, input: unknown,
-): Promise<RunResult & { sourceVerification: 'not-checked'; sourceNote: string }> {
+): Promise<RunResult & { sourceVerification: 'not-checked'; sourceNote: string; inputWarnings?: CalendarWarning[] }> {
   if (!modelId || typeof modelId !== 'string') throw new Error('modelId 必须为非空字符串');
   const { params } = await deps.bridge.getModelSpec(modelId);
   const args = positionalArgs(params, input);
   checkModelArgs(params, args);
+  const inputWarnings = calendarWarnings(modelId, params, args);
   return {
     ...await deps.bridge.run(modelId, args),
+    ...(inputWarnings.length ? { inputWarnings } : {}),
     sourceVerification: 'not-checked',
     sourceNote: '仅执行模型，尚未核验锁定法源。需核验时请提交自证请求。',
   };

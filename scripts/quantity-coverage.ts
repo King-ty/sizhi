@@ -1,4 +1,4 @@
-import type { UnitSelection } from '../lib/bridge/quantity.ts';
+import type { InputRule, UnitSelection } from '../lib/bridge/quantity.ts';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ParamFieldSpec, ParamSpec } from '../lib/bridge/types.ts';
@@ -10,7 +10,7 @@ type Source = {
   quote?: string; assumptions?: string[]; externalFacts?: string;
 };
 
-type Review = { key: string; signature: string; unit: UnitTag; basis: string; condition?: string; selection?: UnitSelection };
+type Review = { key: string; signature: string; unit: UnitTag; basis: string; condition?: string; selection?: UnitSelection; inputRule?: InputRule };
 export type UnitRegistry = { reviewedAt: string; entries: Review[] };
 type Slot = {
   key: string; signature: string; modelId: string; module: string; index: number; path: string;
@@ -79,9 +79,11 @@ export function* numericSlots(m: Source): Generator<Slot> {
 
 const conditional = new Set<UnitTag>(['measureThreshold', 'scaleThreshold', 'personOrBallot', 'rewardBasis']);
 
-function valid(review: { unit?: UnitTag; basis?: string; condition?: string; selection?: UnitSelection },
+function valid(review: { unit?: UnitTag; basis?: string; condition?: string; selection?: UnitSelection; inputRule?: InputRule },
   params: ParamSpec[], siblings?: ParamFieldSpec[]) {
   if (!review.unit || !Object.hasOwn(unitLabels, review.unit) || !review.basis?.trim()) return false;
+  if (review.inputRule !== undefined && (review.unit !== 'ymdKey' ||
+    !['validYmd', 'validYmd8'].includes(review.inputRule) || review.selection)) return false;
   if (!review.selection) return !conditional.has(review.unit);
   const { from, units } = review.selection;
   if (!review.condition?.trim() || !units || Array.isArray(units) || typeof units !== 'object') return false;
@@ -128,7 +130,7 @@ export function applyUnitRegistry(models: Source[], registry: UnitRegistry, upst
     } else if (row && (row.signature !== signature || !valid(row, model.params, siblings))) {
       field.unitStatus = 'stale';
     } else if (authored) {
-      if (row && (authored.unit !== row.unit || authored.condition !== row.condition || !sameSelection(authored.selection, row.selection))) field.unitStatus = 'conflict';
+      if (row && (authored.unit !== row.unit || authored.condition !== row.condition || authored.inputRule !== row.inputRule || !sameSelection(authored.selection, row.selection))) field.unitStatus = 'conflict';
       else {
         if (row) redundant.push(key);
         const { unit, ...source } = authored;
@@ -139,7 +141,7 @@ export function applyUnitRegistry(models: Source[], registry: UnitRegistry, upst
     } else if (row) {
       field.unit = row.unit;
       field.unitSource = { source: 'sizhi', basis: row.basis, ...(row.condition ? { condition: row.condition } : {}),
-        ...(row.selection ? { selection: row.selection } : {}) };
+        ...(row.selection ? { selection: row.selection } : {}), ...(row.inputRule ? { inputRule: row.inputRule } : {}) };
       local++;
     } else field.unitStatus = 'missing';
     if (mode === 'catalog' && !isDeepStrictEqual(stored, { unit: field.unit, source: field.unitSource, status: field.unitStatus })) {
@@ -152,7 +154,7 @@ export function applyUnitRegistry(models: Source[], registry: UnitRegistry, upst
     }
     slots.push({ ...position, key, signature, type: field.typeLabel, name: field.name,
       status: field.unitStatus ?? field.unitSource?.source, unit: field.unit,
-      basis: field.unitSource?.basis, condition: field.unitSource?.condition, selection: field.unitSource?.selection });
+      inputRule: field.unitSource?.inputRule, basis: field.unitSource?.basis, condition: field.unitSource?.condition, selection: field.unitSource?.selection });
   }
   const obsolete = [...pending.keys()].sort();
   const total = seen.size;

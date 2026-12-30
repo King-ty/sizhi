@@ -1,3 +1,4 @@
+import { calendarWarnings } from '../../lib/bridge/calendar.ts';
 import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { ProofControls, type ProofSettings } from './ProofControls.tsx';
 import { runTargetSet } from '../../lib/collide/multi.ts';
@@ -610,6 +611,7 @@ function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: 
         setErrText(r.message || '模型未返回结果（预计算模式下超出覆盖范围；可切换到 WASM 现场直调）');
       } else {
         setOutText(JSON.stringify(r.result, null, 2));
+        setErrText(calendarWarnings(spec.id, spec.params, parsed as JsonValue[]).map(w => w.reason).join(' '));
       }
     } catch (e) {
       if (!current()) return;

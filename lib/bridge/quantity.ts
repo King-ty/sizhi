@@ -34,3 +34,6 @@ export function resolvedUnit(
   const key = String(selector);
   return Object.hasOwn(selection.units, key) ? selection.units[key] : undefined;
 }
+
+/** Stronger than the unit. Only assigned to individually reviewed positions. */
+export type InputRule = 'validYmd' | 'validYmd8';

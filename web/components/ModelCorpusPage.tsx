@@ -1,3 +1,4 @@
+import { calendarWarnings } from '../../lib/bridge/calendar.ts';
 import { CopyValue } from './CopyValue.tsx';
 import { ModelPager, ModelSearch, useModelPicker } from './ModelPicker.tsx';
 import { namingIssue, parseExactJson, positionalArgs } from '../../lib/bridge/model-arguments.ts';
@@ -94,7 +95,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
   const beginCopy = useRunGuard();
   const beginQuote = useRunGuard();
   const [trialRunning, setTrialRunning] = useState(false);
-  const [trialResult, setTrialResult] = useState<{ status: string; result?: JsonValue; message?: string } | null>(null);
+  const [trialResult, setTrialResult] = useState<{ status: string; result?: JsonValue; message?: string; warning?: string } | null>(null);
   const [trialInputError, setTrialInputError] = useState('');
   const [reviewMdOpen, setReviewMdOpen] = useState(false);
   const [copyHint, setCopyHint] = useState('');
@@ -232,7 +233,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
         value: paramValues[i],
       })),
       runStatus: trialResult ? trialResult.status : 'not-run',
-      runMessage: trialResult?.message || '',
+      runMessage: trialResult?.warning || trialResult?.message || '',
       modelResult: trialResult?.result,
       upstreamCommit,
     };
@@ -265,7 +266,8 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
     setTrialRunning(true);
     try {
       const r = await bridge.run(selected.id, args);
-      if (current()) setTrialResult(r);
+      const warning = calendarWarnings(selected.id, selected.params, args).map(w => w.reason).join(' ');
+      if (current()) setTrialResult({ ...r, warning });
     } catch (e) {
       if (current()) setTrialResult({ status: 'error', message: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -518,6 +520,9 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
               </div>
               {trialResult && (
                 <div className={`manual-out ${trialResult.status === 'ok' ? '' : 'error-text'}`} data-testid="trial-result" data-status={trialResult.status}>
+                  {trialResult.warning && <div role="alert" className="error-text" data-testid="trial-warning">
+                    {trialResult.warning} 此结果仅供试算，相关自证须先更正日期。
+                  </div>}
                   {trialResult.status === 'ok' && <div className="muted small">本次仅试算模型，未核验法源。</div>}
                   {trialResult.status === 'ok'
                     ? `模型实算输出：${JSON.stringify(trialResult.result)}${typeof trialResult.result === 'string' ? `（${triToZhLabel(trialResult.result)}）` : ''}`
@@ -539,6 +544,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                 <div className="small" data-testid="review-params-summary">
                   参数填入值摘要：{paramValues.length > 0 ? paramValues.map((v, i) => `${selected.params[i]?.name || `p${i}`}=${JSON.stringify(v)}`).join('；') : '（0 参数模型）'}
                 </div>
+                {trialResult?.warning && <div className="error-text">{trialResult.warning} 相关自证须先更正日期。</div>}
                 <div className="small" data-testid="review-result-line" style={{ fontWeight: 600, marginTop: 4 }}>
                   模型实算结论：{trialResult ? (trialResult.status === 'ok' ? `${JSON.stringify(trialResult.result)}${typeof trialResult.result === 'string' ? `（${triToZhLabel(trialResult.result)}）` : ''}` : `未算出（${trialResult.message || trialResult.status}）`) : '尚未点击试算（点击上方「用 WASM 真算模型」）'}
                 </div>
