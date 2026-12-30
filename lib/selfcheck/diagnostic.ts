@@ -1,3 +1,4 @@
+import { pathSuffix } from '../bridge/argument-tree.ts';
 import { editionLabel } from '../verify/edition.ts';
 import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue } from '../bridge/types.ts';
@@ -32,19 +33,21 @@ function formatFactLine(f: KeyFactItem, kind: 'critical' | 'irrelevant'): string
 export function jointSummary(joint: JointElimination): string[] {
   const { groups, attempts, alternatives, requireOneOf, stop, untestedSets, excluded } = joint;
   const other = excluded.filter(p => p.reason === 'unsupported').length;
+  const omitted = excluded.filter(p => p.reason === 'budget');
   const coverage = stop === 'complete' ? '已覆盖全部可消元组合。' : stop === 'budget'
     ? `联合计算达到预算，${untestedSets === null ? '还有' : `还有 ${untestedSets} 个`}未测组合。请勿推断未测组合的结果。`
     : '没有可消元的已知参数。';
-  const names = new Map(groups.map(g => [g.id, g.refs.map(r => `${r.claimId} 参数#${r.argIndex + 1}`).join('、')]));
+  const names = new Map(groups.map(g => [g.id, g.refs.map(r => `${r.claimId} 参数#${r.argIndex + 1}${pathSuffix(r.path)}`).join('、')]));
   const describe = (id: string) => `${id}（${names.get(id)}）`;
   const lines = [
     `共 ${groups.length} 项事实，单项及联合重算 ${attempts.length} 组，联合预算 ${joint.jointBudget} 组。${coverage}`,
-    `原本未知 ${excluded.length - other} 项，类型不支持置未知 ${other} 项。以下结论仅在其余输入不变时适用。`,
+    `原本未知 ${excluded.length - other - omitted.length} 项，类型不支持置未知 ${other} 项。以下结论仅在其余输入不变时适用。`,
+    ...(omitted.length ? [`单项预算未覆盖 ${omitted.length} 个位置。这些事实须保留。`] : []),
   ];
   for (const group of requireOneOf) lines.push(`至少核实一项：${group.map(describe).join(' 或 ')}。`);
   if (alternatives.length) {
     const choices = alternatives.map(set => set.retain.length
-      ? `保留 ${set.retain.map(describe).join(' 和 ')}` : '将所有可消元项置为未知');
+      ? `保留 ${set.retain.map(describe).join(' 和 ')}` : omitted.length ? '只将本次已测的事实置为未知，保留预算外的位置' : '将所有可消元项置为未知');
     lines.push(`实算确认可以${choices.join('，或 ')}。${choices.length > 1 ? '请只选一组，不要合并各组可省略的项目。' : ''}`);
   }
   return lines;
