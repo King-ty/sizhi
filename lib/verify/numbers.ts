@@ -304,6 +304,13 @@ function convert(token: Token, target?: UnitTag): number | string {
   return Number.isSafeInteger(result) ? result : '换算结果超出安全整数精度';
 }
 
+function matchedNumber(token: Token, modelUnit: UnitTag, n: number): NumberMatch {
+  return {
+    raw: token.raw, start: token.start, end: token.end, sourceUnit: token.unit,
+    modelUnit, value: n, conversion: `${token.raw} = ${n}${modelUnit === 'none' ? '（无量纲）' : labels[modelUnit]}`,
+  };
+}
+
 // Positions are UTF-16 offsets into the original material, with an exclusive end.
 // Tokenize the enclosing material so an excerpt cannot start in the middle of an amount.
 export function matchNumber(text: string, expected: number, modelUnit?: UnitTag, from = 0, to = text.length):
@@ -319,14 +326,30 @@ export function matchNumber(text: string, expected: number, modelUnit?: UnitTag,
     }
     const n = convert(token, modelUnit);
     if (n === expected && modelUnit) {
-      return { ok: true, match: {
-        raw: token.raw, start: token.start, end: token.end, sourceUnit: token.unit,
-        modelUnit, value: n, conversion: `${token.raw} = ${n}${modelUnit === 'none' ? '（无量纲）' : labels[modelUnit]}`,
-      } };
+      return { ok: true, match: matchedNumber(token, modelUnit, n) };
     }
     if (misses.length < 6) misses.push(`${token.raw.slice(0, 60)}（${typeof n === 'number' ? `换算得到 ${n}` : n}）`);
   }
   return { ok: false, reason: `数值参数 ${expected} 未匹配。${misses.join('，') || '摘录中没有完整数字'}` };
+}
+
+/** Index a verified excerpt once for every unit actually requested by the
+ * argument. The number of distinct units is bounded by the model vocabulary. */
+export function indexNumbers(
+  text: string, from: number, to: number, requested: Set<UnitTag>,
+): Map<UnitTag, Map<number, NumberMatch>> {
+  const indexed = new Map<UnitTag, Map<number, NumberMatch>>();
+  for (const tag of requested) indexed.set(tag, new Map());
+  for (const token of tokens(text)) {
+    if (token.start >= to) break;
+    if (token.start < from || token.end > to) continue;
+    for (const [tag, found] of indexed) {
+      const n = convert(token, tag);
+      if (typeof n !== 'number' || found.has(n)) continue;
+      found.set(n, matchedNumber(token, tag, n));
+    }
+  }
+  return indexed;
 }
 
 export function extractNumbersFromText(text: string): number[] {
