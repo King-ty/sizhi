@@ -1,3 +1,4 @@
+import { resolveFilingClocks, type ClockConversion } from '../../lib/bridge/filing-clock.ts';
 import { calendarWarnings } from '../../lib/bridge/calendar.ts';
 import { CopyValue } from './CopyValue.tsx';
 import { ModelPager, ModelSearch, useModelPicker } from './ModelPicker.tsx';
@@ -95,7 +96,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
   const beginCopy = useRunGuard();
   const beginQuote = useRunGuard();
   const [trialRunning, setTrialRunning] = useState(false);
-  const [trialResult, setTrialResult] = useState<{ status: string; result?: JsonValue; message?: string; warning?: string } | null>(null);
+  const [trialResult, setTrialResult] = useState<{ status: string; result?: JsonValue; message?: string; warning?: string; clocks?: ClockConversion[] } | null>(null);
   const [trialInputError, setTrialInputError] = useState('');
   const [reviewMdOpen, setReviewMdOpen] = useState(false);
   const [copyHint, setCopyHint] = useState('');
@@ -233,6 +234,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
         value: paramValues[i],
       })),
       runStatus: trialResult ? trialResult.status : 'not-run',
+      clockConversions: trialResult?.clocks,
       runMessage: trialResult?.warning || trialResult?.message || '',
       modelResult: trialResult?.result,
       upstreamCommit,
@@ -261,13 +263,14 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
     const current = beginTrial();
     beginCopy();
     setCopyHint('');
-    const args: JsonValue[] = paramValues.slice();
+    const input: JsonValue[] = paramValues.slice();
     setTrialResult(null);
     setTrialRunning(true);
     try {
+      const { args, conversions } = resolveFilingClocks(selected.params, input);
       const r = await bridge.run(selected.id, args);
       const warning = calendarWarnings(selected.id, selected.params, args).map(w => w.reason).join(' ');
-      if (current()) setTrialResult({ ...r, warning });
+      if (current()) setTrialResult({ ...r, warning, clocks: conversions });
     } catch (e) {
       if (current()) setTrialResult({ status: 'error', message: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -520,6 +523,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
               </div>
               {trialResult && (
                 <div className={`manual-out ${trialResult.status === 'ok' ? '' : 'error-text'}`} data-testid="trial-result" data-status={trialResult.status}>
+                  {trialResult.clocks?.map(c => <div key={c.calculation} className="small">{c.calculation}</div>)}
                   {trialResult.warning && <div role="alert" className="error-text" data-testid="trial-warning">
                     {trialResult.warning} 此结果仅供试算，相关自证须先更正日期。
                   </div>}
@@ -544,6 +548,9 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                 <div className="small" data-testid="review-params-summary">
                   参数填入值摘要：{paramValues.length > 0 ? paramValues.map((v, i) => `${selected.params[i]?.name || `p${i}`}=${JSON.stringify(v)}`).join('；') : '（0 参数模型）'}
                 </div>
+                {trialResult?.clocks?.map(c => <div className="small" key={c.calculation}>
+                  {c.calculation}，实际传入 <code>{JSON.stringify(c.minutes)}</code>
+                </div>)}
                 {trialResult?.warning && <div className="error-text">{trialResult.warning} 相关自证须先更正日期。</div>}
                 <div className="small" data-testid="review-result-line" style={{ fontWeight: 600, marginTop: 4 }}>
                   模型实算结论：{trialResult ? (trialResult.status === 'ok' ? `${JSON.stringify(trialResult.result)}${typeof trialResult.result === 'string' ? `（${triToZhLabel(trialResult.result)}）` : ''}` : `未算出（${trialResult.message || trialResult.status}）`) : '尚未点击试算（点击上方「用 WASM 真算模型」）'}

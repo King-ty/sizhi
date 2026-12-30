@@ -101,3 +101,39 @@ test('显式的零、未知、空值、假、空字符串、空列表和零参�
   await run.click();
   await expect(field('trial-result')).toHaveAttribute('data-status', 'ok');
 });
+
+test('提交与截止同日，旧数组按分钟显示，缺填不补值，具名 JSON 和审阅单可追溯', async ({ page }) => {
+  const field = (id: string) => page.getByTestId(id);
+  await page.goto('/#library');
+  await choose(page, calendar);
+  const id = 'param-input-1-field-filingClock';
+  const filing = field(id + '-submittedAt'), deadline = field(id + '-deadlineAt');
+  const input = field('trial-args-json'), run = field('run-model-trial-btn');
+  await expect(filing).toHaveValue('');
+  await expect(deadline).toHaveValue('');
+  await field('trial-json-details').locator('summary').click();
+  await input.fill(JSON.stringify([{ op: 'lit', value: 'workday' },
+    { ...facts, filingDate: { year: 2025, month: 4, day: 1 }, filingClock: [11, 0] }]));
+  await expect(filing).toHaveValue('00:11');
+  await expect(deadline).toHaveValue('00:00');
+  await filing.fill('11:00');
+  await deadline.clear();
+  await expect(run).toBeDisabled();
+  await deadline.fill('24:01');
+  await expect(run).toBeDisabled();
+  await deadline.fill('24:00');
+  await expect(field(id + '-minutes')).toContainText('[660,1440]');
+  await expect(input).toHaveValue(/"deadlineAt":"24:00"/);
+  await run.click();
+  await expect(field('trial-result')).toContainText('established');
+  await expect(field('review-md-text')).toHaveValue(/11:00.*660.*24:00.*1440/);
+  await deadline.fill('10:00');
+  await expect(field('trial-result')).toHaveCount(0);
+  await run.click();
+  await expect(field('trial-result')).toContainText('negated');
+  await field(id + '-none').check();
+  await expect(input).toHaveValue(/"filingClock":null/);
+  await field(id + '-none').uncheck();
+  await expect(deadline).toHaveValue('');
+  await expect(run).toBeDisabled();
+});

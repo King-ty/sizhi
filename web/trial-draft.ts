@@ -1,3 +1,4 @@
+import { filingClockValue } from '../lib/bridge/filing-clock.ts';
 import type { JsonValue, ParamFieldSpec } from '../lib/bridge/types.ts';
 import { validateValueAgainstParam } from '../lib/bridge/schema-validate.ts';
 
@@ -34,6 +35,9 @@ export function trialErrors(params: ParamFieldSpec[], draft: DraftValue[]): (str
     const label = '参数 ' + (i + 1) + '（' + param.name + '）';
     const missing = missingPath(draft[i], label);
     if (missing) return missing + ' 尚未填写';
-    return validateValueAgainstParam(param, draft[i], label);
+    try {
+      const actual = filingClockValue(param, draft[i] as JsonValue, i, []);
+      return validateValueAgainstParam(param, actual, label);
+    } catch (err) { return err instanceof Error ? err.message : String(err); }
   });
 }

@@ -1,3 +1,5 @@
+import { CLOCK_FORMAT, clockMinutes, displayClock } from '../../lib/bridge/filing-clock.ts';
+import { isFilingClock } from '../../lib/bridge/quantity.ts';
 import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ParamFieldSpec } from '../../lib/bridge/types.ts';
@@ -291,6 +293,43 @@ export function ParamValueInput(props: InputProps) {
   return <DraftEditor {...props} onChange={v => { if (isFilled(v)) props.onChange(v); }} />;
 }
 
+function FilingClockEditor({ value, baseTestId, onChange, disabled }: Props) {
+  const old = Array.isArray(value);
+  const get = (index: number, key: string) => {
+    if (Array.isArray(value)) {
+      const n = value[index];
+      return typeof n === 'number' ? displayClock(n) : undefined;
+    }
+    const text = value && typeof value === 'object' ? value[key] : undefined;
+    return typeof text === 'string' ? text : undefined;
+  };
+  const submittedAt = get(0, 'submittedAt'), deadlineAt = get(1, 'deadlineAt');
+  const minutes = [clockMinutes(submittedAt), clockMinutes(deadlineAt)];
+  const field = (label: string, name: string, text?: string) => (
+    <label className="filing-clock-field">
+      {label}时刻
+      <input type="text" placeholder="HH:MM" autoComplete="off" disabled={disabled} value={text ?? ''}
+        aria-invalid={!!text && clockMinutes(text) === undefined}
+        data-testid={baseTestId + '-' + name} onChange={e => onChange({
+          format: CLOCK_FORMAT, submittedAt, deadlineAt, [name]: e.target.value || undefined,
+        })} />
+    </label>
+  );
+  return <div className="pvi-group" data-testid={baseTestId}>
+    <div className="filing-clock-fields">
+      {field('提交', 'submittedAt', submittedAt)}
+      {field('截止', 'deadlineAt', deadlineAt)}
+    </div>
+    <div className="muted small">同一天的 00:00 是日初，24:00 是日末。截止更早不会自动顺延。</div>
+    <div data-testid={baseTestId + '-minutes'} className="small">
+      {minutes.every(n => n !== undefined)
+        ? <span>传入分钟数 <code>{JSON.stringify(minutes)}</code>（提交、截止）</span>
+        : old ? <span className="error-text">原数组 {JSON.stringify(value)} 含无效钟点，保留原值试算。</span>
+          : '请填齐两个时刻，或明确选择空值。'}
+    </div>
+  </div>;
+}
+
 function DraftEditor(props: Props) {
   const initial = (s: ParamFieldSpec) => props.trial ? undefined : defaultArgForParam(s);
   const blankOption = props.trial ? <option value="">请选择</option> : null;
@@ -497,6 +536,10 @@ function DraftEditor(props: Props) {
     }
 
     case 'tuple': {
+      if (props.trial && isFilingClock(spec)) return <div className="pvi-wrap">
+        <FilingClockEditor {...props} />
+        {toggleBtn}
+      </div>;
       const items = spec.items || [];
       const arr = Array.isArray(value) ? value : [];
       return (

@@ -1,4 +1,4 @@
-import type { InputRule, UnitSelection } from '../lib/bridge/quantity.ts';
+import { inputRuleMatches, type InputRule, type UnitSelection } from '../lib/bridge/quantity.ts';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ParamFieldSpec, ParamSpec } from '../lib/bridge/types.ts';
@@ -82,8 +82,7 @@ const conditional = new Set<UnitTag>(['measureThreshold', 'scaleThreshold', 'per
 function valid(review: { unit?: UnitTag; basis?: string; condition?: string; selection?: UnitSelection; inputRule?: InputRule },
   params: ParamSpec[], siblings?: ParamFieldSpec[]) {
   if (!review.unit || !Object.hasOwn(unitLabels, review.unit) || !review.basis?.trim()) return false;
-  if (review.inputRule !== undefined && (review.unit !== 'ymdKey' ||
-    !['validYmd', 'validYmd8'].includes(review.inputRule) || review.selection)) return false;
+  if (review.inputRule !== undefined && (!inputRuleMatches(review.inputRule, review.unit) || review.selection)) return false;
   if (!review.selection) return !conditional.has(review.unit);
   const { from, units } = review.selection;
   if (!review.condition?.trim() || !units || Array.isArray(units) || typeof units !== 'object') return false;
@@ -155,6 +154,11 @@ export function applyUnitRegistry(models: Source[], registry: UnitRegistry, upst
     slots.push({ ...position, key, signature, type: field.typeLabel, name: field.name,
       status: field.unitStatus ?? field.unitSource?.source, unit: field.unit,
       inputRule: field.unitSource?.inputRule, basis: field.unitSource?.basis, condition: field.unitSource?.condition, selection: field.unitSource?.selection });
+  }
+  const clocks = new Set(slots.filter(s => s.inputRule === 'filingClock').map(s => s.key));
+  for (const key of clocks) {
+    const pair = key.slice(0, -1) + (key.endsWith('0') ? '1' : '0');
+    if (!/\/position\/[01]$/.test(key) || !clocks.has(pair)) throw new Error('缺少成对的提交与截止时刻 ' + key);
   }
   const obsolete = [...pending.keys()].sort();
   const total = seen.size;

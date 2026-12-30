@@ -36,4 +36,14 @@ export function resolvedUnit(
 }
 
 /** Stronger than the unit. Only assigned to individually reviewed positions. */
-export type InputRule = 'validYmd' | 'validYmd8';
+export type InputRule = 'validYmd' | 'validYmd8' | 'filingClock';
+
+export function inputRuleMatches(rule: string, unit?: string): rule is InputRule {
+  return rule === 'filingClock' ? unit === 'minuteOfDay'
+    : (rule === 'validYmd' || rule === 'validYmd8') && unit === 'ymdKey';
+}
+
+export function isFilingClock(spec: ParamFieldSpec): boolean {
+  return spec.kind === 'tuple' && spec.items?.length === 2 &&
+    spec.items.every(f => f.kind === 'int' && !f.unitStatus && f.unit === 'minuteOfDay' && f.unitSource?.inputRule === 'filingClock');
+}

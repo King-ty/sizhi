@@ -1,3 +1,4 @@
+import type { ClockConversion } from '../bridge/filing-clock.ts';
 import type { CheckResult, Unavailable } from './finite-domains.ts';
 import type { ArgumentPath } from '../bridge/argument-tree.ts';
 import type { NumberMatch } from '../verify/numbers.ts';
@@ -124,6 +125,7 @@ export interface SelfCheckRequest {
 }
 
 export interface SelfCheckReproducibility {
+  clockConversions?: (ClockConversion & { claimId: string; modelId: string })[];
   upstreamCommit: string;
   corpusContentHash: string;
   modelOutputs: Record<string, JsonValue>;

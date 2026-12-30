@@ -261,6 +261,10 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
 .pvi-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
 .pvi-wrap > select, .pvi-wrap > input { min-width: 180px; }
 .pvi-group { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 4px; background: var(--subtle); width: 100%; }
+.filing-clock-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 10px; margin-bottom: 8px; }
+.filing-clock-field { display: grid; gap: 4px; font-size: 0.9rem; font-weight: 600; }
+.filing-clock-field input { width: 100%; font-variant-numeric: tabular-nums; }
+.filing-clock-field input[aria-invalid="true"] { outline: 2px solid var(--error); }
 .pvi-subfield { margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--line); }
 .pvi-list-item { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; }
 .trial-actions > span { flex-basis: 100%; }

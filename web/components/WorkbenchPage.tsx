@@ -1,3 +1,4 @@
+import { resolveFilingClocks } from '../../lib/bridge/filing-clock.ts';
 import { calendarWarnings } from '../../lib/bridge/calendar.ts';
 import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { ProofControls, type ProofSettings } from './ProofControls.tsx';
@@ -604,14 +605,15 @@ function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: 
       const parsed = parseExactJson(argsText);
       if (!Array.isArray(parsed)) throw new Error('请输入 JSON 数组，每个元素对应一个上游模型参数');
       if (parsed.length !== spec.params.length) throw new Error(`参数个数须为 ${spec.params.length} 个，当前为 ${parsed.length} 个`);
-      const r = await bridge.run(spec.id, parsed as JsonValue[]);
+      const { args, conversions } = resolveFilingClocks(spec.params, parsed as JsonValue[]);
+      const r = await bridge.run(spec.id, args);
       if (!current()) return;
       if (r.status !== 'ok') {
         setOutText('');
         setErrText(r.message || '模型未返回结果（预计算模式下超出覆盖范围；可切换到 WASM 现场直调）');
       } else {
-        setOutText(JSON.stringify(r.result, null, 2));
-        setErrText(calendarWarnings(spec.id, spec.params, parsed as JsonValue[]).map(w => w.reason).join(' '));
+        setOutText([JSON.stringify(r.result, null, 2), ...conversions.map(c => c.calculation)].join('\n'));
+        setErrText(calendarWarnings(spec.id, spec.params, args).map(w => w.reason).join(' '));
       }
     } catch (e) {
       if (!current()) return;

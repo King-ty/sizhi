@@ -83,6 +83,9 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
   lines.push(`检查统计：通过 ${report.stats.passed} 项 / 打回 ${report.stats.failed} 项（模型真跑 ${report.stats.modelRuns} 次，Lean 公式求值 ${report.stats.logicEvals} 次）`);
   lines.push('');
 
+  for (const clock of report.reproducibility.clockConversions ?? []) {
+    lines.push('论据 ' + clock.claimId + ' 钟点换算 ' + clock.calculation + '，实际传入 ' + JSON.stringify(clock.minutes));
+  }
   report.checks.forEach((c, idx) => {
     const mark = c.ok ? '✓' : '✗';
     lines.push(`[${idx + 1}] ${mark} ${c.title} · ${c.target}`);

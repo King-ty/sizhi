@@ -1,3 +1,4 @@
+import { clockCalculation, clockMinutes } from '../bridge/filing-clock.ts';
 import { unitLabels } from '../ir/units.ts';
 import type { UnitTag } from '../ir/types.ts';
 
@@ -202,6 +203,11 @@ function* scalarTokens(text: string): Generator<Token> {
   const pattern = /(?:[负+-]\s*)?[0-9零一二三四五六七八九十百千万亿]+(?:[.,点]+[0-9零一二三四五六七八九十百千万亿]+)*(?:[Ee][+-]?\d+)?/g;
   for (let m; (m = pattern.exec(source));) {
     const start = m.index;
+    // The 零点 in 距零点660分钟 is the origin, not a decimal prefix.
+    if (source[start - 1] === '距' && /^零点[0-9]+分钟/.test(source.slice(start))) {
+      pattern.lastIndex = start + 2;
+      continue;
+    }
     let numericEnd = pattern.lastIndex;
     const tailScale = /^\s+(万亿|[亿万千百])(?=\s*(?:元|分|个|工作日|天|日|小时|月))/.exec(source.slice(numericEnd));
     if (tailScale) numericEnd += tailScale[0].length;
@@ -385,11 +391,31 @@ function explicitPeriodLabel(token: Token, unit: UnitTag, text: string, from: nu
   return false;
 }
 
+function* clockReadings(text: string, from: number, to: number): Generator<NumberMatch> {
+  for (const m of text.matchAll(/[0-9]{2}[:：][0-9]{2}/g)) {
+    const start = m.index, end = start + m[0].length;
+    if (start >= to) break;
+    if (start < from || end > to) continue;
+    const before = text.slice(Math.max(0, start - 12), start).trimEnd();
+    const after = text.slice(end, end + 12).trimStart();
+    if (/[0-9]/.test(text[start - 1] ?? '') || /(?:[.+~～至—-]|[0-9][:：]|约|约为|左右|[0-9]到)$/.test(before) ||
+      /^(?:[0-9:：~～至—-]|[.][0-9]|左右|到[0-9])/.test(after)) continue;
+    const raw = m[0];
+    const value = clockMinutes(raw.replace('：', ':'));
+    if (value === undefined) continue;
+    yield { raw, start, end, sourceUnit: 'minuteOfDay', modelUnit: 'minuteOfDay', value,
+      conversion: clockCalculation(raw, value) };
+  }
+}
+
 // Tokenize the enclosing material so an excerpt cannot start in the middle of an amount.
 export function matchNumber(text: string, expected: number, modelUnit?: UnitTag, from = 0, to = text.length, explicitPeriod = false):
   { ok: true; match: NumberMatch } | { ok: false; reason: string } {
   if (!Number.isSafeInteger(expected)) return { ok: false, reason: '数值参数超出安全整数精度' };
   const misses: string[] = [];
+  if (modelUnit === 'minuteOfDay') {
+    for (const match of clockReadings(text, from, to)) if (match.value === expected) return { ok: true, match };
+  }
   for (const token of tokens(text)) {
     if (token.start >= to) break;
     if (token.end <= from) continue;
@@ -425,6 +451,10 @@ export function indexNumbers(
       if (typeof n !== 'number' || found.has(n)) continue;
       found.set(n, matchedNumber(token, tag, n));
     }
+  }
+  const times = indexed.get('minuteOfDay');
+  if (times) for (const match of clockReadings(text, from, to)) {
+    if (!times.has(match.value)) times.set(match.value, match);
   }
   return indexed;
 }
