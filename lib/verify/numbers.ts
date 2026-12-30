@@ -89,7 +89,7 @@ function parseDecimal(token: string): Fraction | null {
 
 const labels = { ...unitLabels, none: '无量纲', day: '日', workday: '工作日', month: '月' };
 type Unit = UnitTag | 'unknown';
-type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null };
+type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null; parts?: Token[] };
 export type NumberMatch = {
   raw: string; start: number; end: number; sourceUnit: Unit; modelUnit: UnitTag;
   value: number; conversion: string;
@@ -197,7 +197,7 @@ const suffixes = Object.keys(unitMap).sort((a, b) => b.length - a.length)
 const unitPattern = new RegExp('^(?:个)?(' + suffixes.join('|') + ')');
 
 // Consume a whole numeric run before validating it. Invalid grouping cannot yield a valid suffix.
-function* tokens(text: string): Generator<Token> {
+function* scalarTokens(text: string): Generator<Token> {
   const source = normalize(text);
   const pattern = /(?:[负+-]\s*)?[0-9零一二三四五六七八九十百千万亿]+(?:[.,点]+[0-9零一二三四五六七八九十百千万亿]+)*(?:[Ee][+-]?\d+)?/g;
   for (let m; (m = pattern.exec(source));) {
@@ -289,6 +289,66 @@ const scales: Partial<Record<UnitTag, [string, bigint]>> = {
   second: ['time', 1n], minute: ['time', 60n], hour: ['time', 3600n],
 };
 
+function secondsPer(unit: Unit): bigint | undefined {
+  return unit === 'hour' ? 3600n : unit === 'minute' ? 60n : unit === 'second' ? 1n : undefined;
+}
+
+// Group before filtering by excerpt. An unordered or malformed run is still a
+// single span, so neither the first nor the last part can support a total.
+function* tokens(text: string): Generator<Token> {
+  let pending: (Token & { parts: Token[] }) | undefined;
+  for (const token of scalarTokens(text)) {
+    const scale = secondsPer(token.unit);
+    if (pending) {
+      if (scale && !text.slice(pending.end, token.start).trim()) {
+        const parts = pending.parts;
+        const previous = secondsPer(parts.at(-1)!.unit)!;
+        const a = pending.value, b = token.value;
+        if (!a || !b || previous <= scale || a.numerator < 0n || b.numerator < 0n ||
+          /^[+负＋−－-]/.test(token.raw)) pending.value = null;
+        else pending.value = {
+          numerator: a.numerator * b.denominator + b.numerator * scale * a.denominator,
+          denominator: a.denominator * b.denominator,
+        };
+        pending.end = token.end;
+        if (parts.length < 4) parts.push(token);
+        continue;
+      }
+      yield finishDuration(text, pending);
+      pending = undefined;
+    }
+    if (!scale) { yield token; continue; }
+    pending = { ...token, unit: 'second', parts: [token],
+      value: token.value && { ...token.value, numerator: token.value.numerator * scale } };
+  }
+  if (pending) yield finishDuration(text, pending);
+}
+
+function finishDuration(text: string, span: Token & { parts: Token[] }): Token {
+  const out = span.parts.length === 1 ? span.parts[0] : { ...span, raw: text.slice(span.start, span.end) };
+  const left = text.slice(Math.max(0, span.start - 16), span.start).trimEnd();
+  const right = text.slice(span.end, span.end + 16).trimStart();
+  // Do not turn an endpoint, a clock reading or the unambiguous fragment
+  // of an unsupported expression into an exact duration.
+  if (/(?:小时|分钟|秒|\d)\s*(?:到|至|[-—~～]|又)$/.test(left)
+    || /(?:[0-9零一二三四五六七八九十百]\s*(?:时|天|工作日)|不满|不到|超过|至少|至多)$/.test(left)
+    || /^(?:到|至|[-—~～]|半|又|以内|以上|以下|左右|上下)/.test(right)
+    || /^[0-9零一二三四五六七八九十百]+\s*分(?!钟)/.test(right)) out.value = null;
+  return out;
+}
+
+function durationCalculation(token: Token, target: UnitTag): string {
+  if (!token.parts) return '';
+  const divisor = secondsPer(target)!;
+  return token.parts.map(part => {
+    const multiplier = secondsPer(part.unit)!;
+    const v = part.value!;
+    const n = v.denominator === 1n ? String(v.numerator) : '(' + v.numerator + ' / ' + v.denominator + ')';
+    if (multiplier === divisor) return n;
+    return multiplier > divisor ? n + ' × ' + multiplier / divisor : n + ' ÷ ' + divisor / multiplier;
+  }).join(' + ') + ' = ';
+}
+
 function convert(token: Token, target?: UnitTag): number | string {
   if (!token.value) return '数字格式、分组或精度不明确';
   const source = token.unit;
@@ -307,7 +367,7 @@ function convert(token: Token, target?: UnitTag): number | string {
 function matchedNumber(token: Token, modelUnit: UnitTag, n: number): NumberMatch {
   return {
     raw: token.raw, start: token.start, end: token.end, sourceUnit: token.unit,
-    modelUnit, value: n, conversion: `${token.raw} = ${n}${modelUnit === 'none' ? '（无量纲）' : labels[modelUnit]}`,
+    modelUnit, value: n, conversion: `${token.raw} = ${durationCalculation(token, modelUnit)}${n}${modelUnit === 'none' ? '（无量纲）' : labels[modelUnit]}`,
   };
 }
 
