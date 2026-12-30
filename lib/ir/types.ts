@@ -1,6 +1,7 @@
-export type Tri = 'established' | 'negated' | 'undetermined';
+import type { UnitTag } from './units.ts';
+export type { UnitTag } from './units.ts';
 
-export type UnitTag = 'none' | 'yuan' | 'fen' | 'day' | 'hour' | 'workday' | 'month' | 'year';
+export type Tri = 'established' | 'negated' | 'undetermined';
 
 export type ScalarType = 'tri' | 'int';
 

@@ -7,6 +7,8 @@
 // 5. Runs real native model executions for ≥5 schema test vectors per model and precompute bundles.
 // 6. Marks quoteVerbatim via locked corpus, emits catalog/manifest and full-corpus packs.
 
+import { loadUnitRegistry } from './quantity-table.ts';
+import { applyUnitRegistry } from './quantity-coverage.ts';
 import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -727,6 +729,12 @@ export async function buildModelData(opts = {}) {
   console.log(`[bridge] lawTitle 解析分层统计：${[...layerCounts.entries()].sort().map(([k, v]) => `${k}=${v}`).join(', ')}；quoteVerbatim=true 模型数 ${enriched.filter((m) => m.quoteVerbatim).length}`);
 
   const typeSupportedEnriched = enriched.filter((m) => m.typeSupported === true);
+  const units = loadUnitRegistry(ROOT);
+  const coverage = applyUnitRegistry(typeSupportedEnriched, units, cfg.commit);
+  const numericIds = new Set(coverage.slots.map(slot => slot.modelId));
+  fs.writeFileSync(path.join(cacheDir, 'quantity-coverage.json'), JSON.stringify(coverage, null, 2));
+  console.log(`[units] 数值位置 ${coverage.total}，上游 ${coverage.upstream}，本地 ${coverage.local}，未核实 ${coverage.unresolved}。`);
+  if (!coverage.complete) throw new Error('[units] 未达到当前锁定版本的数值位置覆盖要求。请复核 .cache/bridge/quantity-coverage.json 后重新构建。');
   console.log(`[bridge] 生成参数 schema 测试向量（每模型 8 组，要求 ≥5）与预计算组合，开始原生批量真算...`);
   /** @type {Map<string, ReturnType<typeof generateSchemaSamples>>} */
   const sampleVectorsByModel = new Map();
@@ -800,7 +808,7 @@ export async function buildModelData(opts = {}) {
       exhaustive: gen.exhaustive,
       paramCount: m.params.length,
       quoteVerified: Boolean(m.quoteVerbatim),
-      hasNumeric: m.params.some((p) => p.kind === 'int' || p.kind === 'option-int'),
+      hasNumeric: numericIds.has(m.id),
     });
   }
 

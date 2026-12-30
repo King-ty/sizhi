@@ -1,3 +1,4 @@
+import { unitChoices } from './units.ts';
 import { projectConditions } from './condition-graph.ts';
 import { isTri } from './eval.ts';
 import type { DraftRule, Expr, UnitTag } from './types.ts';
@@ -11,7 +12,7 @@ function sameTree(a: unknown, b: unknown): boolean {
     && sameTree((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-export const unitChoices: UnitTag[] = ['none', 'year', 'month', 'day', 'workday', 'hour', 'yuan', 'fen'];
+export { unitChoices } from './units.ts';
 
 /** Preserve an imported draft for editing, but don't silently coerce unknown references or incompatible units. */
 export function draftIssue(rule: DraftRule): string | null {

@@ -1,3 +1,4 @@
+import type { UnitSelection } from './quantity.ts';
 import type { EditionLink } from '../verify/edition.ts';
 import type { Tri, UnitTag } from '../ir/types.ts';
 
@@ -32,6 +33,12 @@ export interface ParamFieldSpec {
   typeLabel: string;
   kind: ParamKind;
   unit?: UnitTag;
+  /** Full identity from Lean. A short type label is insufficient for a shared field. */
+  leanDeclaration?: string;
+  unitSource?: { source: 'upstream' | 'sizhi'; basis: string; condition?: string; selection?: UnitSelection };
+  unitStatus?: 'missing' | 'conflict' | 'stale';
+  /** A finite function may return a different quantity for each domain key. */
+  returnsByKey?: Record<string, ParamFieldSpec>;
   fields?: ParamFieldSpec[];
   optionInner?: string;
   leanType?: string;

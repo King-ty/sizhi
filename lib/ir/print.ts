@@ -1,3 +1,4 @@
+import { unitLabels } from './units.ts';
 import { hasBranches } from './eval.ts';
 import type { DraftRule, Expr, Tri, UnitTag, VarDecl } from './types.ts';
 
@@ -7,23 +8,12 @@ const TRI_ZH: Record<Tri, string> = {
   undetermined: '待核（信息不足）',
 };
 
-const UNIT_ZH: Record<UnitTag, string> = {
-  none: '',
-  yuan: '元',
-  fen: '分',
-  day: '天',
-  hour: '小时',
-  workday: '个工作日',
-  year: '年',
-  month: '个月',
-};
-
 export function triToZh(t: Tri): string {
   return TRI_ZH[t] ?? String(t);
 }
 
 export function unitToZh(u: UnitTag | undefined): string {
-  return u ? UNIT_ZH[u] ?? '' : '';
+  return u ? unitLabels[u] ?? '' : '';
 }
 
 export function exprToZh(expr: Expr, vars: readonly VarDecl[] = []): string {

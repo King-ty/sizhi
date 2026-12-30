@@ -45,18 +45,6 @@ def strHasSubstr (s sub : String) : Bool :=
     | _ :: tl => (lsub.isPrefixOf xs) || go tl
   go s.toList
 
-private def inferUnit (fieldName typeLabel contextText : String) : String :=
-  if typeLabel != "Nat" && typeLabel != "Int" && typeLabel != "Option Nat" then "none"
-  else
-    let all := fieldName ++ " " ++ contextText
-    if strHasSubstr all "Fen" then "fen"
-    else if strHasSubstr all "Yuan" then "yuan"
-    else if strHasSubstr all "Hours" || strHasSubstr all "小时" then "hour"
-    else if strHasSubstr all "Months" || strHasSubstr all "个月" then "month"
-    else if strHasSubstr all "工作日" || strHasSubstr all "Workday" then "workday"
-    else if strHasSubstr all "Days" || strHasSubstr all "日" || strHasSubstr all "天" then "day"
-    else "none"
-
 private def shortNameStr (n : Name) : String :=
   match n with
   | .str _ s => s
@@ -1757,24 +1745,24 @@ private partial def attachPropBool (ref : IO.Ref Nat) (topFvs : List (Expr × St
     | _ => return .error "找不到 ADT 类型归纳信息"
   | _ => return .error "该返回类型组合暂不支持 Prop 内嵌输出"
 
-private partial def paramFieldJson (fname : String) (d : TDesc) (ctx : String) : Json :=
+private partial def paramFieldJson (fname : String) (d : TDesc) : Json :=
   match d with
-  | .nat => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Nat"), ("kind", Json.str "int"), ("leanType", Json.str "Nat"), ("unit", Json.str (inferUnit fname "Nat" ctx))]
-  | .int => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Int"), ("kind", Json.str "int"), ("leanType", Json.str "Int"), ("unit", Json.str (inferUnit fname "Int" ctx))]
+  | .nat => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Nat"), ("kind", Json.str "int"), ("leanType", Json.str "Nat")]
+  | .int => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Int"), ("kind", Json.str "int"), ("leanType", Json.str "Int")]
   | .bool => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Bool"), ("kind", Json.str "bool"), ("unit", Json.str "none")]
   | .tri => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "FactStatus"), ("kind", Json.str "tri"), ("unit", Json.str "none")]
   | .stringD => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "String"), ("kind", Json.str "string"), ("unit", Json.str "none")]
-  | .optD .nat => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Option Nat"), ("kind", Json.str "option-int"), ("unit", Json.str (inferUnit fname "Option Nat" ctx)), ("item", paramFieldJson "item" .nat ctx)]
+  | .optD .nat => Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Option Nat"), ("kind", Json.str "option-int"), ("item", paramFieldJson "item" .nat)]
   | .optD inner =>
-    let sub := paramFieldJson "item" inner ctx
+    let sub := paramFieldJson "item" inner
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (leanTypeStr (.optD inner))), ("kind", Json.str "option"), ("unit", Json.str "none"), ("item", sub)]
   | .listD inner =>
-    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (leanTypeStr (.listD inner))), ("kind", Json.str "list"), ("unit", Json.str "none"), ("element", paramFieldJson "item" inner ctx)]
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (leanTypeStr (.listD inner))), ("kind", Json.str "list"), ("unit", Json.str "none"), ("element", paramFieldJson "item" inner)]
   | .prodD a b =>
-    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (leanTypeStr (.prodD a b))), ("kind", Json.str "tuple"), ("unit", Json.str "none"), ("items", Json.arr #[paramFieldJson "a" a ctx, paramFieldJson "b" b ctx])]
-  | .structD _ _ _ fs sDom =>
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (leanTypeStr (.prodD a b))), ("kind", Json.str "tuple"), ("unit", Json.str "none"), ("items", Json.arr #[paramFieldJson "a" a, paramFieldJson "b" b])]
+  | .structD tn _ _ fs sDom =>
     let visFs := fs.filter (fun p => !isProofFieldD p.2)
-    let baseObj := Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "struct"), ("kind", Json.str "struct"), ("unit", Json.str "none"), ("fields", Json.arr (visFs.toArray.map (fun p => paramFieldJson p.1.toString p.2 ctx)))]
+    let baseObj := Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "struct"), ("kind", Json.str "struct"), ("leanDeclaration", Json.str tn.toString), ("unit", Json.str "none"), ("fields", Json.arr (visFs.toArray.map (fun p => paramFieldJson p.1.toString p.2)))]
     if sDom.isEmpty then baseObj
     else
       let objs := sDom.filterMap (fun s => match Lean.Json.parse s with | .ok j => some j | _ => none)
@@ -1787,14 +1775,14 @@ private partial def paramFieldJson (fname : String) (d : TDesc) (ctx : String) :
     let cj := Json.arr (cases.toArray.map (fun c =>
       match c with
       | (tag, _full, fs) =>
-        Lean.Json.mkObj [("tag", Json.str tag), ("fields", Json.arr (fs.toArray.map (fun f => paramFieldJson f.1 f.2 ctx)))]))
+        Lean.Json.mkObj [("tag", Json.str tag), ("fields", Json.arr (fs.toArray.map (fun f => paramFieldJson f.1 f.2)))]))
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "依赖参数分支联合"), ("kind", Json.str "adt"), ("unit", Json.str "none"), ("cases", cj)]
   | .adtD tn _ cases branchSamples =>
     let cj := Json.arr (cases.toArray.mapIdx (fun ci c =>
       match c with
       | (tag, _full, fs) =>
         let visFs := fs.filter (fun f => !isProofFieldD f.2)
-        let baseC := Lean.Json.mkObj [("tag", Json.str tag), ("fields", Json.arr (visFs.toArray.map (fun f => paramFieldJson f.1 f.2 ctx)))]
+        let baseC := Lean.Json.mkObj [("tag", Json.str tag), ("fields", Json.arr (visFs.toArray.map (fun f => paramFieldJson f.1 f.2)))]
         let bs := branchSamples.getD ci []
         if bs.isEmpty then baseC
         else
@@ -1802,11 +1790,11 @@ private partial def paramFieldJson (fname : String) (d : TDesc) (ctx : String) :
           match baseC with
           | .obj o => Lean.Json.mkObj (o.toList ++ [("sampleFields", Json.arr objs.toArray)])
           | other => other))
-    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (shortNameStr tn)), ("kind", Json.str "adt"), ("unit", Json.str "none"), ("cases", cj)]
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (shortNameStr tn)), ("kind", Json.str "adt"), ("leanDeclaration", Json.str tn.toString), ("unit", Json.str "none"), ("cases", cj)]
   | .finD n =>
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str ("Fin " ++ toString n)), ("kind", Json.str "fin"), ("size", toJson n), ("unit", Json.str "none")]
   | .sumD a b =>
-    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (leanTypeStr (.sumD a b))), ("kind", Json.str "sum"), ("unit", Json.str "none"), ("left", paramFieldJson "left" a ctx), ("right", paramFieldJson "right" b ctx)]
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (leanTypeStr (.sumD a b))), ("kind", Json.str "sum"), ("unit", Json.str "none"), ("left", paramFieldJson "left" a), ("right", paramFieldJson "right" b)]
   | .subD base _ _ allowed =>
     if !allowed.isEmpty then
       match base with
@@ -1815,22 +1803,22 @@ private partial def paramFieldJson (fname : String) (d : TDesc) (ctx : String) :
       | .int =>
         let nums := allowed.filterMap (fun s => s.toInt?)
         let numJsons := nums.map (fun n => Json.num n)
-        Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Int(受约束)"), ("leanType", Json.str "Int"), ("kind", Json.str "int"), ("unit", Json.str "none"), ("allowedNumbers", Json.arr numJsons.toArray)]
+        Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Int(受约束)"), ("leanType", Json.str "Int"), ("kind", Json.str "int"), ("allowedNumbers", Json.arr numJsons.toArray)]
       | .nat =>
         let nums := allowed.filterMap (fun s => s.toInt?)
         let numJsons := nums.map (fun n => Json.num n)
-        Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Nat(受约束)"), ("leanType", Json.str "Nat"), ("kind", Json.str "int"), ("unit", Json.str "none"), ("allowedNumbers", Json.arr numJsons.toArray)]
-      | _ => paramFieldJson fname base ctx
-    else paramFieldJson fname base ctx
+        Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Nat(受约束)"), ("leanType", Json.str "Nat"), ("kind", Json.str "int"), ("allowedNumbers", Json.arr numJsons.toArray)]
+      | _ => paramFieldJson fname base
+    else paramFieldJson fname base
   | .funTableD _ domCases ret =>
-    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (flattenOneLine (leanTypeStr d))), ("kind", Json.str "fun-table"), ("unit", Json.str "none"), ("domainKeys", Json.arr (domCases.toArray.map (fun c => Json.str c.1))), ("ret", paramFieldJson "item" ret ctx)]
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (flattenOneLine (leanTypeStr d))), ("kind", Json.str "fun-table"), ("unit", Json.str "none"), ("domainKeys", Json.arr (domCases.toArray.map (fun c => Json.str c.1))), ("ret", paramFieldJson "item" ret)]
   | .funExprD doms ret =>
-    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (flattenOneLine (leanTypeStr d))), ("kind", Json.str "fn-expr"), ("unit", Json.str "none"), ("args", Json.arr (doms.toArray.map (fun d => paramFieldJson "arg" d ctx))), ("ret", paramFieldJson "item" ret ctx)]
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (flattenOneLine (leanTypeStr d))), ("kind", Json.str "fn-expr"), ("unit", Json.str "none"), ("args", Json.arr (doms.toArray.map (fun d => paramFieldJson "arg" d))), ("ret", paramFieldJson "item" ret)]
   | .propD _ =>
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Prop"), ("kind", Json.str "bool"), ("unit", Json.str "none")]
   | .finDepD _ =>
-    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Fin(动态上界)"), ("kind", Json.str "int"), ("unit", Json.str "none")]
-  | .subDepD base _ _ => paramFieldJson fname base ctx
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Fin(动态上界)"), ("kind", Json.str "int")]
+  | .subDepD base _ _ => paramFieldJson fname base
   | .proofFieldD _ =>
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "proof"), ("kind", Json.str "other"), ("unit", Json.str "none")]
   | _ =>
@@ -1869,8 +1857,8 @@ def binderFields (binders : Array SourceBinder) (idx : Nat) : List (String × Js
     [("nameStatus", Json.str status), ("originalType", Json.str b.type)] ++
       (if b.reliable then [("originalName", Json.str b.name)] else [])
 
-private def paramSpecJson (d : TDesc) (idx : Nat) (ctx : String) (binders : Array SourceBinder) : Json :=
-  let base := paramFieldJson ("p" ++ toString idx) d ctx
+private def paramSpecJson (d : TDesc) (idx : Nat) (binders : Array SourceBinder) : Json :=
+  let base := paramFieldJson ("p" ++ toString idx) d
   match base with
   | .obj fields => Lean.Json.mkObj (("index", toJson idx) :: (binderFields binders idx ++ fields.toList))
   | other => other
@@ -2216,7 +2204,6 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
       let gaa := match o.get? "assumptions" with | some (.arr a) => a | _ => #[]
       (gs "lawId", gs "lawRegKind", gs "lawOfficialTitle", gs "edition", gs "article", gs "paragraph", gs "quote", gs "conclusion", gs "scopeNote", gs "externalFacts", ga, gaa)
     | _ => ("", "", "", "", "", "", "", "", "", "", #[], #[])
-  let ctxText := quote ++ " " ++ conclusion ++ " " ++ extFacts
   let mut reason := ""
   let mut paramsJson := Json.arr #[]
   let mut resultJson := Lean.Json.mkObj []
@@ -2278,7 +2265,7 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
                     pure <| (xs.zip plan.toArray).filterMap (fun (b, d) => if isProofFieldD d then none else some b)
                   else pure #[]
                 catch _ => pure #[]
-              let pj := jsonDs.mapIdx (fun i d => paramSpecJson d i ctxText binders)
+              let pj := jsonDs.mapIdx (fun i d => paramSpecJson d i binders)
               paramsJson := Json.arr pj.toArray
               resultJson := resultSpecJson outDesc
   | _ => reason := "非标准 LegalModel 类型参数"
