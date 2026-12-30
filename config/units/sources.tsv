@@ -110,7 +110,7 @@ ua3efdba801	basisPoint	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Sta
 ufe09e2b42f	basisPoint	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Consultation#ruleCO024
 uca94cae1f8	businessVolume	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.Policy#ruleCK1468003 + textbookOK	教科书印刷业务总量与承接量，按地方规定的同一口径。
 ue9b350dc9f	calendarDay	CnLaw.Kernel.TimePeriod#Ymd
-u3889e45c8d	calendarDay	CnLaw.Semantics.CivilCommercial.IntellectualProperty.TrademarkNonuseDecision#Date
+u3889e45c8d	calendarDay	CnLaw.Semantics.CivilCommercial.IntellectualProperty.TrademarkCalendar#Date
 u34d69b1432	calendarDay	CnLaw.Semantics.CivilCommercial.Succession.Basic#YMDDate	遗嘱公历年月日。
 ua9a5e75652	calendarDay	CnLaw.Semantics.CivilCommercial.Succession.WillFormalityRequirements#WillDate
 uaece09b72d	calendarDay	CnLaw.Semantics.Economic.GovernmentProcurement.Extern.Contest#Ymd
@@ -119,7 +119,7 @@ u2f117ab7a1	calendarDay	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Gen
 u0d13505457	calendarDay	CnLaw.Semantics.Economic.GovernmentProcurement.Route.General#ruleGPR079
 udff63f27c6	calendarDay	Std.Time.Date.PlainDate#PlainDate	公历日
 ubdd5374a5a	calendarMonth	CnLaw.Kernel.TimePeriod#Ymd
-u8dfeac1906	calendarMonth	CnLaw.Semantics.CivilCommercial.IntellectualProperty.TrademarkNonuseDecision#Date
+u8dfeac1906	calendarMonth	CnLaw.Semantics.CivilCommercial.IntellectualProperty.TrademarkCalendar#Date
 u5903962be6	calendarMonth	CnLaw.Semantics.CivilCommercial.Succession.Basic#YMDDate	遗嘱公历年月日。
 u8b1fc8a390	calendarMonth	CnLaw.Semantics.CivilCommercial.Succession.WillFormalityRequirements#WillDate
 uc0e59a9399	calendarMonth	CnLaw.Semantics.Economic.Budget.Oversight#annual
@@ -135,7 +135,7 @@ u88761ac3f8	calendarMonth	CnLaw.Semantics.Economic.GovernmentProcurement.Route.G
 u286229dee4	calendarMonth	CnLaw.Semantics.Economic.VehicleVesselTax.TaxpayerAndFiling#obligationMonth
 u377d921a0b	calendarMonth	Std.Time.Date.PlainDate#PlainDate	公历月
 uc118f2e6a7	calendarOrWorkday	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Procedure#ruleGPR029 + onTime	onTime 由调用方统一指定自然日或工作日轴，前两项日序，第三项许可天数。
-ufa795c3e84	calendarOrWorkday	CnLaw.Semantics.Social.OccupationalDisease.PreventionDiagnosis#preEvaluationReviewDeadline + externalFacts	外部证据须注明所核定的工作日或自然日口径。
+ufa795c3e84	calendarOrWorkday	CnLaw.Semantics.Social.OccupationalDisease.PreventionDiagnosis#preEvaluationReviewDeadline + CnLaw.Kernel.Interpretation#Reading.externalFacts · externalFacts	外部证据须注明所核定的工作日或自然日口径。
 u7862f2d9f9	calendarOrWorkdayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Procedure#ruleGPR029 + onTime	onTime 由调用方统一指定自然日或工作日轴，前两项日序，第三项许可天数。
 u094eeda7fd	calendarYear	CnLaw.Kernel.TimePeriod#Ymd
 ue6c5c516a4	calendarYear	CnLaw.Semantics.Administrative.DefenseEducation.BasesAndLiability#defenseEducationDayBinding
@@ -144,7 +144,7 @@ u3a8a5ca846	calendarYear	CnLaw.Semantics.CivilCommercial.IntellectualProperty.Co
 u11d90d6fc8	calendarYear	CnLaw.Semantics.CivilCommercial.IntellectualProperty.CopyrightTerm#ordinary
 uf72ce8daaf	calendarYear	CnLaw.Semantics.CivilCommercial.IntellectualProperty.CopyrightTerm#transition
 u81503fba61	calendarYear	CnLaw.Semantics.CivilCommercial.IntellectualProperty.PatentProcedures#AnnualFeeFacts
-u4382f8e00f	calendarYear	CnLaw.Semantics.CivilCommercial.IntellectualProperty.TrademarkNonuseDecision#Date
+u4382f8e00f	calendarYear	CnLaw.Semantics.CivilCommercial.IntellectualProperty.TrademarkCalendar#Date
 ue8a3961047	calendarYear	CnLaw.Semantics.CivilCommercial.Succession.Basic#YMDDate	遗嘱公历年月日。
 uac3fa66635	calendarYear	CnLaw.Semantics.CivilCommercial.Succession.WillFormalityRequirements#WillDate
 uc97455abe7	calendarYear	CnLaw.Semantics.Economic.Budget.DebtFundsAndAdjustment#debtHeadroom
@@ -226,7 +226,7 @@ u1efb94ee1b	count	CnLaw.Semantics.Social.SpecialEmployment.DispatchAndPartTime#c
 ud1e0117558	country	CnLaw.Semantics.Procedural.ExtraditionAndIntlCriminalAssistance.ExtraditionReviewAndCustody#ConcurrentRequestsFacts
 uf91199cb27	court	CnLaw.Semantics.Procedural.AdministrativeLitigation.Jurisdiction#concurrentVenue
 u3b9964d3f1	cubicMetreNumerator	CnLaw.Semantics.Ecology.BlackSoil.Trade#fineBand + volume_iff	出售体积用精确分数立方米，购买货值和罚款按分。
-u47cd62285d	dailyFen	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#earlyRepaymentBinding + earlyRepayment	到期、实际还款为日序，计息试算仅接受每天固定的分数额。
+u47cd62285d	dailyFen	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#earlyRepaymentBinding + expiryTiming + interestBasis + projectFen	到期、实际还款为日序，计息试算仅接受每天固定的分数额。
 u85f99cd3a6	day	CnLaw.Kernel.TimePeriod#PeriodSpec	按构造分支区分自然日、月、工作日和年
 u7f557a9d00	day	CnLaw.Semantics.Administrative.AdministrativePenalty.DecisionRules#withinPeriod
 ub01c319814	day	CnLaw.Semantics.Administrative.AdministrativePenalty.ExecutionSafeguards#dayCredit	法条中的期限数字，是否按工作日计由模型判定。
@@ -617,7 +617,7 @@ ubb7e0531a3	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.CreditorRevocatio
 uce9114fca7	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#Application
 ubbf38c0d20	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#InterestBasis
 ufcef2fa1cb	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#RepaymentDates	到期、还款、起始的日期用同一日序
-ud2decea047	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#earlyRepaymentBinding + earlyRepayment	到期、实际还款为日序，计息试算仅接受每天固定的分数额。
+ud2decea047	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#earlyRepaymentBinding + expiryTiming + interestBasis + projectFen	到期、实际还款为日序，计息试算仅接受每天固定的分数额。
 u727153bfb2	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanExtension#loanExtensionBinding
 ua6861f158e	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanProvision#Formation	自然人借款交付日序号
 u3932a7970b	dayIndex	CnLaw.Semantics.CivilCommercial.Contracts.LoanProvision#Schedule	日期以日序号表示
@@ -759,20 +759,20 @@ ub191b86a99	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameA
 ua20806b7f5	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#ruleFR042
 u5f92adab27	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#ruleFR049
 ub0d8089e6b	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#ruleIN028
-u493905c1f6	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + Fulfil.Procedure#tenderTiming + Tender.Panel#panel	同一日历中发售、截止和通知的日期序号
+u493905c1f6	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Procedure#tenderTiming + CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#panel	同一日历中发售、截止和通知的日期序号
 uad681c1211	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#ruleMOF87016
 u42f4a9fe32	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Time#BondEvents	中标通知、签约和撤回通知按日序号
 uc103e86d47	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Time#ruleMOF87023
 uf07a327f0d	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Time#ruleMOF87027
 uf621bdfb96	dayIndex	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Time#ruleMOF87085
 ufe78098311	dayIndex	CnLaw.Semantics.Economic.Railway.Delivery#treasury
-udc3bde15c4	dayIndex	CnLaw.Semantics.Economic.TaxCollection.Procedure#Dates
+udc3bde15c4	dayIndex	CnLaw.Semantics.Economic.Taxation.TaxRecovery#Dates
 u8f3bdcdd0d	dayIndex	CnLaw.Semantics.Economic.Taxation.DeedTaxRegistration#accrual
 uc8fa4d6e28	dayIndex	CnLaw.Semantics.Economic.Taxation.TobaccoLeafTax#obligationDay
 u1efa000483	dayIndex	CnLaw.Semantics.Economic.TonnageTax.Collection#payment
-u97f2939361	dayIndex	CnLaw.Semantics.Economic.Tourism.ContractPerformance#Notice
+u97f2939361	dayIndex	CnLaw.Semantics.Economic.Tourism.PackageTourContract#Notice
 u3764ecb1fa	dayIndex	CnLaw.Semantics.Economic.Tourism.ContractPerformance#alternatives
-u9987120786	dayIndex	CnLaw.Semantics.Procedural.CivilProcedure.OrdinaryTrial#Record
+u9987120786	dayIndex	CnLaw.Semantics.Procedural.CivilProcedure.CivilAppearance#Record
 u254506cb9a	dayIndex	CnLaw.Semantics.Procedural.CivilProcedure.OwnerlessProperty#Record
 uae170edc36	dayIndex	CnLaw.Semantics.Procedural.CivilProcedure.OwnerlessProperty#declaration
 uf659b9696f	dayIndex	CnLaw.Semantics.Procedural.CriminalProcedure.AppealProcedure#filing
@@ -782,7 +782,7 @@ u7be75b3cc4	dayIndex	CnLaw.Semantics.Procedural.Maritime.LimitationFund#registra
 u01fe20243c	dayIndex	CnLaw.Semantics.Procedural.Maritime.LimitationFund#review
 u9c07cec480	dayIndex	CnLaw.Semantics.Procedural.Maritime.ShipArrest#inTime
 uc37cce3de9	dayIndex	CnLaw.Semantics.Procedural.Maritime.ShipArrest#pastLimit
-u3d4717942b	dayIndex	CnLaw.Semantics.Procedural.Maritime.ShipArrest#releaseOrReturn
+u3d4717942b	dayIndex	CnLaw.Semantics.Procedural.Maritime.ShipArrest#ShipArrest.releaseOrReturn
 u0c9ca0f3e4	dayIndex	CnLaw.Semantics.Procedural.Maritime.ShipArrest#review
 ub7ac576504	dayIndex	CnLaw.Semantics.Social.LaborContract.FirstHireDoubleWage#Calendar
 u8d4ecafbca	dayIndex	CnLaw.Semantics.Social.LaborContract.FirstHireDoubleWage#Facts
@@ -1104,9 +1104,9 @@ uc8edc2e074	fen	CnLaw.Semantics.CivilCommercial.ConsumerProtection.Implementatio
 u0b85d697f7	fen	CnLaw.Semantics.CivilCommercial.ConsumerProtection.ImplementationRemedies#fineTier2Lawful
 u57a678bd91	fen	CnLaw.Semantics.CivilCommercial.ConsumerProtection.ReturnSettlement#returnSettlement
 uebcfd8b554	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerRemuneration#Fee	全额、每方金额、分摊前总额分别按分计
-u3e9080b360	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerReport#Expenses
+u3e9080b360	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerRemuneration#Expenses
 u8c5ed7ff6c	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerReport#Facts
-u64a06aa1c0	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerReport#FeeBasis
+u64a06aa1c0	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerRemuneration#FeeBasis
 ua3a91556ae	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerReport#art962P2DamagesRuleModel
 u4a2810d327	fen	CnLaw.Semantics.CivilCommercial.Contracts.BrokerReport#art962P2FeeRuleModel
 u3eaaa091b2	fen	CnLaw.Semantics.CivilCommercial.Contracts.CoOwnerTerminatePropertyMgmt#PropertyMgmtTerminationCase	该模块统一按整数分计价
@@ -1155,7 +1155,7 @@ u7891331ae0	fen	CnLaw.Semantics.CivilCommercial.Insurance.CompanyFormationAndGov
 u44a1652983	fen	CnLaw.Semantics.CivilCommercial.Insurance.CompanyFormationAndGovernance#Art69Facts
 u89b0b3f2b6	fen	CnLaw.Semantics.CivilCommercial.Insurance.CompanyFormationAndGovernance#Art91Facts
 udb7e88e3e2	fen	CnLaw.Semantics.CivilCommercial.Insurance.GeneralAndContractFormation#Art18Facts
-u19d91fe1af	fen	CnLaw.Semantics.CivilCommercial.Insurance.InstalmentDefault#ArrearsEffect
+u19d91fe1af	fen	CnLaw.Semantics.CivilCommercial.Insurance.CommercialInsurance#ArrearsEffect
 u054b3673b7	fen	CnLaw.Semantics.CivilCommercial.Insurance.InstalmentDefault#suspendedRule
 u1d531c1bc4	fen	CnLaw.Semantics.CivilCommercial.Insurance.LegalLiabilityPart1#Art158Facts	保险法律责任的违法所得及罚款以分为单位
 u5344591164	fen	CnLaw.Semantics.CivilCommercial.Insurance.LegalLiabilityPart1#Art159Facts	保险法律责任的违法所得及罚款以分为单位
@@ -1263,7 +1263,7 @@ u7dcf9bfac9	fen	CnLaw.Semantics.CivilCommercial.SecuritiesTradingPenalties.FineB
 ua2ed0e61e2	fen	CnLaw.Semantics.CivilCommercial.SoleProprietorship.Liquidation#Debts
 u87c441b877	fen	CnLaw.Semantics.CivilCommercial.SoleProprietorship.Liquidation#afterClosureRule
 u1dbfc85134	fen	CnLaw.Semantics.CivilCommercial.SoleProprietorship.Liquidation#allocateRule
-ue2e235c705	fen	CnLaw.Semantics.CivilCommercial.Succession.NonHeirClaim#Art1131EstateShareCase	净遗产与应分、实分遗产金额为分，未知与已知零额区分
+ue2e235c705	fen	CnLaw.Semantics.CivilCommercial.Succession.TestamentaryBequestDiscretion#Art1131EstateShareCase	净遗产与应分、实分遗产金额为分，未知与已知零额区分
 u4ab414e2b0	fen	CnLaw.Semantics.CivilCommercial.Succession.NonHeirClaim#ClaimFacts	净遗产与应分、实分遗产金额为分，未知与已知零额区分
 udf3e4b0b49	fen	CnLaw.Semantics.CivilCommercial.Succession.NonHeirClaim#HeirReference	净遗产与应分、实分遗产金额为分，未知与已知零额区分
 ue07461cd00	fen	CnLaw.Semantics.CivilCommercial.Tort.HazardousEntryLimits#art1244CappedAmount
@@ -1323,7 +1323,7 @@ uab84ffc359	fen	CnLaw.Semantics.Ecology.EnergySaving.CorrectionAndLiability#mete
 u502f0a212b	fen	CnLaw.Semantics.Ecology.EnergySaving.CorrectionAndLiability#staffSupply
 u8b28d53884	fen	CnLaw.Semantics.Ecology.EnergySaving.MarketUseAndQuotaLiability#efficiencyMeasures	违法所得与拟罚金额用整数分
 ua14efaa7e7	fen	CnLaw.Semantics.Ecology.Fisheries.Catch#baseline
-u0ab5a64509	fen	CnLaw.Semantics.Ecology.Fisheries.FisheriesGovernanceAndAquaculture#art65Model · art65p2FineAdmissible · 罚款上界
+u0ab5a64509	fen	CnLaw.Semantics.Ecology.Fisheries.FisheriesGovernanceAndAquaculture#art65Model + Art65Outcome.art65p2FineAdmissible · 罚款上界
 u6d2a20e1dd	fen	CnLaw.Semantics.Ecology.Fisheries.FisheriesGovernanceAndAquaculture#art66Model
 u906a8acc03	fen	CnLaw.Semantics.Ecology.Fisheries.FisheriesGovernanceAndAquaculture#art67Model
 u54311c012c	fen	CnLaw.Semantics.Ecology.Fisheries.FisheriesLiability#art68Model	船舶价值与各项罚款均为人民币整数分
@@ -1622,9 +1622,9 @@ u8d0cfb6ff4	fundUnit	CnLaw.Semantics.CivilCommercial.SecuritiesFunds.HolderMeeti
 u4e79494719	fundUnit	CnLaw.Semantics.CivilCommercial.SecuritiesFunds.HolderMeeting#voteRule
 u4b65092d75	generation	CnLaw.Semantics.Administrative.ActiveOfficers.Recusal#Collateral
 u5f7242b940	generation	CnLaw.Semantics.Constitutional.JudgeSelection.Recusal#Pair
-u885a71eb6e	generation	CnLaw.Semantics.Constitutional.JudgeSelection.Recusal#collateral
+u885a71eb6e	generation	CnLaw.Semantics.Constitutional.JudgeSelection.Recusal#Recusal.collateral
 uc3443e7873	generation	CnLaw.Semantics.Constitutional.ProcuratorOffice.SelectionAndRecusal#Pair
-u39d4cfeed9	generation	CnLaw.Semantics.Constitutional.ProcuratorOffice.SelectionAndRecusal#collateral
+u39d4cfeed9	generation	CnLaw.Semantics.Constitutional.ProcuratorOffice.SelectionAndRecusal#SelectionAndRecusal.collateral
 u7781a4138c	generation	CnLaw.Semantics.Constitutional.Supervisors.Office#collateral
 u6adac7692a	generation	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Experts#Relationship
 u73b0aabdb8	generation	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Experts#Relationship	旁系血亲代数。
@@ -1695,7 +1695,7 @@ uc592a896d8	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Abandon.Co
 u594f0012a3	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Abandon.Count#ruleMOF87031
 u1bf446f37b	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Abandon.Destination#ruleGPL036
 ud7890cc025	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Collusion.Effect#Case + brand_and_similarity_irrelevant	供应商标识
-u7b4f59a929	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Collusion.Effect#Link	投标人编号，联合体视作一名投标人
+u7b4f59a929	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Collusion.Facts#Link	投标人编号，联合体视作一名投标人
 u6911efdb47	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Collusion.Effect#ruleGPL077
 u4530a0c4de	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Collusion.Effect#ruleGPR074
 ue57ccb2bb0	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Collusion.Effect#ruleMOF87036
@@ -1710,7 +1710,7 @@ ue99c428328	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Ag
 ucd029a40fe	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Agency#ruleCK2009
 u73543df1ea	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Inspection#AwardRecord	预算单位和政府采购项目分别按标识去重
 u4c1cede4e8	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Inspection#Officer	检查人员标识
-u3875458b3c	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Inspection#Practitioner	从业人员标识
+u3875458b3c	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Agency#Practitioner	从业人员标识
 u81a4332e9b	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Inspection#PriorityEvidence	处罚和已查实项目按标识去重
 u07598cd837	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Inspection#ruleCK27006
 u51d0384803	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Contest.Inspection#ruleCK27035
@@ -1872,8 +1872,8 @@ u054c4dfec6	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Join
 u1de9ee9726	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Joint#ruleGPL024
 uf299729d91	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Joint#ruleGPR022
 u9847878761	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPL023
-ub112667840	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Pipeline#File + Selection.selectCandidates	选择顺序中的投标标识
-uce0f5aec21	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rank#Entry.ev + Policy.Stack#evalScaled	报价标识
+ub112667840	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Pipeline#File + CnLaw.Semantics.Economic.GovernmentProcurement.Selection#selectCandidates	选择顺序中的投标标识
+uce0f5aec21	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rank#Entry.ev + CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Stack#evalScaled	报价标识
 ueb8dc30e45	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Publication#Stamp + designatedFirst	用于对照公告内容相等性的标识
 u3b611f4de5	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Eligibility#Credential
 u7407bf2d8c	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Eligibility#Supplier.basic + related	供应商标识
@@ -1882,7 +1882,7 @@ ufc393c3efe	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Elig
 ud52b244d4a	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Eligibility#ruleGPL024
 u91aac584aa	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#CallOff	最高限价和实际报价同一单位，供应商按编号
 u75b90eb41c	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#ruleFR034
-u33213f1d40	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + ranking	框架协议供应商标识
+u33213f1d40	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + frameBetterEq + closedOrder	框架协议供应商标识
 u640abbbdae	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#DevBid + DevBid.reviewable + devRanking	研发供应商标识、研发方案名次和总分
 ue488b8321b	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#ruleIN023
 u52ef96156c	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#ruleIN026
@@ -1893,10 +1893,10 @@ ub14c4a0b6e	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Nego
 ud761d19639	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Negotiation#ruleMOF74012
 u44d7f77bd5	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Selection#ruleMOF87031
 u3d37a7c9ea	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.System#Events
-u653ec77ba6	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + Fulfil.Procedure#tenderTiming + Tender.Panel#panel	专家组长对应成员标识
+u653ec77ba6	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Procedure#tenderTiming + CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#panel	专家组长对应成员标识
 u6e337d936a	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.System#ruleMOF87068
 u87d21d6061	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Award#ruleMOF87031
-u00f6532acc	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#Draw + invitation	候选、抽中供应商共用标识，监督人员计人数
+u00f6532acc	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#Draw + Tender.invitation	候选、抽中供应商共用标识，监督人员计人数
 u128fe2b1cb	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#ruleMOF87003
 u77f9066117	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#ruleMOF87011
 u0bc5d96d0c	identifier	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#ruleMOF87015
@@ -2166,17 +2166,17 @@ u5b28d100cf	month	CnLaw.Semantics.Procedural.InternationalCriminalAssistance.Tra
 u77c8e5c8d3	month	CnLaw.Semantics.Social.DispatchOversight.PostsAndInspection#classifyPost
 u3de94be877	month	CnLaw.Semantics.Social.FamilyViolence.Protection#duration
 ue1c119e262	month	CnLaw.Semantics.Social.HomeLeave.Entitlement#EmployeeFacts
-ua793161c21	month	CnLaw.Semantics.Social.LaborContractFormation.Terms#ContractKind
+ua793161c21	month	CnLaw.Semantics.Social.LaborContract.Basic#ContractKind
 u683e4bcd1c	month	CnLaw.Semantics.Social.LaborContractFormation.Terms#probation
 u63d1644db2	month	CnLaw.Semantics.Social.LaborContractFormation.Terms#restriction
 u8102280cdd	month	CnLaw.Semantics.Social.LaborContractFormation.Terms#written
 u173a90ee5e	month	CnLaw.Semantics.Social.MedicalInsurance.DuplicateCharge#assessment
-u338408f050	month	CnLaw.Semantics.Social.UnemploymentInsurance.RepeatClaim#Claim
+u338408f050	month	CnLaw.Semantics.Social.UnemploymentInsurance.BenefitDuration#Claim
 u04491f3d35	month	CnLaw.Semantics.Social.UnemploymentInsurance.RepeatClaim#combinedAward
 u6677f3c9d7	month	CnLaw.Semantics.Social.UnemploymentInsurance.TransitionLedger#firstLimit
 u213d790c65	month	CnLaw.Semantics.Social.UnemploymentInsurance.TransitionLedger#replay
 u1fc5b74949	month	CnLaw.Semantics.Social.WorkingHours.FemaleWorkerProtection#Stage
-u1385e55893	month	CnLaw.Semantics.Social.WorkingHours.FemaleWorkerProtection#nursing
+u1385e55893	month	CnLaw.Semantics.Social.WorkingHours.FemaleWorkerProtection#FemaleWorkerProtection.nursing
 ufd8488764d	month	CnLaw.Semantics.Social.WorkingHours.FemaleWorkerProtection#review
 u91cce40bbe	monthIndex	CnLaw.Semantics.CivilCommercial.CollectiveEconomy.MemberAssembly#RevocationClock	决定、知道及行使撤销权所在月，以可相减的连续月份为准。
 u1dc6d138f1	monthIndex	CnLaw.Semantics.Economic.EnterpriseIncomeTax.AnnualAssessment#annual
@@ -2296,7 +2296,7 @@ ud0de59c16c	occurrence	CnLaw.Semantics.Social.FamilyViolence.Protection#extensio
 uea2c42fbd0	occurrence	CnLaw.Semantics.Social.MinorsProtectionLaw.FamilyProtection#DelegatedCareFollowupInput
 ub9ca2a05f1	ordinal	CnLaw.Kernel.Basic#ArticleExtension	插入条正序号
 u43846c8849	ordinal	CnLaw.Kernel.Basic#ArticleId	法条主条号
-u17e0f0974f	ordinal	CnLaw.Kernel.TemporalValidity#ValidityScope + CnLaw.Kernel.TextPosition#StructuralPath	条文内部结构层级，从一计数
+u17e0f0974f	ordinal	CnLaw.Kernel.TemporalValidity#ValidityScope + CnLaw.Kernel.Basic#StructuralPath	条文内部结构层级，从一计数
 ucd319655a8	ordinal	CnLaw.Kernel.TextPosition#ProvisionAddr	条文内部结构层级，从一计数
 uebf7c0d15b	ordinal	CnLaw.Semantics.Administrative.DefenseTransport.ProjectProcedures#carrierProposal
 ubaffb9bffe	ordinal	CnLaw.Semantics.Administrative.DefenseTransport.ProjectProcedures#facilityProposal
@@ -2389,7 +2389,7 @@ u57e7d45c5e	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.Policy
 u497711ccec	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.Policy#ruleCK1468003
 ua5f2cedae2	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.Policy#ruleGB2534001
 u2f37917826	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.Policy#ruleGB2534008
-ufd1e290b2e	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Compliance#Treatment
+ufd1e290b2e	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.SME#Treatment
 u409ccc3378	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.SME#Reservation
 u3e871e51ea	percent	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.SME#ruleCK2046008
 u37f8b11188	percent	CnLaw.Semantics.Economic.GovernmentProcurement.LowPrice#Standards.legalWindow + flags	原报价占均价比例的百分数
@@ -2415,7 +2415,7 @@ u98588b2a46	periodUnit	CnLaw.Semantics.Economic.BankingSupervision.Intervention#
 u2f7cb57d7c	periodUnit	CnLaw.Semantics.Economic.PlantAnimalQuarantine.Export#expiryBinding
 ucf541ac567	periodUnit	CnLaw.Semantics.Economic.TaxCollection.PropertySafeguards#disposal
 u721bf29041	periodUnit	CnLaw.Semantics.Economic.Tourism.TravelInformation#itinerary
-u4cc8c1b48d	periodUnit	CnLaw.Semantics.Procedural.InternationalCriminalAssistance.IncomingRequests#shortTerm
+u4cc8c1b48d	periodUnit	CnLaw.Semantics.Procedural.InternationalCriminalAssistance.IncomingRequests#IncomingRequests.shortTerm
 uf0dbc6a985	periodUnit	CnLaw.Semantics.Procedural.InternationalCriminalAssistance.IncomingRequests#transferRefusal
 ua0e746de79	periodUnit	CnLaw.Semantics.Social.MilitaryInsurance.Benefits#Periods	同一险种入伍前、服役和退役后的时长使用同一精确单位，不换算月与日
 u0090322874	periodUnit	CnLaw.Semantics.Social.MilitaryInsurance.Medical#creditRule	服役、入伍前与退役后各段采用同一精确计量单位，匹配补助及免缴适用的给付标准按分
@@ -2677,7 +2677,7 @@ uee7103e792	person	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Identit
 uf8260aec41	person	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Consultation#ruleCO014
 uf48dc86287	person	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#ruleIN015
 u8aae044bba	person	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Negotiation#ruleMOF74007
-ub7bf74bc55	person	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#Draw + invitation	候选、抽中供应商共用标识，监督人员计人数
+ub7bf74bc55	person	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#Draw + Tender.invitation	候选、抽中供应商共用标识，监督人员计人数
 u60371dcc88	person	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#ruleMOF87047
 u1a8c59e93d	person	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#ruleMOF87061
 u6407ba63e1	person	CnLaw.Semantics.Economic.PersonalInformation.PeriodicAudit#Facts	仍在处理其信息的已去重自然人数
@@ -2826,7 +2826,7 @@ u5ec59ac214	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.LowPrice#ru
 ue9985e27ff	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Domestic#Product	成本同一口径计价
 u2e7b3575aa	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Identity#Item	项目金额采用同一计价口径
 u59f9eb406d	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Identity#ruleCK17141003
-u8dd9b5b0b2	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rank#Entry.ev + Policy.Stack#evalScaled	评审前原报价采用统一计价单位
+u8dd9b5b0b2	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rank#Entry.ev + CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Stack#evalScaled	评审前原报价采用统一计价单位
 u3d2654f9e4	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Stack#Profile.cut + evalScaled	本国产品扣除基数，与报价相同单位
 u73642a9d57	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Stack#ruleCK2046009
 ua6f9c53352	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Stack#ruleGB2534003
@@ -2847,8 +2847,8 @@ u3b8b3ef274	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Frame
 ucb04c24a90	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#ruleFR033
 u1700aead3a	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#ruleFR036
 uce496fdcbd	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#ruleFR037
-u6c91576178	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + ranking	与限价同一计价单位的未调整报价
-u7b66fb22f8	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + ranking	适用政策调整后的可比价格，只用于排序
+u6c91576178	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + frameBetterEq + closedOrder	与限价同一计价单位的未调整报价
+u7b66fb22f8	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + frameBetterEq + closedOrder	适用政策调整后的可比价格，只用于排序
 u8bd8aac733	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#Framework	年度、限额和单笔金额同一计价口径，供应商按家计
 u5d28470b7b	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#ruleFR024
 u2346c6c927	priceUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#ruleFR025
@@ -2942,12 +2942,12 @@ u415a46e5f0	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Evaluation#
 u04d24aec2b	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Compliance#ruleCK2046009
 uc50e4fbb85	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Demand#Metric	指标标识、级别个数和各级分值
 u9d21651304	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Green#GreenForm
-u264c92eee6	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rank#Entry.ev + Policy.Stack#evalScaled	非价格评分，与价格分权重相同尺度
+u264c92eee6	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rank#Entry.ev + CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Stack#evalScaled	非价格评分，与价格分权重相同尺度
 uf936cbf197	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rank#ruleMOF87055 + Entry.ev	基准价与 Entry.ev 同为评审价乘一万；w 与质量分同一刻度。
 ud052a25731	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Consultation#ConsultRank
 u26685f1f17	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Consultation#ruleCO024
 ucb20331560	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.FrameAward#ruleFR018
-ubb92ef784e	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + ranking	质量优先法的可比评分
+ubb92ef784e	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Framework#FrameOffer.accept + frameBetterEq + closedOrder	质量优先法的可比评分
 u419f9ee5fa	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#DevBid + DevBid.reviewable + devRanking	研发供应商标识、研发方案名次和总分
 u8c3140299d	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#ruleIN018
 u8bcf196b24	scoreUnit	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Review#ruleMOF87064
@@ -3158,12 +3158,12 @@ u413c8d52a2	workday	CnLaw.Kernel.TimePeriod#PeriodSpec	按构造分支区分自�
 ua21a42d6ae	workday	CnLaw.Semantics.Administrative.AdministrativePenalty.InvestigationAndNotice#dispositionLimit
 u02689a3b28	workday	CnLaw.Semantics.Administrative.AdministrativePenalty.ProcedureSafeguards#correctionTime
 uecc458c5d8	workday	CnLaw.Semantics.Administrative.CivilServant.Exit#WorkRecord
-ud8482f96ba	workday	CnLaw.Semantics.Administrative.CivilServant.Exit#absence
+ud8482f96ba	workday	CnLaw.Semantics.Administrative.CivilServant.Exit#Exit.absence
 ucd5a9b426b	workday	CnLaw.Semantics.Administrative.Degree.Authorization#publicReview
 u9f4675400d	workday	CnLaw.Semantics.Administrative.FireProtection.Regime#inspectionTime
 u9f178362d2	workday	CnLaw.Semantics.Administrative.FoodSafety.Control#ordinary
 u79de79e518	workday	CnLaw.Semantics.Administrative.LawyersAndNotarization.NotaryProcedureAndLiability#IssuanceTimelineState
-u9fcc1b0fe5	workday	CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits#art42GeneralTimeLimit + externalFacts[0]
+u9fcc1b0fe5	workday	CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits#art42GeneralTimeLimit + CnLaw.Kernel.Interpretation#Reading.externalFacts · externalFacts[0]
 uabac106fb7	workday	CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits#art42JointTimeLimit
 u6c4cb36232	workday	CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits#art43LowerReviewLimit
 ue5945d023e	workday	CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits#art44Delivery
@@ -3207,7 +3207,7 @@ u1e2dbc8229	workday	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovat
 uf5a1a9c23f	workday	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Innovation#ruleIN021
 u2d75cec1b4	workday	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Negotiation#ruleMOF74029
 uf43d695350	workday	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Negotiation#ruleMOF74038
-ufc0a84dc78	workday	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + Fulfil.Procedure#tenderTiming + Tender.Panel#panel	提供文件的工作日数
+ufc0a84dc78	workday	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Procedure#tenderTiming + CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#panel	提供文件的工作日数
 u98ae998374	workday	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#ruleMOF87016
 u8d5f272fe5	workday	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#ruleMOF87018
 u369395eaa7	workday	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Time#ruleMOF87029
@@ -3330,7 +3330,7 @@ u475adeb818	year	CnLaw.Semantics.Constitutional.VillageElection.Procedure#Entry	
 u7c6297d0ba	year	CnLaw.Semantics.Criminal.AntiOrganizedCrime.Prevention#ceiling
 u66f6159753	year	CnLaw.Semantics.Criminal.AntiOrganizedCrime.Prevention#reporting
 u9c44beeda2	year	CnLaw.Semantics.Criminal.Sentencing.OccupationalBan#occupationalBanTermModel
-u4a71e4d56a	year	CnLaw.Semantics.Ecology.MineralResources.Rights#mining
+u4a71e4d56a	year	CnLaw.Semantics.Ecology.MineralResources.Rights#Rights.mining
 u48b4e93e7d	year	CnLaw.Semantics.Ecology.MineralResources.Rights#reached
 u04eddfeed7	year	CnLaw.Semantics.Economic.Advertising.PublicationReview#endorser
 ue235acefed	year	CnLaw.Semantics.Economic.Advertising.PublicationReview#penaltyBar
@@ -3494,7 +3494,7 @@ u96220cea2a	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rate#ru
 ubac5da1c8d	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Publication#ruleMOF101002
 u600dd52059	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Publication#ruleMOF101011
 ud15d9e369a	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Methods#ruleGPR025
-u3524bd9ee6	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + Fulfil.Procedure#tenderTiming + Tender.Panel#panel	核对程序适用窗口的 YYYYMMDD 日期编码
+u3524bd9ee6	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Procedure#tenderTiming + CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#panel	核对程序适用窗口的 YYYYMMDD 日期编码
 u21bac331bd	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Call#ruleMOF87002
 ucacbd645af	ymdKey	CnLaw.Semantics.Economic.PostalLaw.UniversalServiceAndOperation#StandardClauseCase	格式条款审查的日期按 YYYYMMDD 整数编码
 uf369b7dd97	ymdKey	CnLaw.Semantics.Social.HomeLeave.Entitlement#regimeTimelineModel
@@ -3523,6 +3523,6 @@ ufc7982c984	yuan	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.ContestCo
 ueec495468b	yuan	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Eligibility#largeFine	单笔行政罚款金额
 uc4784caab0	yuan	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Eligibility#largeFine	行业专门门槛，零表示没有适用门槛
 uad5673064c	yuan	CnLaw.Semantics.Economic.GovernmentProcurement.Route.Eligibility#ruleGPL022
-u48cda2d17f	yuan	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + Fulfil.Procedure#tenderTiming + Tender.Panel#panel	项目预算
+u48cda2d17f	yuan	CnLaw.Semantics.Economic.GovernmentProcurement.System#Project + CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Procedure#tenderTiming + CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#panel	项目预算
 u9034b67579	yuan	CnLaw.Semantics.Economic.GovernmentProcurement.Tender.Panel#Risk
 uddf0763284	yuan	CnLaw.Semantics.Economic.PrivateFund.QualifiedInvestors#Investor	单只投资、金融资产、最近三年年均收入和净资产均以元计，主体按标识去重
