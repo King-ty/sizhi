@@ -33,7 +33,7 @@ export async function compileProofLibraries({ env, dir, prefix, kernel }) {
   const common = [...portableSourceFlags(process.cwd(), prefix, root, env.EMSDK_ROOT),
     '-O1', '-DLEAN_EMSCRIPTEN', '-DNDEBUG', '-ffunction-sections', '-fdata-sections', '-Wno-attributes',
     `-I${cache}/include`, `-I${src}`, `-I${src}/runtime`, `-I${cache}/libuv-repo/include`];
-  const cpp = [...common, '-fexceptions', '-std=c++20', '-Wno-deprecated-declarations', '-Wno-unused-parameter'];
+  const cpp = [...common, '-fwasm-exceptions', '-std=c++20', '-Wno-deprecated-declarations', '-Wno-unused-parameter'];
   const util = ['name', 'escaped', 'init_module', 'timeit', 'name_generator', 'kvmap', 'options', 'option_declarations'];
   const sources = [...fs.readdirSync(path.join(src, 'kernel')).filter(f => f.endsWith('.cpp')).map(f => `kernel/${f}`),
     ...util.map(f => `util/${f}.cpp`), 'library/constants.cpp', 'library/util.cpp'].sort();
@@ -45,6 +45,10 @@ export async function compileProofLibraries({ env, dir, prefix, kernel }) {
     await run(env.EMXX, [...cpp, '-c', path.join(src, f), '-o', file], { env });
     return file;
   });
+
+  const runtimeIO = path.join(obj, 'runtime-io.o');
+  await run(env.EMXX, [...cpp, '-c', path.resolve('bridge/proof/RuntimeIO.cpp'), '-o', runtimeIO], { env });
+  kernelObjects.push(runtimeIO);
 
   const mods = new Set(['Lean.Environment', 'LeanExport.Parse', 'Lean.Data.Json.Parser', 'Lean.Util.FoldConsts']);
   const files = [];

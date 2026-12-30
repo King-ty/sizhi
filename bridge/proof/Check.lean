@@ -3,20 +3,67 @@
 open Lean
 namespace SizhiKernel
 
-@[export sizhi_open]
-public def loadBase (input : String) : IO Kernel.Environment := do
+/-- Raw declarations record exact identities for cross-pack deduplication.
+A checked proof never changes either this map or the replay environment. -/
+public structure Loaded where
+  env : Kernel.Environment
+  accepted : Std.HashMap Name ConstantInfo
+
+/-- Small sessions keep a whole pack for reuse. Larger combinations keep
+only the requested model bindings, the proof vocabulary and their transitive
+dependencies. The kernel still replays each retained declaration. -/
+private partial def project (fresh : Std.HashMap Name ConstantInfo) (selection : String) :
+    IO (Std.HashMap Name ConstantInfo) := do
+  if selection.isEmpty then return fresh
+  let .ok slots := (Json.parse selection).bind (fromJson? (α := Array Nat))
+    | throw (.userError "bad model selection")
+  if slots.isEmpty then throw (.userError "empty model selection")
+  let mut todo := []
+  for id in slots do
+    for tag in ["m", "r"] do
+      let n := Name.str `SizhiModel (tag ++ toString id)
+      unless fresh.contains n do throw (.userError "missing model binding")
+      todo := n :: todo
+  for (n, _) in fresh do
+    if n.getPrefix == `SizhiProof then todo := n :: todo
+  return collect todo {}
+where
+  collect (todo : List Name) (keep : Std.HashMap Name ConstantInfo) :
+      Std.HashMap Name ConstantInfo := Id.run do
+    let n :: tail := todo | return keep
+    if keep.contains n then return collect tail keep
+    let some ci := fresh[n]? | return collect tail keep
+    let mut more := tail
+    for dep in ci.getUsedConstantsAsSet do more := dep :: more
+    if let .inductInfo i := ci then more := i.all ++ more
+    if let .quotInfo _ := ci then more := `Eq :: more
+    return collect more (keep.insert n ci)
+
+@[export sizhi_extend]
+public def extendBase (previous : Loaded) (input : String) (selection : String := "") : IO Loaded := do
   let buffer ← IO.mkRef ({ data := input.toUTF8 } : IO.FS.Stream.Buffer)
   let parsed ← LeanExport.parseStream (IO.FS.Stream.ofBuffer buffer)
+  let mut fresh : Std.HashMap Name ConstantInfo := {}
   for (n, ci) in parsed.constMap.toList do
     if ci.isUnsafe || ci.isPartial then throw (.userError "unsafe dependency")
     if let .axiomInfo _ := ci then
       unless [`propext, `Classical.choice, `Quot.sound].contains n do
         throw (.userError "unapproved axiom")
-  let base ← mkEmptyEnvironment
-  let env ← Kernel.BrowserReplay.replay parsed.constMap base.toKernelEnv
+    if let some old := previous.accepted[n]? then
+      unless old == ci do throw (.userError "inconsistent declaration")
+    else
+      fresh := fresh.insert n ci
+  let chosen ← project fresh selection
+  let env ← Kernel.BrowserReplay.replay chosen previous.env
+  let accepted := chosen.fold (fun acc n ci => acc.insert n ci) previous.accepted
   unless (env.find? `SizhiProof.Agrees).isSome && (env.find? `SizhiVerified).isNone do
     throw (.userError "wrong proof environment")
-  return env
+  return ⟨env, accepted⟩
+
+@[export sizhi_open]
+public def loadBase (input : String) (selection : String := "") : IO Loaded := do
+  let base ← mkEmptyEnvironment
+  extendBase ⟨base.toKernelEnv, {}⟩ input selection
 
 private def status := mkConst `CnLaw.Organization.FactStatus
 
@@ -83,7 +130,8 @@ private partial def propose (goal : Expr) (strategy : String) : Option Expr := d
   | _ => return mkApp2 (mkConst (.str `SizhiProof strategy)) mode target
 
 @[export sizhi_prove]
-public def check (base : Kernel.Environment) (query : String) : IO String := do
+public def check (loaded : Loaded) (query : String) : IO String := do
+  let base := loaded.env
   let .ok (goal, all, count) := (Json.parse query).bind goalFor | return "invalid"
   let attempts := if all then ["self", "positive", "original", "successor", "split"] else ["hit"]
   for strategy in attempts do
@@ -100,7 +148,10 @@ public def check (base : Kernel.Environment) (query : String) : IO String := do
 end SizhiKernel
 
 public def main (args : List String) : IO Unit := do
-  let [data, queries] := args | throw (.userError "expected environment + queries")
-  let base ← SizhiKernel.loadBase (← IO.FS.readFile data)
+  let data :: files := args | throw (.userError "expected environment + queries")
+  let queries :: more := files.reverse | throw (.userError "missing queries")
+  let mut base ← SizhiKernel.loadBase (← IO.FS.readFile data)
+  for file in more.reverse do
+    base ← SizhiKernel.extendBase base (← IO.FS.readFile file)
   for q in (← IO.FS.readFile queries).splitOn "\n" do
     if !q.isEmpty then IO.println (← SizhiKernel.check base q)

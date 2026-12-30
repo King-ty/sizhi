@@ -10,7 +10,8 @@ import { parseLeanDraft } from './template.ts';
 import { checkRequest, compileGoals, type ProofRequest } from './compile.ts';
 import { instantiate, proposition, type Goal } from './terms.ts';
 import { proofAxioms, proofKernel } from './version.ts';
-import { budget, openKernel, type KernelClient, type ProofHost, type Strategy } from './client.ts';
+import { budget, type KernelClient, type ProofHost, type Strategy } from './client.ts';
+import { acquireKernel, type KernelLease } from './session.ts';
 import { loadIndex, proofIndexPath } from './resources.ts';
 import { solverSamples, type SolverSample } from './solver.ts';
 
@@ -141,12 +142,13 @@ export async function runProof(input: ProofRequest, opts: RunOptions): Promise<P
     solver: { status: 'not-needed' }, cancelled: false,
   };
   const started = performance.now();
-  const session: { client?: KernelClient } = {};
+  const session: { client?: KernelLease } = {};
   try {
     try {
       await budget(limits.timeoutMs, signal, async stop => {
         progress?.('核对模型版本、变量域、单位和前提');
-        const index = await loadIndex(host.source, host.pins, report.upstreamCommit);
+        const index = await loadIndex(host.source, host.pins, report.upstreamCommit,
+          request.targets.models.map(m => m.target.modelId));
         stop.throwIfAborted();
         const pending = await compileGoals({ ...request, rule: effectiveRule }, bridge, index, stop);
         stop.throwIfAborted();
@@ -158,7 +160,7 @@ export async function runProof(input: ProofRequest, opts: RunOptions): Promise<P
         }));
         kernel.obligations = pending.map(({ id, goal }) => ({ id, goal, proposition: proposition(goal), strategy: null }));
         progress?.('Lean 内核正在检查上游声明和依赖公理');
-        const client = await openKernel(host, index, stop);
+        const client = await acquireKernel(host, index, stop);
         if (stop.aborted) { client.close(); stop.throwIfAborted(); }
         session.client = client;
         for (const [i, cert] of kernel.obligations.entries()) {
@@ -178,7 +180,8 @@ export async function runProof(input: ProofRequest, opts: RunOptions): Promise<P
     if (!signal.aborted && kernel.status !== 'proved') await search(report, opts, session.client);
   } finally {
     kernel.heapBytes = session.client?.heap;
-    session.client?.close();
+    if (signal.aborted) session.client?.close();
+    else session.client?.release();
     report.cancelled = signal.aborted || Boolean(report.search?.cancelled);
     if (report.cancelled) {
       kernel.status = 'cancelled';

@@ -6,6 +6,7 @@ export interface WorkerPort {
   post(input: unknown): void;
   listen(resolve: (result: unknown) => void, fail: () => void): () => void;
   close(): void;
+  idle?(value: boolean): void;
 }
 export interface ProofHost {
   source: ResourceSource;
@@ -54,20 +55,35 @@ export async function exchange(port: WorkerPort, input: unknown, signal: AbortSi
 export type Strategy = 'self' | 'positive' | 'original' | 'successor' | 'split' | 'hit';
 
 export async function openKernel(host: ProofHost, index: ProofIndex, signal: AbortSignal) {
-  const { script, data, wasm } = await proofBytes(host.source, index, signal);
+  const { script, data, wasm, getPack, count } = await proofBytes(host.source, index, signal);
   signal.throwIfAborted();
   const port = host.create(script);
+  const slots = index.packs?.slots;
   try {
-    const ready = await exchange(port, { data, wasm }, signal) as { result: string; heap: number };
+    const ready = await exchange(port, { data, wasm, slots: slots?.[0] }, signal) as { result: string; heap: number };
     signal.throwIfAborted();
+    if (ready.result === 'failed') throw new Error('证明线程在加载声明时执行失败。');
     if (ready.result !== 'ready') throw new Error('Lean 内核拒绝依赖、声明或公理。');
+    for (let i = 1; getPack && i < count; i++) {
+      const part = await getPack(i);
+      const reply = await exchange(port, { data: part, slots: slots?.[i] }, signal) as { result: string; heap: number };
+      if (reply.result === 'failed') throw new Error('证明线程在加载分包时执行失败。');
+      if (reply.result !== 'ready') throw new Error('Lean 内核拒绝分包或同名声明。');
+      ready.heap = Math.max(ready.heap, reply.heap);
+    }
     return {
       heap: ready.heap,
       close: () => port.close(),
+      suspend(invalidate: () => void) {
+        const remove = port.listen(invalidate, invalidate);
+        port.idle?.(true);
+        return () => { remove(); port.idle?.(false); };
+      },
       async check(goal: Goal, stop: AbortSignal): Promise<Strategy | null> {
         const reply = await exchange(port, { query: JSON.stringify(goal) }, stop) as { result: string; heap: number };
         stop.throwIfAborted();
         this.heap = Math.max(this.heap, reply.heap);
+        if (reply.result === 'failed') throw new Error('证明线程执行失败，未完成内核检查。');
         if (reply.result === 'unsolved') return null;
         const allowed = goal.kind === 'example' ? ['hit'] : ['self', 'positive', 'original', 'successor', 'split'];
         if (!allowed.includes(reply.result)) throw new Error('内核未接受这份待证命题。');

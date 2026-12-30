@@ -33,7 +33,12 @@ test('真实模型、两种入口、严格口径、重放和断网复用', async
   expect(missing.kernel.status).toBe('unproved');
   expect(missing.search.conflictCount).toBe(1);
   expect(missing.kernel.obligations[0].witness.strategy).toBe('hit');
-  expect(requests).toHaveLength(4);
+  const manifest = JSON.parse(fs.readFileSync('public/proof/index.json', 'utf8'));
+  const entry = manifest.models.find(([id]: string[]) => id === model);
+  const declarations = manifest.version === 2
+    ? ['common.gz.bin', 'pack-' + entry[2] + '.gz.bin'] : ['declarations.gz'];
+  const files = ['index.json', 'kernel.mjs', 'kernel.wasm', ...declarations];
+  expect(requests.map(url => new URL(url).pathname.split('/').at(-1)).sort()).toEqual(files.sort());
   await page.setViewportSize({ width: 320, height: 768 });
   await id('conflict-mode').selectOption('strict-equivalence');
   await page.locator('.proof-controls summary').click();
@@ -50,7 +55,7 @@ test('真实模型、两种入口、严格口径、重放和断网复用', async
   await id('proof-replay').click();
   await expect(id('proof-status')).toHaveCount(0);
   expect((await report()).kernel.obligations).toEqual(strict.kernel.obligations);
-  expect(requests).toHaveLength(4);
+  expect(requests).toHaveLength(files.length);
   await id('proof-code').fill('axiom injected : False\ndef draft (x0 x1 : FactStatus) : FactStatus := by sorry');
   await id('proof-run').click();
   await expect(id('run-error')).toBeVisible();

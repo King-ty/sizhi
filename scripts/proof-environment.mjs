@@ -1,50 +1,71 @@
-// Export declarations, never a table of pre-computed answers. A consumer replays every dependency.
+// Build only from the locked catalog. No case input or proof supplied at runtime
+// is interpreted as Lean source. Each native replay uses a separate environment.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { canonicalJson, sha256Hex } from '../lib/selfcheck/sha256.ts';
-import { modelTarget } from '../lib/collide/model-target.ts';
+import { bridgeEntries, leanDeclarations, proofCatalog } from './proof-catalog.ts';
 
-/** @param {import('./bridge-types.ts').KernelBuild} options */
-export function exportProofEnvironment({ dir, out, prefix, kernel }) {
-  const config = JSON.parse(fs.readFileSync('config/upstream.json', 'utf8'));
-  const actual = execFileSync('git', ['-C', config.submodulePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  /** @type {import('./bridge-types.ts').Catalog} */
-  const { models, upstreamCommit } = JSON.parse(fs.readFileSync('qa-data/catalog.json', 'utf8'));
-  if (actual !== config.commit || upstreamCommit !== actual) throw new Error('请先同步锁定上游并重新构建模型。');
-  const allowed = ['FactStatus', 'Bool', 'Option Nat', 'Nat', 'Int'];
-  const subset = models.filter(m => ['FactStatus', 'Bool'].includes(m.result.typeLabel)
-    && m.params.every(p => allowed.includes(p.typeLabel)));
-  const modules = [...new Set(subset.map(m => m.module))].sort();
-  const names = subset.map((_, i) => `SizhiModel.m${i}`);
-  const lines = ['import SizhiProof', ...modules.map(m => `import ${m}`), 'open CnLaw.Organization'];
-  for (const [i, m] of subset.entries()) {
-    // Use only qualified identifiers from the locked catalog. No user text is elaborated.
-    if (![m.module, m.id].every(s => /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_']+)+$/.test(s))) throw new Error('无法导出模型名称');
-    const type = [...m.params.map(p => p.typeLabel), m.result.typeLabel].join(' → ');
-    lines.push(`def ${names[i]} : ${type} := (${m.id}).expected`);
-  }
+/** @param {Uint8Array} data */
+function digest(data) { return createHash('sha256').update(data).digest('hex'); }
+
+/** @param {import('./bridge-types.ts').KernelBuild} build */
+export function exportProofPacks({ dir, out, prefix, kernel }) {
+  const cfg = JSON.parse(fs.readFileSync('config/upstream.json', 'utf8'));
+  const version = execFileSync('git', ['-C', cfg.submodulePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const catalog = JSON.parse(fs.readFileSync('qa-data/catalog.json', 'utf8'));
+  if (version !== cfg.commit || version !== catalog.upstreamCommit) throw new Error('证明目录与锁定版本不同');
+  const { index, packs } = proofCatalog(catalog.models, version);
+  const bridge = path.resolve('.cache/bridge');
+  const entries = bridgeEntries(JSON.parse(fs.readFileSync(path.join(bridge, 'supported-models.json'), 'utf8')));
+  if (entries.size !== index.length) throw new Error('桥接入口数量与证明模型数量不同');
+  const env = { ...process.env, LEAN_PATH: [path.join(bridge, 'gen-olean'), path.resolve(cfg.submodulePath, '.lake/build/lib/lean'), dir].join(path.delimiter) };
   const support = path.resolve('bridge/proof/SizhiProof.lean');
-  const upstream = path.resolve(config.submodulePath, '.lake/build/lib/lean');
-  const env = { ...process.env, LEAN_PATH: [upstream, dir].join(path.delimiter) };
-  /** @param {string[]} args */
-  const invoke = (args) => execFileSync('lean', args, { cwd: dir, env, stdio: 'inherit' });
-  invoke([`--root=${path.dirname(support)}`, '-o', 'SizhiProof.olean', support]);
-  fs.writeFileSync(path.join(dir, 'All.lean'), lines.join('\n') + '\n');
-  invoke(['-j2', '-o', 'All.olean', 'All.lean']);
-  const helpers = [...fs.readFileSync(support, 'utf8').matchAll(/^(?:def|theorem) (\w+)/gm)]
-    .map(m => `SizhiProof.${m[1]}`);
-  const data = execFileSync(path.join(prefix, 'bin', 'leanexport'), ['All', '--', ...helpers, ...names],
-    { env, cwd: dir, maxBuffer: 96 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'] });
-  const { meta } = JSON.parse(data.subarray(0, data.indexOf(10)).toString());
-  if (meta.lean.githash !== kernel) throw new Error('内核与导出工具版本不一致');
-  fs.writeFileSync(path.join(dir, 'declarations.ndjson'), data);
-  fs.writeFileSync(path.join(out, 'declarations.gz'), gzipSync(data, { level: 7 }));
-  console.log(`[proof] ${modules.length} 个模块，${names.length} 个模型，${data.length} 字节声明`);
-  return {
-    format: 'sizhi-proof-index', version: 1, upstreamCommit, kernel, lean: meta.lean.version,
-    environmentBytes: data.length, environmentSha256: sha256Hex(data),
-    models: subset.map(m => [m.id, sha256Hex(canonicalJson(modelTarget(m, upstreamCommit)))]),
-  };
+  const lean = path.join(prefix, 'bin', 'lean');
+  const opts = { cwd: dir, env, maxBuffer: 128 << 20 };
+  fs.mkdirSync(out, { recursive: true });
+  execFileSync(lean, ['--root=' + path.dirname(support), '-j2', '-o', 'SizhiProof.olean', support], opts);
+  const helpers = [...fs.readFileSync(support, 'utf8').matchAll(/^(?:def|theorem) (\w+)/gm)].map(m => 'SizhiProof.' + m[1]);
+  let leanVersion = '';
+  const files = [];
+  let common = Buffer.alloc(0);
+  for (const [number, pack] of packs.entries()) {
+    const unit = 'ModelPack' + String(number).padStart(3, '0');
+    fs.writeFileSync(path.join(dir, unit + '.lean'), leanDeclarations(pack, entries));
+    execFileSync(lean, ['-j2', '-o', unit + '.olean', unit + '.lean'], opts);
+    const names = pack.bindings.map(b => 'SizhiModel.m' + b.slot);
+    const calls = pack.bindings.map(b => 'SizhiModel.r' + b.slot);
+    const data = execFileSync(path.join(prefix, 'bin', 'leanexport'), [unit, '--', ...helpers, ...names, ...calls], opts);
+    const { meta } = JSON.parse(data.subarray(0, data.indexOf(10)).toString());
+    if (meta.lean.githash !== kernel || meta.lean.version !== '4.36.0') throw new Error('Lean 导出工具和内核版本不同');
+    leanVersion = meta.lean.version;
+    const file = path.join(dir, unit + '.ndjson');
+    fs.writeFileSync(file, data);
+    files.push({ file, models: names.length, bytes: data.length, sha256: digest(data) });
+    if (number === 0) common = Buffer.from(data);
+    else {
+      let end = 0;
+      while (end < data.length && end < common.length && data[end] === common[end]) end++;
+      common = common.subarray(0, common.lastIndexOf(10, end - 1) + 1);
+    }
+    console.log('[proof] ' + unit + ' ' + names.length + ' / ' + data.length);
+  }
+  // A shared prefix ends at a complete export record. Subsequent names and
+  // expression IDs stay relative to exactly that prefix in every partition.
+  if (!common.length) throw new Error('未找到公共环境');
+  /** @param {string} file @param {Uint8Array} data */
+  function write(file, data) {
+    const bytes = gzipSync(data, { level: 5 });
+    fs.writeFileSync(path.join(out, file), bytes);
+    return { file, bytes: bytes.length, sha256: digest(bytes), rawBytes: data.length, rawSha256: digest(data) };
+  }
+  const shared = write('common.gz.bin', common);
+  const shards = files.map((part, id) => {
+    const data = fs.readFileSync(part.file);
+    if (digest(data) !== part.sha256 || !data.subarray(0, common.length).equals(common)) throw new Error('声明重组失败');
+    return { ...write('pack-' + id + '.gz.bin', data.subarray(common.length)), models: part.models,
+      environmentBytes: part.bytes, environmentSha256: part.sha256 };
+  });
+  return { version: 2, lean: leanVersion, format: 'sizhi-proof-index', kernel, upstreamCommit: version, models: index, shared, shards };
 }

@@ -9,13 +9,21 @@ import type { PackageSummary } from './package-types.ts';
 import { extractLocalArchive, inspectArchiveHeaders } from './portable-archive.mjs';
 
 export type Package = 'small' | 'standard' | 'full' | Extension;
-export const budgetVersion = 1;
+export const budgetVersion = 2;
 const MiB = 1024 * 1024;
 // Compressed archive, sum of regular files after extraction, both in MiB.
 export const budgets: Record<Package, [number, number]> = {
-  small: [64, 192], standard: [200, 768], full: [246, 824],
-  sqlite: [40, 45], proof: [12, 18], z3: [14, 32],
+  small: [64, 192], standard: [200, 768], full: [338, 824],
+  sqlite: [40, 45], proof: [104, 108], z3: [14, 32],
 };
+
+// The sharded catalog replaces a single scalar-only declaration file. Give
+// only the full archive the extra compressed allowance (104 - 12 MiB).
+export function limitsFor(profile: Package, sharded: boolean): [number, number] {
+  if (!sharded && profile === 'proof') return [12, 18];
+  if (!sharded && profile === 'full') return [246, 824];
+  return budgets[profile];
+}
 const violations = ['missing', 'unexpected', 'size', 'integrity', 'structure', 'qa'] as const;
 export type Violation = typeof violations[number];
 export class DeliveryError extends Error {
@@ -75,8 +83,8 @@ function standalone(profile: Package): profile is Extension {
   return profile !== 'small' && profile !== 'standard' && profile !== 'full';
 }
 
-export function checkSize(profile: Package, compressed: number, expanded: number) {
-  const [zip, raw] = budgets[profile];
+export function checkSize(profile: Package, compressed: number, expanded: number, sharded = true) {
+  const [zip, raw] = limitsFor(profile, sharded);
   if (!Number.isSafeInteger(compressed) || !Number.isSafeInteger(expanded)
     || compressed <= 0 || expanded <= 0 || compressed > zip * MiB || expanded > raw * MiB) {
     throw new DeliveryError(profile, 'size');
@@ -141,7 +149,6 @@ export async function extractDelivery(summary: PackageSummary, profile: Package,
     throw new DeliveryError(profile, 'integrity');
   }
   const layout = await inspectArchiveHeaders(archive, budgets[profile][1] * MiB);
-  checkSize(profile, stat.size, layout.bytes);
   const base = optional ? '' : path.basename(archive, '.tar.gz');
   const files = new Map<string, number>();
   for (const [name, size] of layout.files) {
@@ -149,6 +156,9 @@ export async function extractDelivery(summary: PackageSummary, profile: Package,
     files.set(base ? name.slice(base.length + 1) : name, size);
   }
 
+  const prefix = optional ? '' : 'resources/';
+  const sharded = files.has(prefix + 'proof/common.gz.bin') && files.has(prefix + 'proof/pack-0.gz.bin');
+  checkSize(profile, stat.size, layout.bytes, sharded);
   const target = fs.mkdtempSync(path.join(tmp, profile + '-'));
   extractLocalArchive(archive, target);
   const dir = path.join(target, base);
@@ -161,6 +171,11 @@ export async function extractDelivery(summary: PackageSummary, profile: Package,
     ? readInventory(JSON.parse(fs.readFileSync(path.join(dir, 'runtime-index.json'), 'utf8')), expected)
     : checkResources(optional ? dir : path.join(dir, 'resources'), profile, expected);
   const content = checkContents(profile, files, inventory, summary.binName);
+  if (profile === 'full' || profile === 'proof') {
+    // Never infer eligibility for the larger allowance from filenames alone.
+    const index = JSON.parse(fs.readFileSync(path.join(dir, prefix, 'proof/index.json'), 'utf8'));
+    if (index.version !== (sharded ? 2 : 1)) throw new DeliveryError(profile, 'structure');
+  }
   if (!optional) {
     checkSums(dir, profile, files);
     const meta = JSON.parse(fs.readFileSync(path.join(dir, 'package-info.json'), 'utf8'));
@@ -170,7 +185,7 @@ export async function extractDelivery(summary: PackageSummary, profile: Package,
       || !isDeepStrictEqual(meta.components, profile === 'small' ? {} : inventory.components)
       || (profile !== 'small' && summary.resourceIdentity !== inventory.identity)) throw new DeliveryError(profile, 'integrity');
   }
-  const check: ArchiveCheck = { profile, budgetVersion, maximumMiB: budgets[profile], compressedBytes: stat.size,
+  const check: ArchiveCheck = { profile, budgetVersion, maximumMiB: limitsFor(profile, sharded), compressedBytes: stat.size,
     extractedBytes: layout.bytes, sha256, files: files.size, ...content };
   return { dir, check };
 }

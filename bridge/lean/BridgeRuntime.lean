@@ -216,7 +216,7 @@ def resolveClaimTri (v : Val) : Except String CnLaw.Organization.FactStatus :=
           | _ => .error "论据模型输出不是单一三值，请在 var 节点用 extract（field 或 index）指定取哪个字段作为论据真值"
     | _ => .error "无法从论据模型输出提取三值真值，请在 var 节点用 extract 指定字段"
 
-private partial def evalLogicNode (n : Val) (results : Val) (fuel : Nat) : Except String CnLaw.Organization.FactStatus :=
+private def evalLogicNode (n : Val) (results : Val) (fuel : Nat) : Except String CnLaw.Organization.FactStatus :=
   match fuel with
   | 0 => .error "逻辑公式嵌套过深"
   | fuel + 1 => do
@@ -425,14 +425,21 @@ private partial def DslTerm.project (t : DslTerm σ α) (name path : String) : E
     return .choose c (← a.project name (path ++ ".then")) (← b.project name (path ++ ".else"))
   | _ => throw (dslError path ("无法从 " ++ t.kind ++ " 读取字段 " ++ name))
 
+-- A constant function is also used in build-time sample theorems. Keep
+-- its checked decoder reducible without unfolding a partial DSL interpreter.
+private def finishLiteral (v : Val) (target : DslTarget α) (path : String) :
+    Except String (σ → α) := do
+  match target.parse v with
+  | .ok a => return fun _ => a
+  | .error msg =>
+    let mismatch := "期望 " ++ target.label ++ "，实际为 " ++ (DslTerm.literal v : DslTerm σ α).kind
+    throw (dslError (path ++ ".value") (mismatch ++ "。" ++ msg))
+
 private partial def DslTerm.finish (t : DslTerm σ α) (target : DslTarget α) (path : String) :
     Except String (σ → α) := do
   let mismatch := "期望 " ++ target.label ++ "，实际为 " ++ t.kind
   match t with
-  | .literal v =>
-    match target.parse v with
-    | .ok a => return fun _ => a
-    | .error msg => throw (dslError (path ++ ".value") (mismatch ++ "。" ++ msg))
+  | .literal v => return ← finishLiteral v target path
   | .natural f | .positive f =>
     if let some k := target.natural then return fun x => k (f x)
     if let some k := target.integer then return fun x => k (Int.ofNat (f x))
@@ -598,6 +605,8 @@ private partial def compileTerm (node : Val) (args : Array (DslTerm σ α)) (env
   | _ => throw (dslError (path ++ ".op") ("未知算子 " ++ op))
 
 def compileDsl (dsl : Val) (args : Array (DslTerm σ α)) (target : DslTarget α) : Except String (σ → α) := do
+  if let some (.str "lit") := optField dsl "op" then
+    return ← finishLiteral (← atPath "$" (objField dsl "value")) target "$"
   let (v, _) ← (compileTerm dsl args [] "$" 96).run 4096
   v.finish target "$"
 
