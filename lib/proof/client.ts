@@ -52,7 +52,7 @@ export async function exchange(port: WorkerPort, input: unknown, signal: AbortSi
   }
 }
 
-export type Strategy = 'self' | 'positive' | 'original' | 'successor' | 'split' | 'hit';
+export type Strategy = 'bundle' | 'ltZero' | 'self' | 'positive' | 'original' | 'successor' | 'split' | 'hit';
 
 export async function openKernel(host: ProofHost, index: ProofIndex, signal: AbortSignal) {
   const { script, data, wasm, getPack, count } = await proofBytes(host.source, index, signal);
@@ -85,7 +85,8 @@ export async function openKernel(host: ProofHost, index: ProofIndex, signal: Abo
         this.heap = Math.max(this.heap, reply.heap);
         if (reply.result === 'failed') throw new Error('证明线程执行失败，未完成内核检查。');
         if (reply.result === 'unsolved') return null;
-        const allowed = goal.kind === 'example' ? ['hit'] : ['self', 'positive', 'original', 'successor', 'split'];
+        const allowed = goal.kind === 'example' ? ['hit'] : goal.target[0] === 'bundle'
+          ? ['bundle'] : ['ltZero', 'self', 'positive', 'original', 'successor', 'split'];
         if (!allowed.includes(reply.result)) throw new Error('内核未接受这份待证命题。');
         return reply.result as Strategy;
       },

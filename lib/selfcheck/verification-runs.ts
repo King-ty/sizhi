@@ -1,4 +1,4 @@
-import { FormulaInputError } from '../bridge/schema-validate.ts';
+import { FormulaInputError, ModelInputError } from '../bridge/schema-validate.ts';
 import type { JsonValue } from '../bridge/types.ts';
 import type { SelfCheckDeps, SelfCheckItem } from './types.ts';
 import { checkedStep } from './failure.ts';
@@ -20,6 +20,7 @@ export function verificationRuns(deps: SelfCheckDeps, checks: SelfCheckItem[]) {
         stats.modelRuns++;
         const run = await deps.bridge.run(modelId, args);
         if (run.status === 'error' && run.inputError === 'formula') throw new FormulaInputError(run.message || '函数公式无法构造');
+        if (run.status === 'error' && run.inputError === 'constraint') throw new ModelInputError(run.message || '参数不满足模型约束');
         if (run.status !== 'ok' || run.result === undefined) throw new Error(run.message || run.status);
         return run.result;
       });

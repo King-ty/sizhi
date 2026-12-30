@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useState, useRef, useEffect } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
 import type { DemoStory } from '../../lib/selfcheck/story-types.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
@@ -27,11 +27,15 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
   const [snapshot, setSnapshot] = useState<'export' | 'replay'>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [proof, setProof] = useState(false);
+  const pending = useRef<AbortController | null>(null);
   const begin = useRunGuard();
+  useEffect(() => () => pending.current?.abort(), []);
   const { corpus, resolver } = resources;
   const prefix = story ? 'manual' : 'review';
 
   const edit = (text: string) => {
+    pending.current?.abort();
     begin();
     setLoading(false);
     setError('');
@@ -40,6 +44,7 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
 
   const run = async () => {
     if (!bridge || !corpus || !resolver) return;
+    pending.current?.abort();
     const active = begin();
     setError('');
     change({ text: draft.text });
@@ -50,8 +55,18 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
       return;
     }
     setLoading(true);
+    const controller = new AbortController();
+    pending.current = controller;
     try {
-      const report = await runSelfCheck(parsed, { bridge, logicEval: makeWebLogicEvalFn(), corpus, corpusResolver: resolver });
+      const report = await runSelfCheck(parsed, {
+        bridge, logicEval: makeWebLogicEvalFn(), corpus, corpusResolver: resolver,
+        dependenceProof: proof ? { signal: controller.signal, host: async () => {
+          const [{ webProofHost }, { webResources }] = await Promise.all([
+            import('../proof-host.ts'), import('../versioned-resources.ts'),
+          ]);
+          return webProofHost(webResources());
+        }} : undefined,
+      });
       if (active()) change({ text: draft.text, report });
     } catch (e) {
       if (active()) setError(e instanceof SelfCheckFailure
@@ -61,6 +76,7 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
   };
 
   const importJson = async (file: File) => {
+    pending.current?.abort();
     const active = begin();
     setLoading(false);
     setError('');
@@ -85,6 +101,11 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
         <textarea className="code-area" rows={story ? 14 : 10} data-testid={prefix + '-json-input'} aria-label="论据包 JSON"
           spellCheck={false} autoComplete="off" placeholder="粘贴包含结论、模型论据、连接公式和引文的 JSON…" value={draft.text}
           onChange={e => edit(e.target.value)} />
+        <label className="small">
+          <input type="checkbox" data-testid={prefix + '-prove'} checked={proof} disabled={loading}
+            onChange={e => { setProof(e.target.checked); change({ text: draft.text }); }} />
+          对未穷尽的参数尝试 Lean 证明（按需加载证明组件）
+        </label>
         <div className="toolbar review-actions">
           <button type="button" className="btn-primary btn" data-testid={prefix + '-run-btn'} disabled={loading || !bridge || !corpus || !resolver || !draft.text.trim()} onClick={run}>
             {loading ? '正在核验…' : story ? '开始自证' : '核验论据包'}

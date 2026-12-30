@@ -129,7 +129,13 @@ def responseJson (r : Except String Val) : String :=
   match r with
   | .ok v => RuleSandbox.BJson.toStr (Val.obj [("ok", Val.bool true), ("result", v)])
   | .error e =>
-    let kind := if e.startsWith "公式 $" then [("inputError", Val.str "formula")] else []
+    -- Both diagnostics come from generated BridgeMeta guards. Report them
+    -- separately from a trap or missing resource when varying an input.
+    let kind :=
+      if e.startsWith "公式 $" then [("inputError", Val.str "formula")]
+      else if e == "字段/参数自动证明约束不满足" || e == "Subtype 谓词约束不满足" then
+        [("inputError", Val.str "constraint")]
+      else []
     RuleSandbox.BJson.toStr (Val.obj ([("ok", Val.bool false), ("error", Val.str e)] ++ kind))
 
 -- Kleene K3 three-valued connectives on FactStatus (established / negated / undetermined).

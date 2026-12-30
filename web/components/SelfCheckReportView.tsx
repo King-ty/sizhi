@@ -1,3 +1,4 @@
+import { dependenceSummary } from '../../lib/selfcheck/diagnostic.ts';
 import { CopyValue } from './CopyValue.tsx';
 import { editionLabel } from '../../lib/verify/edition.ts';
 import { sourceDescription } from '../../lib/verify/model-source.ts';
@@ -76,6 +77,12 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
 
           {report.overall === 'pass' ? (
             <div className="keyfacts-box">
+              {report.keyFacts.dependence && (
+                <section data-testid="dependence-summary">
+                  <h3 className="note-title">参数取值与结论</h3>
+                  {dependenceSummary(report.keyFacts.dependence).map((line, i) => <p className="small" key={i}>{line}</p>)}
+                </section>
+              )}
               {report.keyFacts.joint && (
                 <section data-testid="joint-summary">
                   <h3 className="note-title">联合消元与替代关系</h3>
@@ -90,7 +97,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
                 </section>
               )}
               <h3 className="note-title">关键前提（改未知后结论会变，须人工核对并如实说明）</h3>
-              {report.keyFacts.critical.length === 0 && <p className="muted small">本次没有「改未知后会改变结论」的可消元参数。</p>}
+              {report.keyFacts.critical.length === 0 && <p className="muted small">本次实算未发现改为未知后会改变结论的参数。未覆盖的事实须保留。</p>}
               {report.keyFacts.critical.map((f, i) => (
                 <div key={`c-${i}`} className="fact-item fact-critical" data-testid="keyfact-critical" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
                   <strong>关键前提 {f.factId}</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}{f.originalName && ` / ${f.originalName}`}）当前值 <code>{JSON.stringify(f.value)}</code>，改未知后结论变为 <code>{String(f.variantConclusion)}</code>

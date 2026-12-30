@@ -1,3 +1,4 @@
+import type { CheckResult, Unavailable } from './finite-domains.ts';
 import type { ArgumentPath } from '../bridge/argument-tree.ts';
 import type { NumberMatch } from '../verify/numbers.ts';
 import type { JsonValue, ModelBridge, ModelSource } from '../bridge/types.ts';
@@ -67,15 +68,24 @@ export interface JointElimination {
   groups: { id: string; refs: FactPosition[] }[];
   excluded: (FactPosition & { reason: 'already-unknown' | 'unsupported' | 'budget' })[];
   attempts: { unknown: string[]; conclusion: string; unchanged: boolean }[];
+  unavailable?: (Unavailable & { unknown: string[] })[];
   alternatives: { retain: string[]; omit: string[] }[];
   requireOneOf: string[][];
   jointBudget: number;
   totalSets: number | null;
   untestedSets: number | null;
-  stop: 'complete' | 'budget' | 'no-eligible';
+  stop: 'complete' | 'budget' | 'no-eligible' | 'incomplete';
+}
+
+export interface DependenceReport {
+  budget: number;
+  groups: { id: string; refs: FactPosition[]; current: JsonValue }[];
+  checks: (CheckResult & { varying: string[] })[];
+  truncated: boolean;
 }
 
 export interface SelfCheckKeyFacts {
+  dependence?: DependenceReport;
   joint?: JointElimination;
   irrelevant: KeyFactItem[];
   critical: KeyFactItem[];
@@ -138,6 +148,9 @@ export interface SelfCheckDeps {
   logicEval: LogicEvalFn;
   /** Additional joint probes after all eligible single facts. */
   jointBudget?: number;
+  dependenceBudget?: number;
+  /** Supplied only by an explicitly enabled, trusted host. */
+  dependenceProof?: import('./dependence-proof.ts').ProofControl;
   corpus: CorpusBundle;
   corpusResolver?: CorpusPackResolver;
   upstreamCommit?: string;

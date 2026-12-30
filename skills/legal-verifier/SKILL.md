@@ -25,15 +25,21 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 2. **自证不过不要嘴硬，按 `help` 改**：每个失败项都带中文 `reason` 和具体 `help` 修改指令。读取后由**你自己决定**修正参数、期望值、连接公式或引文后重新提交（系统不做自动重试、不调用大模型）。多次尝试仍不过，就明确告诉用户哪些结论未能通过机器核验，不要隐瞒。
 3. **参数与引文诚实**：
    - 每份 `caseMaterials` 材料的 `id` 必须非空、唯一。每条 `evidence` 都要能逐字定位到指定材料，`argIndex` 从 0 起且不得越界。未知参数可以免附原话，主动附上的摘录也逐条核对。任一条不实即打回。关键前提中的 `evidence[]` 保存所有已核对的原文、材料 ID 和位置，旧 `excerpt` 与 `materialId` 对应第一条已核实摘录。卷宗原话核对仅确认文字在卷宗出现，不等于事实已在法律上被证明为真。
-   - 数值摘录保留整个数字及单位。例：`1,035 元` 不能作为 35 的依据，`1.5 万元` 对应 15000 元。金额在元、分间仅作精确换算，工作日与日不互换。`none` 只按无量纲核对，不据此猜测单位。报告中 `numeric` 给出原文片段、换算和位置（材料 UTF-16 下标从 0 开始，末端不含）。\n   - 不确定的事实参数显式填 `"undetermined"`（三值参数）或 `null`（`Option` 参数，如 `option-int`）。**禁止**把没查到的数值参数编造成 `0` 或随便一个数——非未知参数必须附卷宗原话证据！
+   - 数值摘录保留整个数字及单位。比如 `1,035 元` 不能作为 35 的依据，`1.5 万元` 对应 15000 元。金额在元、分间仅作精确换算。读取模型给出的单位，不按字段名猜测。结构、元组、列表和函数表达式中的实际数值也要核对。沿用顶层 `argIndex`，按报告路径查具体字段。数字和单位匹配后，仍由你核对它描述的是哪一项事实。
+   - 三值未核实用 `"undetermined"`。可选参数仅在模型语义允许无值时填 `null`。必填数值、布尔值和结构体没有通用的未知标记。材料不足时说明缺少的事实，不得用 0、false、示例值或其他占位值拼出一份能运行的输入。
    - 模型结果不必全是单个三值：若模型返回结构体/元组，在 `logic` 的 `var` 节点用 `extract: { "field": "字段名" }` 或 `{ "index": 0 }` 指明取哪个三值字段参与公式。
    - 如果同时提供 `citation`、`lawId`、`lawTitle`、`article`、`paragraph` 或 `edition`，每个字段都必须与同一处锁定原文一致。`第十七条之一` 与 `第十七条` 分开核对。`actual.conflicts[]` 列出冲突字段、提交值和原文定位。登记版次与生效日仅在同一部法律、同一精确条文和同一来源文件摘要下可用作同版日期。
    - 主法条由司直按模型法名、条号和版次自动定位并核验，允许省略 `quotes` 或传 `[]`。报告中的 `origin=automatic` 列出锁定原文及对应模型，`origin=submitted` 标明每条提交引文与索引。遇到 `origin=required` 时补交与该模型相符且可定位的主条原文。无对应版次时须如实说明，不能改用其他条文或任意文字。语料包缺失按执行故障处理。
    - 提交的引文必须逐字取自法条原文（`normWs` 去空白严格比对，标点不能改），并提供中文 `citation`（如 `《中华人民共和国行政许可法》第四十二条`）或 `lawTitle` + `article`（阿拉伯或中文条号均可）。支持上游全语料注册表内数百部法律，不限于可算模型所属法。
    - 模型自带 `quote` 若 `quoteVerbatim` 为 `false` 只是模型摘要，给用户展示条文原文时要以全语料核对器命中的原文为准。
-4. **通过不等于「啥都不用管」——如实讲关键前提**：`pass` 后看 `keyFacts`：
+4. **通过后向用户说明关键前提。** 逐项检查 `keyFacts`。
    - `irrelevant` 仅表示其余输入不变时，单独缺少这一项不影响结论。不得把这些项目一起省略。
    - `keyFacts.joint.groups` 将已核实的同一事实对应到所有论据参数。按 `requireOneOf` 说明哪些组合至少需要一项，按 `alternatives` 选择一份实际重算过的保留集合。不得合并多个集合中的可省略项。`attempts` 给出实算记录，`stop=budget` 表示还有未测组合，`excluded` 中不支持改未知的参数仍需单独复核。
+   - 对不能直接填未知的参数查看 `keyFacts.dependence`。同一事实在不同位置共用一组变量。默认在 128 组取值的总预算内检查签名明确声明的完整有限域，检查多项时按所有合法组合核算。每个结果只适用于当前报告、固定条件和该行 `varying` 指明的组合。
+   - `exhausted` 代表全面实算后结论不变，`proved` 代表 Lean 内核已核对该命题。这两类允许在说明本次结论的必要前提时省略这一行涉及的事实。输入仍要满足类型和证据要求。不得擅自合并多行，也不得和 `joint` 结果合并。参数、公式或证据发生变化就重新核验。
+   - `counterexample` 给出实算能改变结论的值和新结论。`unproved`、`unsupported`、`budget`、`fault` 分别表示未证明、未覆盖、超出预算、执行故障。以上均保留事实。没有反例时不能声称事实一定影响结论。
+   - 检查 `joint.unavailable` 和 `dependence.checks[].unavailable`。替换后违反模型约束（`constraint`）或原提取方式无法得到唯一三值（`no-tri`）时，保留相关事实。不要把缺少输出当成“未确定”或程序故障。有限域后续取值仍可能给出反例。
+   - 需要尝试证明未穷尽的参数时，在 MCP `legal_selfcheck` 或 HTTP `/api/selfcheck` 的 `request` **同级**传 `"proveDependence": true`。传 `false` 可单次关闭。CLI 用 `--prove-dependence` 或 `--no-prove-dependence`，宿主可设 `SIZHI_DEPENDENCE_PROOF=auto`。不要求用户提供 Lean。遵守上面的下载授权流程。
    - `critical`（关键前提）：改成未知后结论会变化，是结论成立的关键前提。给用户的回复里**必须**说明这些前提及其原话出处（`excerpt` / `materialId`），不得隐去前提打包票。
 5. **重试归你，解释归你**：核验器不调外部大模型、不自动循环。把 `textDiagnostic` 展示给人看很直观（编译器诊断风格），`JSON` 报告供你机器读取。
 6. **上位法核对义务（强流程义务，允许如实声明例外）**：当你的答复依据包含行政法规、部门规章、地方性规定等非全国人大法律层模型时，**必须先**用 `legal_search` 查看返回的 `guidance`（优先 `[statutory-basis]` 明文制定依据原句指引，其次 `[scenario]` 场景通用建议）补查相关上位法，并把查到的相关上位法模型与下位法模型**放进同一个 `legal_selfcheck` 论据包**一起自证。若确实查不到相关上位法模型，或你判断本案不适用该上位法，**允许不纳入**，但你必须在给用户的最终答复里**明确声明「未核验适用上位法」**（并说明原因），严禁硬凑模型或硬写公式刷 `pass`。注意：`selfcheck` 的 `pass` 只代表包内论据自洽为真；`guidance` 只是核对线索，不代表上位法必然适用，也不改变 `pass`/`rejected` 判定与 `reportHash`。
@@ -86,10 +92,10 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 | --- | --- | --- |
 | `tri` | `"established"` / `"negated"` / `"undetermined"` | 三值参数；未核实事实填 `"undetermined"` 参与消元 |
 | `int` / `fin` | 整数（`fin` 须 `0 ≤ v < size`） | `Nat` 不可为负 |
-| `option-int` | 非负整数或 `null` | `null` 表示未知并参与消元 |
+| `option-int` | 按签名填写整数或 `null` | `null` 表示无值，核对其在模型中的含义 |
 | `bool` | `true` / `false` | |
 | `string` | 字符串 | |
-| `option` | `null` 或 `item` 描述的合法值 | `null` 参与消元 |
+| `option` | `null` 或 `item` 描述的合法值 | 无值时按模型语义处理 |
 | `list` | JSON 数组（元素符合 `element`） | |
 | `tuple` | JSON 数组（依次符合 `items`） | |
 | `struct` | `{ "字段名": 值, ... }` | 字段定义见 `fields` |
@@ -163,7 +169,7 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 ## 四、推荐工作流
 
 1. 听懂用户案情 → 先用 `legal_search`（默认 `engine: "scan"`）按案情关键词/法律概念搜锁定法条正文与候选模型（`legal_list_models` 按模型名/法名子串快筛作为补充）→ 必要时调 `legal_check_gaps` 查漏，对每条提示缺口核实是否需要补充模型或说明不涉及原因（记住：非严格模式 `strictOk` 为 `null` 仅代表未作判定，即使 `strict=true` 且 `strictOk=true` 也只说明图内已知显式 supporting 已覆盖，**绝不向用户宣称「法律要件已穷尽/绝无遗漏」**）→ 用 `legal_get_model_spec` 读候选 `modelId` 的参数口径（结合 `externalFacts`/`externalFactsArr` 原文清单、`assumptions`、`conclusion`、`scopeNote`、参数 `typeLabel`/`unit` 与结构体字段名综合理解每个参数填什么，不做逐参数位置硬猜；注意单位是分/元、工作日/自然日、是否扣除法定不计入期间等）。先在工具列表里选定 `modelId`，绝不凭印象拼 `modelId`。
-2. 把案情事实映射成 `args`；有原话依据的填实值并附 `evidence`（摘录卷宗连续原话、数值要对上），没把握的填 `undetermined`/`null`。
+2. 把案情事实映射成 `args`。实值附上逐字摘录 `evidence`。未核实的三值与允许无值的可选参数按类型填写，缺少必填事实时先补充材料。
 3. 组装 `conclusion`、`logic`、`quotes`、`caseMaterials` 调 `legal_selfcheck`，默认传 `includeTextDiagnostic: false`。
 4. 若 `rejected`：逐项读 `reason`/`help` 修正后由你决定是否再提交；不要为骗过检查而篡改模型输出含义或编造引文/原话。
 5. 若 `pass`：用自然语言给用户准确回答，结合 `scopeNote` 说明适用边界，并如实列出 `keyFacts.critical` 关键前提及其原话依据，说明已验证的可替代组合及未覆盖范围。
@@ -181,8 +187,8 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 | `quote-verbatim`：`未在锁定语料中找到` / `引文实际出自...而非标注的第 X 条` | 引文改写、标点被改、凭模型摘要当原文、法名或条号张冠李戴、版次不符 | 到锁定语料或官方文本复制逐字原文（仅空白差异可忽略，标点与字词不可改）；`citation`（如 `《中华人民共和国行政许可法》第四十二条`）或 `lawTitle`+`article`+`edition` 写真实出处；`quoteVerbatim: false` 的模型自带 `quote` 只作参考不作 `quotes` 原文 |
 | `evidence-anchor`：摘录去空白 `<6` 字 | 摘录太短 | 摘抄卷宗里连续完整的一句原话（去空白后至少 6 字），不要只截两三个字 |
 | `evidence-anchor`：`未在卷宗原文中逐字找到` / `caseMaterials 中不存在 materialId=...` | 凭记忆改写了引文、`materialId` 拼错或漏传 `caseMaterials` | 从 `caseMaterials[].text` 里原样复制连续片段作为 `excerpt`，确保 `evidence.materialId` 对应 `caseMaterials` 中存在的 `id`（不确定材料 id 时可省略 `materialId` 在全材料中找）；未提供卷宗则补 `caseMaterials` |
-| `evidence-anchor`：`数值参数 X 未匹配` | 摘录句子没写这个数字，或单位换算不一致（元/分、万元/元） | 换成直接写明该数值的卷宗原句；注意模型 `unit` 是分/元还是工作日/自然日；若卷宗原文没写该数，把该参数显式标为 `undetermined`（`Option` 参数填 `null`）豁免原话进入消元 |
-| `evidence-anchor`：「非未知参数未附任何 evidence」 | 参数填了实值却漏了 `evidence` | 有卷宗原话就补 `{ argIndex, materialId, excerpt }`；确实没有原话依据的事实参数改填 `undetermined`/`null`（别硬编证据） |
+| `evidence-anchor` 提示数值未匹配 | 摘录缺少该数值、量词或换算单位有误 | 对照参数路径、单位和卷宗原句核实。必填数值无依据时说明缺口，禁止猜值 |
+| `evidence-anchor` 提示实值缺少证据 | 填了实值却漏了 `evidence` | 有原话就补 `{ argIndex, materialId, excerpt }`。没有原话时先查清事实和参数类型 |
 
 **通过后如实说明的底线**：`pass` 只说明「在你提交的模型参数、公式、引文与卷宗文本下四关全过」。其中第④关卷宗原话核对**仅确认该文字在卷宗材料中出现，不等于该事实已在法律上被证明为真**；回复用户时必须如实说明 `keyFacts.critical` 关键前提与原话出处，不得用「系统已证明事实为真」这类话术过度承诺。
 

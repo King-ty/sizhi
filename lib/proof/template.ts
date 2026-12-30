@@ -57,7 +57,7 @@ export function parseLeanDraft(base: DraftRule, text: string): DraftRule {
   function expand([op, ...args]: Term, subst: Term[], depth: number): Term {
     if (--remaining < 0 || depth > 64) error('辅助函数展开过大。');
     if (op === 'x') return subst[args[0] as number];
-    return [op, ...args.map(x => typeof x === 'number' ? x : expand(x, subst, depth + 1))];
+    return [op, ...args.map(x => Array.isArray(x) ? expand(x, subst, depth + 1) : x)];
   }
   let locals = new Map<string, Value>();
   function expression(expected: Type, depth: number, atom = false): Term {
@@ -117,14 +117,14 @@ export function parseLeanDraft(base: DraftRule, text: string): DraftRule {
     || [...entry.params].some(([key, v], i) => key !== `x${i}` || v.type !== (base.vars[i].type === 'tri' ? tri : nat))) {
     return error('必须保留 draft 入口、原参数顺序、数量和类型。');
   }
-  function result(t: Term | number): Tri {
+  function result(t: Term | number | string): Tri {
     const pair = Object.entries(statuses).find(([, value]) => Array.isArray(t) && t[0] === value);
     return pair ? pair[0] as Tri : error('分支结果须为三值常量。');
   }
-  function toExpr(t: Term | number, depth = 0): Expr {
+  function toExpr(t: Term | number | string, depth = 0): Expr {
     if (!Array.isArray(t) || --remaining < 0 || depth > 64) return error('辅助函数展开超出限制。');
     const [op, a, b] = t;
-    const recurse = (arg: Term | number) => toExpr(arg, depth + 1);
+    const recurse = (arg: Term | number | string) => toExpr(arg, depth + 1);
     switch (op) {
       case 'yes': case 'no': case 'unknown': return { kind: 'const', value: result(t) };
       case 'x': return { kind: 'var', name: base.vars[a as number].id };

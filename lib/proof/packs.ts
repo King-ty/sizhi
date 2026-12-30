@@ -17,7 +17,7 @@ const bad = () => new Error('证明分包索引不兼容，版本或模型位置
 
 /** Keep slot numbers global. Selection affects only the files loaded into the
  * worker. A missing model cannot be substituted by the first pack. */
-export function selectPacks(m: Manifest, upstream: string, ids: readonly string[]): ProofIndex {
+export function preparePacks(m: Manifest, upstream: string) {
   if (!m || !upstream || m.version !== 2 || m.format !== 'sizhi-proof-index' || m.kernel !== proofKernel
     || m.lean !== '4.36.0' || m.upstreamCommit !== upstream || !Array.isArray(m.models) || !m.models.length
     || !Array.isArray(m.shards) || !size(m.shards.length, 4096) || !part(m.shared, 'common.gz.bin')
@@ -37,28 +37,31 @@ export function selectPacks(m: Manifest, upstream: string, ids: readonly string[
       || s.environmentBytes !== s.rawBytes + m.shared.rawBytes
       || !size(s.environmentBytes, 96 << 20) || !hash(s.environmentSha256)) throw bad();
   }
-  const selected = new Map<number, Set<number>>();
-  for (const id of ids) {
-    const slot = byId.get(id);
-    if (slot === undefined) throw new Error('证明目录缺少目标模型。');
-    const pack = m.models[slot][2];
-    const entries = selected.get(pack) ?? new Set<number>();
-    entries.add(slot);
-    selected.set(pack, entries);
-  }
-  // A local expression with no models still needs the common vocabulary.
-  if (!selected.size) selected.set(0, new Set());
-  const keys = [...selected.keys()].sort((a, b) => a - b);
-  const shards = keys.map(i => m.shards[i]);
-  // Reuse complete small environments. Broad requests would otherwise retain
-  // every model in the library in the same memory-limited WASM worker.
-  const slots = keys.length > 2 ? keys.map(i => [...selected.get(i)!].sort((a, b) => a - b)) : undefined;
-  const environmentBytes = shards.reduce((total, pack) => total + pack.environmentBytes, 0);
-  const hashes = shards.map(s => s.environmentSha256);
-  const environmentSha256 = sha256Hex(JSON.stringify(slots ? { hashes, slots } : hashes));
-  return {
-    format: m.format, version: 2, kernel: m.kernel, upstreamCommit: upstream, lean: m.lean,
-    models: m.models.map(([id, signature]) => [id, signature]), files: m.files,
-    environmentBytes, environmentSha256, packs: { shared: m.shared, shards, slots },
+  const models = m.models.map(([id, signature]): [string, string] => [id, signature]);
+  return (ids: readonly string[]): ProofIndex => {
+    const selected = new Map<number, Set<number>>();
+    for (const id of ids) {
+      const slot = byId.get(id);
+      if (slot === undefined) throw new Error('证明目录缺少目标模型。');
+      const pack = m.models[slot][2];
+      const entries = selected.get(pack) ?? new Set<number>();
+      entries.add(slot);
+      selected.set(pack, entries);
+    }
+    // A local expression with no models still needs the common vocabulary.
+    if (!selected.size) selected.set(0, new Set());
+    const keys = [...selected.keys()].sort((a, b) => a - b);
+    const shards = keys.map(i => m.shards[i]);
+    // Reuse complete small environments. Broad requests would otherwise retain
+    // every model in the library in the same memory-limited WASM worker.
+    const slots = keys.length > 2 ? keys.map(i => [...selected.get(i)!].sort((a, b) => a - b)) : undefined;
+    const environmentBytes = shards.reduce((total, pack) => total + pack.environmentBytes, 0);
+    const hashes = shards.map(s => s.environmentSha256);
+    const environmentSha256 = sha256Hex(JSON.stringify(slots ? { hashes, slots } : hashes));
+    return {
+      format: m.format, version: 2, kernel: m.kernel, upstreamCommit: upstream, lean: m.lean,
+      models, files: m.files,
+      environmentBytes, environmentSha256, packs: { shared: m.shared, shards, slots },
+    };
   };
 }
