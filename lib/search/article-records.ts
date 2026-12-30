@@ -16,7 +16,8 @@ export function articleRecords(file: CorpusFileEntry, law: { key: string; lawIds
   const row = (start: number, end: number, article = ''): ArticleTextRecord => ({
     ref: file.file, lawTitle: law.canonicalTitle, edition: law.edition || '',
     article: article.replace('之', '_'), text: text.slice(start, end),
-    source: { lawKey: law.key, lawId: law.lawIds?.[0], level: article ? 'article' : 'document', sha256: file.sha256, start, end },
+    source: { lawKey: law.key, lawId: law.lawIds?.[0], level: article ? 'article' : 'document', sha256: file.sha256, start, end,
+      ...(file.reconstruction ? { reconstruction: file.reconstruction } : {}) },
   });
   const document = () => [row(0, text.length)];
   const dedicated = articleFromPath(file.file);

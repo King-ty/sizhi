@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { buildConstitutionHistory } from '../../scripts/build-constitution-history.ts';
 import { articleRecords } from '../../lib/search/article-records.ts';
 import { ScanSearchEngine } from '../../lib/search/scan-engine.ts';
 import { loadSearchTextPacks } from '../../adapters/search-text-packs.ts';
@@ -51,13 +52,20 @@ test('全库每片段都能按摘要和 UTF-16 位置回到上游，双引擎同
   const root = path.resolve(import.meta.dirname, '../..');
   const resources = new LocalFsSource(path.join(root, 'public'));
   const packs = await loadSearchTextPacks({ resources });
+  // Replay derived documents from pinned upstream inputs, independently of the generated corpus and index.
+  const history = path.join(root, 'third_party/lean-cn-law/corpus/constitution-history');
+  const entries = JSON.parse(fs.readFileSync(path.join(history, 'sources.json'), 'utf8'));
+  const replay = buildConstitutionHistory(history, entries, '中华人民共和国宪法');
+  const rebuilt = new Map(replay.flatMap(law => law.files.filter(f => f.reconstruction).map(f => [f.file, f])));
+  assert.equal(rebuilt.size, 5);
   const origins = new Map();
   for (const row of packs.articles) {
     if (!origins.has(row.ref)) {
-      const raw = fs.readFileSync(path.join(root, 'third_party/lean-cn-law', row.ref), 'utf8');
+      const raw = rebuilt.get(row.ref)?.text ?? fs.readFileSync(path.join(root, 'third_party/lean-cn-law', row.ref), 'utf8');
       origins.set(row.ref, { raw, digest: hash(raw), prev: -1 });
     }
     const f = origins.get(row.ref);
+    assert.deepEqual(row.source.reconstruction, rebuilt.get(row.ref)?.reconstruction);
     const { level, start, end, sha256 } = row.source;
     assert.ok(start >= f.prev && end > start && end <= f.raw.length, row.ref);
     f.prev = end;

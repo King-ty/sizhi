@@ -92,7 +92,7 @@ function relatedPage(ranked: Position[], direct: Position[], items: Position[], 
     id: model.id, lawId: model.lawId, lawTitle: model.lawTitle, edition: model.edition, canonicalEdition: canonicalEdition(model),
     article: model.article, paragraph: model.paragraph, supported: model.supported,
     sameParagraph: groups.get(group)?.has(paragraphKey), sameArticleTotal: totals.get(group),
-    conclusion: model.conclusion, sourceStatus: model.sourceStatus,
+    conclusion: model.conclusion, sourceStatus: model.sourceStatus, quoteVerbatim: model.quoteVerbatim, primarySource: model.primarySource,
   }));
   const remaining = Math.max(0, related.length - offset - relatedModels.length);
   return { relatedModels, relatedTotal: related.length, relatedReturned: relatedModels.length,

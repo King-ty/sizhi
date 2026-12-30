@@ -1,3 +1,5 @@
+import type { Reconstruction } from '../../lib/verify/types.ts';
+import { modelQuoteLabel, primaryDescription, provisionLabel, describeReconstruction } from '../../lib/verify/primary-source.ts';
 import { resolveFilingClocks, type ClockConversion } from '../../lib/bridge/filing-clock.ts';
 import { calendarWarnings } from '../../lib/bridge/calendar.ts';
 import { CopyValue } from './CopyValue.tsx';
@@ -12,7 +14,7 @@ import { buildModelReviewMarkdown, computeModelReviewHash, triToZhLabel } from '
 import { ParamValueInput } from './ParamValueInput.tsx';
 import { articleSections } from '../../lib/verify/citation.ts';
 import { editionLabel } from '../../lib/verify/edition.ts';
-import { declaredArticle, locateModelSource, sourceDescription } from '../../lib/verify/model-source.ts';
+import { resolvePrimary, locateModelSource, sourceDescription } from '../../lib/verify/model-source.ts';
 import { runQuoteChecks } from '../../lib/verify/quote-check.ts';
 import { getWebCorpusResolver, useWebCorpus } from '../corpus-loader.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
@@ -27,6 +29,7 @@ interface Props {
 }
 
 interface LockedFileInfo {
+  reconstruction?: Reconstruction;
   file: string;
   text: string;
   sha256: string;
@@ -143,13 +146,13 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
     setOtherSource(null);
     setLockedError('');
     if (!resolver) return;
-    const hit = await declaredArticle(spec, resolver);
+    const { hit, info } = await resolvePrimary(spec, resolver);
     if (!current()) return;
     if (hit) {
       const { law, file, section } = hit;
-      setLockedArticle({ file: file.file, text: file.text.slice(section.start, section.end),
+      setLockedArticle({ file: file.file, reconstruction: file.reconstruction, text: file.text.slice(section.start, section.end),
         sha256: file.sha256, canonicalTitle: law.canonicalTitle });
-    } else setLockedError('该版该条原文尚未核实。');
+    } else setLockedError('该版该条原文尚未核实。' + info.next);
     if (spec.sourceStatus !== 'different-source' || !spec.quoteLocation) return;
     const law = resolver.registry.laws.find(l => l.key === spec.quoteLocation?.lawKey);
     if (!law) return;
@@ -211,11 +214,13 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
       article: selected.article,
       paragraph: selected.paragraph,
       edition: selected.edition,
+      reconstruction: lockedArticle?.reconstruction,
       lockedArticleText: lockedArticle ? lockedArticle.text : null,
       lockedArticleFile: lockedArticle ? lockedArticle.file : null,
       lockedArticleSha256: lockedArticle ? lockedArticle.sha256 : null,
       modelQuote: selected.quote,
       quoteVerbatim: Boolean(selected.quoteVerbatim),
+      primarySource: selected.primarySource,
       sourceStatus: selected.sourceStatus,
       quoteLocation: selected.quoteLocation,
       quoteSourceFile: selected.quoteSourceFile,
@@ -374,12 +379,13 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
             {models.map((m) => (
               <button type="button" key={m.id} aria-pressed={requestedId === m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={e => choose(m.id, e.currentTarget)}>
                 <span className="row-between">
-                  <strong>{m.lawTitle || m.lawId} · 第 {m.article} 条</strong>
+                  <strong>{m.lawTitle || m.lawId} · {provisionLabel(m)}</strong>
                   <span className="row-inline">
                     <span className={`tag ${m.supported ? 'tag-ok' : 'tag-warn'}`}>{m.supported ? '可算' : '暂不可算'}</span>
-                    <span className={`tag ${m.sourceStatus === 'verified' ? 'tag-ok' : ''}`}>{m.quoteVerbatim ? '引文逐字' : '引文非逐字'}</span>
+                    <span className={`tag ${m.sourceStatus === 'verified' ? 'tag-ok' : ''}`}>{modelQuoteLabel(m)}</span>
                   </span>
                 </span>
+                {m.primarySource && <span className="small" title={m.primarySource.next}>{m.primarySource.label}</span>}
                 {m.matchedFields?.includes('conclusion') && <span className="small">{m.conclusion}</span>}
                 {m.quoteVerbatim && <span className="small">{sourceDescription(m)}</span>}
                 <span className="mono small">{m.id}</span>
@@ -399,7 +405,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
           {selected ? (
             <>
               <div className="row-between">
-                <h3>{selected.lawTitle || selected.lawId} · 第 {selected.article} 条</h3>
+                <h3>{selected.lawTitle || selected.lawId} · {provisionLabel(selected)}</h3>
                 <span className={`tag ${selected.supported ? 'tag-ok' : 'tag-warn'}`} data-testid="lib-supported-tag">
                   {selected.supported ? '可现场真算' : '暂不可算'}
                 </span>
@@ -407,10 +413,17 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
               <div className="mono small muted" data-testid="lib-model-id">{selected.id}</div>
               <CopyValue key={selected.id} value={selected.id} label="模型 ID" />
               <h4>模型声明条文 · 版次 {editionLabel(selected)}</h4>
+              <p className="small" data-testid="lib-primary-source">
+                <strong>{selected.primarySource?.label ?? '主条未登记'}</strong>。{selected.primarySource?.next ?? primaryDescription()}
+              </p>
               {selected.quoteVerbatim && <p className="small" data-testid="lib-source-status">{sourceDescription(selected)}</p>}
               {lockedArticle ? (
                 <div data-testid="locked-article-box">
                   <div className="muted small">来源文件：<code data-testid="locked-article-file">{lockedArticle.file}</code> ｜ SHA-256 前 16 位：<code>{lockedArticle.sha256.slice(0, 16)}</code></div>
+                  {lockedArticle.reconstruction && <details className="small" data-testid="history-source">
+                    <summary>查看历史重建底本、修正材料和摘要</summary>
+                    <div style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{describeReconstruction(lockedArticle.reconstruction)}</div>
+                  </details>}
                   <pre className="law-quote pre-wrap" data-testid="locked-article-text">{lockedArticle.text.trim()}</pre>
                 </div>
               ) : (
@@ -424,8 +437,8 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
               </details>}
               <h4>模型自带引文（仅供参考）</h4>
               <div className="small muted">
-                逐字核对标记：<code data-testid="quote-verbatim-flag">{String(Boolean(selected.quoteVerbatim))}</code>
-                {selected.quoteVerbatim ? '（已逐字命中语料）' : '（模型自带摘要或非逐字引文，请以以上锁定语料原文为准）'}
+                原引文库逐字标记：<code data-testid="quote-verbatim-flag">{String(Boolean(selected.quoteVerbatim))}</code>
+                （{modelQuoteLabel(selected)}，请核对上方锁定文本）
               </div>
               <blockquote className="law-quote small-quote" data-testid="lib-model-quote">{selected.quote || '（无 quote）'}</blockquote>
               <div className="model-notes-card" data-testid="model-reading-notes">
@@ -539,11 +552,11 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                 <div className="mono small muted" data-testid="review-hash">reviewHash：{reviewHash}</div>
                 <CopyValue key={reviewHash} value={reviewHash} label="审阅哈希" />
                 <div className="small" data-testid="review-law-line">
-                  规则出处：{selected.lawTitle || selected.lawId} 第 {selected.article} 条{selected.paragraph ? ` 第 ${selected.paragraph} 款` : ''}（版次 {selected.edition || '—'}） · <code className="small">{selected.id}</code>
+                  规则出处：{selected.lawTitle || selected.lawId} {provisionLabel(selected)}{selected.paragraph && selected.article !== '0' ? ` 第 ${selected.paragraph} 款` : ''}（版次 {selected.edition || '—'}） · <code className="small">{selected.id}</code>
                 </div>
                 <div className="small" data-testid="review-quote-status">
                   {lockedArticle ? `法条原文：已加载锁定语料原文（${lockedArticle.file}，SHA-256 前 16 位 ${lockedArticle.sha256.slice(0, 16)}）` : '法条原文：尚未加载到锁定语料原文'}
-                  ｜ 模型自带 quote：{selected.quoteVerbatim ? '逐字命中锁定语料' : '非逐字原文，仅参考不冒充原文'}
+                  ｜ {modelQuoteLabel(selected)}。{primaryDescription(selected.primarySource)}
                 </div>
                 <div className="small" data-testid="review-params-summary">
                   参数填入值摘要：{paramValues.length > 0 ? paramValues.map((v, i) => `${selected.params[i]?.name || `p${i}`}=${JSON.stringify(v)}`).join('；') : '（0 参数模型）'}

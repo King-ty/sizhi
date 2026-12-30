@@ -3,6 +3,7 @@
 // Verifies hashes fail-closed against upstream files_sha256 / manifest sha256 where published.
 
 import crypto from 'node:crypto';
+import { buildConstitutionHistory } from './build-constitution-history.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -181,11 +182,12 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
     });
   }
 
-  // Only an explicitly hashed, consolidated edition may supply the text of a historical article.
+  // Original editions and visibly separate upstream replays have distinct dates and digests.
   const history = path.join(subRoot, 'corpus', 'constitution-history');
   const sourcesPath = path.join(history, 'sources.json');
   if (fs.existsSync(sourcesPath)) {
-    for (const item of JSON.parse(fs.readFileSync(sourcesPath, 'utf8'))) {
+    const historical = JSON.parse(fs.readFileSync(sourcesPath, 'utf8'));
+    for (const item of historical) {
       if (item.kind !== 'consolidated_edition') continue;
       const matches = statutes.filter(s => s.law_id === item.law_id);
       const title = matches.length === 1 ? matches[0].title_zh : undefined;
@@ -203,6 +205,13 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
         edition: item.edition, pack: `corpus-packs/${key}.json`,
         files: [{ file: rel, lawId: item.law_id, text: bytes.toString('utf8'), sha256: item.body_sha256 }],
       });
+    }
+    const statutesById = statutes.filter(s => s.law_id === historical[0]?.law_id);
+    const title = statutesById.length === 1 ? statutesById[0].title_zh : '';
+    for (const entity of buildConstitutionHistory(history, historical, title)) {
+      if (entities.some(e => e.key === entity.key)) throw new Error('历史法源重复 ' + entity.key);
+      for (const file of entity.files) includedPaths.add(file.file);
+      entities.push(entity);
     }
   }
 

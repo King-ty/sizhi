@@ -1,7 +1,8 @@
 import type { ModelSpec } from '../bridge/types.ts';
 import { normalizeLawName, parseArticleNumber, type CorpusPackResolver } from '../verify/citation.ts';
 import { sourceEdition } from '../verify/edition.ts';
-import { declaredArticle, type LockedArticle } from '../verify/model-source.ts';
+import { primarySource, type PrimarySource } from '../verify/primary-source.ts';
+import { resolvePrimary, type LockedArticle } from '../verify/model-source.ts';
 import { runQuoteChecks } from '../verify/quote-check.ts';
 import { normWs } from '../verify/text.ts';
 import type { CorpusFileEntry, QuoteReportItem } from '../verify/types.ts';
@@ -39,22 +40,28 @@ function primary(hit: LockedArticle, modelIds: string[]): SelfCheckItem {
   const { start, end, article } = section;
   const edition = sourceEdition(law, file, article);
   const text = file.text.slice(start, end);
-  if (!file.text.slice(section.bodyStart, end).trim()) throw new Error('锁定条文正文为空');
+  const source = primarySource(hit.kind ?? 'article');
+  const label = hit.kind === 'attachment' ? '附文第 ' + article + ' 条'
+    : article ? '第 ' + article + ' 条' : hit.kind === 'preamble' ? '序言' : '无条号原文';
   return {
     code: 'quote-verbatim', title: '自动核对模型主条', origin: 'automatic', modelIds,
-    target: `《${law.canonicalTitle}》第 ${article} 条`,
+    target: `《${law.canonicalTitle}》${label}`,
     actual: { text, status: 'pass', matchedFile: file.file, matchedSha256: file.sha256, matchedRange: { start, end },
-      matchedLawId: law.lawIds[0] || law.key, matchedLawTitle: law.canonicalTitle, matchedArticle: article!,
+      matchedLawId: law.lawIds[0] || law.key, matchedLawTitle: law.canonicalTitle,
+      ...(article ? { matchedArticle: article } : {}),
+      ...(hit.kind !== 'article' ? { primaryKind: source.kind } : {}),
+      ...(file.reconstruction ? { reconstruction: file.reconstruction } : {}),
       matchedEdition: edition.canonical!, editionDates: edition.dates },
     expected: '唯一定位模型所声明的法律、版次与条号，且原文哈希一致',
-    ok: true, reason: '已从锁定语料读取主条原文并核对文件摘要。', help: '无需重复提交该主条。',
+    ok: true, reason: '已从锁定语料读取主条原文并核对文件摘要。' + (hit.kind !== 'article' ? source.next : ''),
+    help: '无需重复提交该主条。',
   };
 }
 
 function covers(spec: ModelSpec, item: QuoteReportItem, resolver: CorpusPackResolver): boolean {
   if (item.status !== 'pass' || !item.matchedLawTitle || !item.matchedSha256 || !item.matchedRange) return false;
   if (spec.edition && !item.editionDates?.includes(spec.edition)) return false;
-  if (!spec.edition && !item.matchedEdition) return false;
+  if (!spec.edition) return false;
   const byId = resolver.registry.laws.filter(law => law.lawIds.includes(spec.lawId) || law.key === spec.lawId);
   if (byId.length && !byId.some(law => law.lawIds.includes(item.matchedLawId ?? '') || law.key === item.matchedLawId)) return false;
   if (!byId.length && !spec.lawTitle) return false;
@@ -71,23 +78,18 @@ export async function checkLegalSources(
 ): Promise<SelfCheckItem[]> {
   const resolver = requestResolver(deps);
   const automatic = new Map<string, SelfCheckItem>();
-  const unresolved = new Map<string, ModelSpec>();
-  const declarations = new Map<string, Promise<LockedArticle | undefined>>();
+  const unresolved = new Map<string, PrimarySource>();
   for (const [id, spec] of specs) {
-    const key = JSON.stringify([spec.lawId, spec.lawTitle, spec.edition, parseArticleNumber(spec.article)]);
-    let locating = declarations.get(key);
-    if (!locating) {
-      locating = declaredArticle(spec, resolver);
-      declarations.set(key, locating);
-    }
-    const hit = await locating;
-    if (!hit) { unresolved.set(id, spec); continue; }
+    // A declaration without a number may have a different span for every
+    // model. Reuse the checked pack bytes, not another model's location.
+    const { hit, info } = await resolvePrimary(spec, resolver);
+    if (!hit) { unresolved.set(id, info); continue; }
     const { section, file } = hit;
     if (spec.sourceStatus === 'verified' && (file.sha256 !== spec.quoteFileSha256 || file.file !== spec.quoteSourceFile ||
       !normWs(file.text.slice(section.start, section.end)).includes(normWs(spec.quote)))) {
       throw new Error('模型锁定引文与实际语料不符');
     }
-    const sourceKey = JSON.stringify([hit.law.key, file.file, file.sha256, section.start, section.end]);
+    const sourceKey = JSON.stringify([hit.law.key, hit.kind, file.file, file.sha256, section.start, section.end]);
     const existing = automatic.get(sourceKey);
     if (existing) existing.modelIds!.push(id);
     else automatic.set(sourceKey, primary(hit, [id]));
@@ -97,7 +99,10 @@ export async function checkLegalSources(
   const { items } = await runQuoteChecks(request.quotes, { ...deps, corpusResolver: resolver });
   for (const [i, item] of items.entries()) {
     const q = request.quotes[i];
-    const modelIds = [...specs.values()].filter(spec => covers(spec, item, resolver)).map(spec => spec.id);
+    const modelIds = [...specs.values()].filter(spec => {
+      const gap = unresolved.get(spec.id);
+      return (!gap || gap.kind === 'needs-quote') && covers(spec, item, resolver);
+    }).map(spec => spec.id);
     for (const id of modelIds) unresolved.delete(id);
     const ok = item.status === 'pass';
     checks.push({
@@ -110,13 +115,14 @@ export async function checkLegalSources(
       help: ok ? (modelIds.length ? '已核对提交的主条。' : '仅核对文字与所填出处，补充引文不能代替模型主条。') : item.message,
     });
   }
-  for (const [id, spec] of unresolved) {
+  for (const [id, info] of unresolved) {
+    const spec = specs.get(id)!;
     const target = `《${spec.lawTitle || spec.lawId}》${spec.article === '0' ? '' : `第 ${spec.article} 条`}（${spec.edition || '版次未登记'}）`;
     checks.push({
       code: 'quote-verbatim', origin: 'required', modelIds: [id], title: '模型主条待补充', target,
-      ok: false, actual: null, expected: '与模型出处对应的锁定法条原文',
-      reason: `未能可靠定位 ${id} 的主条，补充引文无法替代。`,
-      help: `请在 quotes 中提交 ${target} 的准确法名、条号、版次和连续原文。若锁定语料不含该版，请另核法源。`,
+      ok: false, actual: { primarySource: info }, expected: '与模型出处对应的锁定法条原文',
+      reason: `${id} 的主条未能核对，${info.label}。`,
+      help: info.next,
     });
   }
   return checks;

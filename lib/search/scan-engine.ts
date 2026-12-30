@@ -1,3 +1,4 @@
+import { primarySource } from '../verify/primary-source.ts';
 import { sharedLoad } from '../bridge/shared-load.ts';
 import { acceptsSearchEdition, fullStats, pageWindow } from './page.ts';
 import { inMemoryLocator, locateArticle, type LocatorSource } from './locator.ts';
@@ -147,6 +148,7 @@ export class ScanSearchEngine implements SearchEngine {
         if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
         const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
         modelHits.push({
+          primarySource: item.raw.primaryKind ? primarySource(item.raw.primaryKind) : undefined, quoteVerbatim: item.raw.quoteVerbatim,
           modelId: item.ref, paragraph: item.raw.paragraph, supported: item.raw.supported,
           edition: item.raw.edition, canonicalEdition: item.raw.canonicalEdition,
           lawTitle: item.lawTitle,

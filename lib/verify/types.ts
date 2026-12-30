@@ -14,7 +14,17 @@ export interface QuoteInput {
   edition?: string;
 }
 
+type ReconstructionSource = { file: string; edition: string; sha256: string };
+export type Reconstruction = {
+  base: ReconstructionSource;
+  amendments: ReconstructionSource[];
+  scriptSha256: string;
+  independentEdition: 'not-checked';
+};
+
 export interface CorpusFileEntry {
+  reconstruction?: Reconstruction;
+  amendment?: boolean;
   file: string;
   sha256: string;
   lawId?: string;

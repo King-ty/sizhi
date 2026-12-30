@@ -26,6 +26,7 @@ export function modelIndexEntryToSummary(e: ModelsIndexEntry): ModelSummary {
     ...(e.conclusion !== undefined ? { conclusion: e.conclusion } : {}),
     ...(e.precomputeMode ? { precomputeMode: e.precomputeMode } : {}),
     paramCount: e.paramCount ?? 0,
+    ...(e.primarySource ? { primarySource: e.primarySource } : {}),
     quoteVerbatim: Boolean(e.quoteVerbatim),
     sourceStatus: e.sourceStatus ?? 'unverified',
     ...(e.quoteLocation ? { quoteLocation: e.quoteLocation }

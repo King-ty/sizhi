@@ -1,3 +1,4 @@
+import { primarySource } from '../verify/primary-source.ts';
 import { acceptsSearchEdition, fullStats, pageWindow } from './page.ts';
 import { formatArticleDisplay } from '../graph/types.ts';
 import { queryLocator } from '../bridge/catalog-match.ts';
@@ -125,6 +126,7 @@ export async function locateArticle(req: SearchRequest, scope: SearchScope, engi
     const direct = owns && (!q.paragraph || parseParagraph(row.paragraph)?.split('.')[0] === q.paragraph);
     (direct ? modelHits : relatedModels).push({
       modelId: row.modelId, lawTitle: row.lawTitle, article: row.article, paragraph: row.paragraph,
+      primarySource: row.primaryKind ? primarySource(row.primaryKind) : undefined, quoteVerbatim: row.quoteVerbatim,
       supported: row.supported, edition: row.edition, canonicalEdition: row.canonicalEdition,
       snippet: findBestRawSnippet(row.text, direct ? [] : [label]), score: direct ? 1 : 0,
       matchReason: direct ? '模型归属字段直接匹配' : owns ? '同条其他款或未标明款号' : '模型说明提及该条号，仅作线索',

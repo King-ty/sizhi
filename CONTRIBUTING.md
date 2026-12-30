@@ -3,6 +3,7 @@
 ## 开发环境
 
 - Node.js 22.13 或更高版本（推荐 Node 22 LTS / 24）与 npm；
+- Python 3.10 或更新版本，仅构建时用锁定上游脚本重建历史文本，可设置 `PYTHON` 指定解释器。
 - Lean 4 与 `lake`（版本与上游 `third_party/lean-cn-law/lean-toolchain` 一致）——仅用于构建期桥接提取与预计算，浏览网页本身不需要安装 Lean；
 - 构建 WASM（模型现场直调与 Z3 帮出题）需要 Emscripten SDK，以及 Python 3（Z3 `mk_make.py` 构建脚本用，可用环境变量 `PYTHON` 指定解释器路径）。
 

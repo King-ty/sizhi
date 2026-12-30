@@ -1,3 +1,5 @@
+import type { Reconstruction } from '../verify/types.ts';
+import { primaryDescription, modelQuoteLabel, provisionLabel, describeReconstruction } from '../verify/primary-source.ts';
 import type { ClockConversion } from '../bridge/filing-clock.ts';
 import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue, ModelSource } from '../bridge/types.ts';
@@ -22,6 +24,7 @@ export interface ModelReviewInput extends ModelSource {
   article: string;
   paragraph?: string;
   edition?: string;
+  reconstruction?: Reconstruction;
   lockedArticleText?: string | null;
   lockedArticleFile?: string | null;
   lockedArticleSha256?: string | null;
@@ -72,12 +75,14 @@ export function buildModelReviewPayload(input: ModelReviewInput) {
     },
     upstreamCommit: input.upstreamCommit || '',
     lockedQuote: {
+      ...(input.reconstruction ? { reconstruction: input.reconstruction } : {}),
       text: input.lockedArticleText || null,
       file: input.lockedArticleFile || null,
       sha256: input.lockedArticleSha256 || null,
     },
     modelQuoteMeta: {
       quoteVerbatim: Boolean(input.quoteVerbatim),
+      ...(input.primarySource ? { primarySource: input.primarySource } : {}),
       sourceStatus: input.sourceStatus,
       quoteLocation: input.quoteLocation,
       quoteSourceFile: input.quoteSourceFile || '',
@@ -105,7 +110,7 @@ export function computeModelReviewHash(input: ModelReviewInput): string {
 export function buildModelReviewMarkdown(input: ModelReviewInput): string {
   const payload = buildModelReviewPayload(input);
   const reviewHash = sha256Hex(canonicalJson(payload));
-  const lawLabel = `${payload.law.lawTitle || payload.law.lawId} 第 ${payload.law.article} 条${payload.law.paragraph ? ` 第 ${payload.law.paragraph} 款` : ''}`;
+  const lawLabel = `${payload.law.lawTitle || payload.law.lawId} ${provisionLabel(input)}${payload.law.article !== '0' && payload.law.paragraph ? ` 第 ${payload.law.paragraph} 款` : ''}`;
   const lines: string[] = [];
   lines.push('# 法律规则模型试算审阅单');
   lines.push('');
@@ -115,8 +120,10 @@ export function buildModelReviewMarkdown(input: ModelReviewInput): string {
   lines.push(`- 审阅内容指纹 reviewHash：\`${reviewHash}\`（同一上游版本与同一输入/实算输出可复算比对）`);
   lines.push('');
   lines.push('## 一、法条原文对照');
+  if (input.primarySource) lines.push(primaryDescription(input.primarySource));
   if (input.lockedArticleText) {
-    lines.push(`来源（锁定语料逐字原文）：\`${input.lockedArticleFile || ''}\`${input.lockedArticleSha256 ? ` ｜ SHA-256 前 16 位 \`${input.lockedArticleSha256.slice(0, 16)}\`` : ''}`);
+    if (input.reconstruction) lines.push(describeReconstruction(input.reconstruction), '');
+    lines.push(`来源（${input.reconstruction ? '历史重建稿' : '锁定语料逐字原文'}）：\`${input.lockedArticleFile || ''}\`${input.lockedArticleSha256 ? ` ｜ SHA-256 前 16 位 \`${input.lockedArticleSha256.slice(0, 16)}\`` : ''}`);
     lines.push('');
     lines.push('```text');
     lines.push(input.lockedArticleText.trim());
@@ -125,7 +132,7 @@ export function buildModelReviewMarkdown(input: ModelReviewInput): string {
     lines.push('> 未能加载锁定语料条文原文，请以官方正式文本另行核对。');
   }
   lines.push('');
-  lines.push(`模型自带 quote 逐字标记：\`${String(Boolean(input.quoteVerbatim))}\`${input.quoteVerbatim ? '（模型自带引文与锁定语料逐字一致）' : '（非逐字摘要或表述，仅供参考，不作为法条原文展示）'}`);
+  lines.push(`模型自带 quote 逐字标记：\`${String(Boolean(input.quoteVerbatim))}\`${modelQuoteLabel(input)}`);
   if (input.quoteVerbatim) lines.push(sourceDescription(input));
   if (input.quoteFileSha256) lines.push(`逐字命中文件 SHA-256 \`${input.quoteFileSha256}\``);
   if (input.quoteSourceFile) lines.push(`模型逐字来源文件：\`${input.quoteSourceFile}\``);

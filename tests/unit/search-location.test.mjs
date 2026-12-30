@@ -22,6 +22,8 @@ function check(result, engine) {
   assert.deepEqual(result.modelHits.map(x => x.article), ['32']);
   assert.match(result.modelHits[0].modelId, /\.mitigationRequired$/);
   assert.equal(result.modelHits[0].supported, true);
+  assert.equal(result.modelHits[0].primarySource?.status, 'located');
+  assert.equal(typeof result.modelHits[0].quoteVerbatim, 'boolean');
   assert.equal(result.stats.matchedRecords, 2);
   assert.ok(result.related.modelHits.some(x => x.article === '33' && x.modelId.endsWith('.disposition')));
   assert.ok(result.related.modelHits.every(x => x.article !== '32'));
