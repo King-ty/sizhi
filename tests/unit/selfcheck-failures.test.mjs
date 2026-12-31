@@ -1,3 +1,4 @@
+import { parseModelsIndex } from '../../lib/bridge/model-index.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,7 +23,7 @@ const request = read('skills/legal-verifier/examples/selfcheck.example.json');
 function isolatedResources(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-isolation-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const idx = read('public/model-data/models-index.json');
+  const idx = parseModelsIndex(read('public/model-data/models-index.json'));
   const wasm = read('public/wasm/wasm-packs.json');
   const reg = read('public/model-data/corpus-registry.json');
   const model = idx.models.find((m) => m.id === request.claims[0].modelId);

@@ -1,3 +1,4 @@
+import { parseModelsIndex } from '../../lib/bridge/model-index.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { StaticRunner } from '../../lib/bridge/static-runner.ts';
@@ -35,14 +36,14 @@ test('exportRuntimeModelData 输出精简 models-index.json + 含完整说明字
     assert.equal(info.indexModelCount, 2);
     assert.ok(info.indexBytes > 0 && info.indexBytes <= 8 * 1024 * 1024);
 
-    const idxRaw = JSON.parse(fs.readFileSync(path.join(tmp, 'models-index.json'), 'utf8'));
+    const idxRaw = parseModelsIndex(JSON.parse(fs.readFileSync(path.join(tmp, 'models-index.json'), 'utf8')));
     assert.equal(idxRaw.format, 'sizhi-models-index');
     assert.equal(idxRaw.upstreamCommit, 'abc');
     assert.equal(idxRaw.models.length, 2);
     for (const m of idxRaw.models) {
       assert.equal('params' in m, false);
       assert.equal('quote' in m, false);
-      assert.equal('conclusion' in m, false);
+      assert.equal(m.conclusion, models.find(item => item.id === m.id).conclusion);
       assert.equal('externalFacts' in m, false);
       assert.equal('scopeNote' in m, false);
       assert.equal(typeof m.specPackIndex, 'number');

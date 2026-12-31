@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { encodeModelsIndex } from '../lib/bridge/model-index.ts';
 
 export const SPEC_PACK_SIZE = 200;
 export const MAX_MODELS_INDEX_BYTES = 8 * 1024 * 1024;
@@ -47,6 +48,8 @@ export function modelToIndexEntry(m, specPackIndex) {
     supported: m.supported !== false,
     paramCount: typeof m.paramCount === 'number' ? m.paramCount : (Array.isArray(m.params) ? m.params.length : 0),
     specPackIndex,
+    conclusion: typeof m.conclusion === 'string' ? m.conclusion : '',
+    precomputeMode: m.precomputeMode || (m.supported === false ? 'unsupported' : 'sample'),
     quoteVerbatim: Boolean(m.quoteVerbatim),
   };
   if (m.sourceStatus) entry.sourceStatus = m.sourceStatus;
@@ -77,13 +80,7 @@ export function exportRuntimeModelData(runtimeDataDir, upstreamCommit, catalogMo
     for (const m of slice) indexModels.push(modelToIndexEntry(m, p));
   }
 
-  const indexObj = {
-    format: 'sizhi-models-index',
-    version: 1,
-    upstreamCommit,
-    specPacks,
-    models: indexModels,
-  };
+  const indexObj = encodeModelsIndex(upstreamCommit, specPacks, indexModels);
   const text = JSON.stringify(indexObj);
   const bytes = Buffer.byteLength(text, 'utf8');
   if (bytes > MAX_MODELS_INDEX_BYTES) {

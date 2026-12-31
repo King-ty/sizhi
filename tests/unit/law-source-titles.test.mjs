@@ -1,3 +1,4 @@
+import { parseModelsIndex } from '../../lib/bridge/model-index.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -120,7 +121,7 @@ test('lawTitle：新不认识 lawId 一律 fail loud，绝不回退用编号冒�
 test('lawTitle：config/upstream.json 的 lawTitles 人工表保持最小必要（任何条目都不能与上游自动来源重复）', () => {
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/upstream.json'), 'utf8'));
   const subRoot = path.join(ROOT, cfg.submodulePath);
-  const idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/models-index.json'), 'utf8'));
+  const idx = parseModelsIndex(JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/models-index.json'), 'utf8')));
   const dirs = new Set(Object.values(JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/corpus-registry.json'), 'utf8')).laws.map((l) => l.key)));
   const natRoot = path.join(subRoot, 'corpus/national');
   const nationalTitleMap = new Map();
@@ -167,7 +168,7 @@ test('quoteVerbatim 语料候选目录：保留 lawId 直配优先，关联目�
 
 test('真实构建的全库 models-index：全部 lawTitle 为合法中文，中文检索「宪法」「民法典」等真实命中且 getModelSpec 返回中文法名', async () => {
   const idxPath = path.join(ROOT, 'public/model-data/models-index.json');
-  const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+  const idx = parseModelsIndex(JSON.parse(fs.readFileSync(idxPath, 'utf8')));
   const bad = idx.models.filter((m) => !isValidChineseLawTitle(m.lawTitle));
   assert.deepEqual(bad.slice(0, 5).map((m) => ({ id: m.id, lawId: m.lawId, lawTitle: m.lawTitle })), [], `存在 ${bad.length} 个非中文 lawTitle，禁止代号兜底`);
 

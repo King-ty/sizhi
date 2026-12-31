@@ -1,3 +1,4 @@
+import { parseModelsIndex } from '../../lib/bridge/model-index.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,7 +21,7 @@ test('全库 24,503 模型运行时元数据：models-index ≤8MB、参数名 p
   const idxPath = path.join(ROOT, 'public/model-data/models-index.json');
   const idxSize = fs.statSync(idxPath).size;
   assert.ok(idxSize <= 8 * 1024 * 1024, `models-index.json 必须 ≤8MB，实际 ${idxSize}`);
-  const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
+  const idx = parseModelsIndex(JSON.parse(fs.readFileSync(idxPath, 'utf8')));
   assert.equal(idx.models.length, 24503);
   assert.ok(idx.models.every((m) => m.supported === true), '24,503 模型 supported:true 不回退');
 
