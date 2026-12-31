@@ -1,3 +1,4 @@
+import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
 import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import type { ModelBridge } from '../lib/bridge/types.ts';
 import { FetchResourceSource } from '../adapters/resource-sources.ts';
@@ -180,5 +181,5 @@ export async function runWebCheckGaps(
       summary: String(spec.conclusion || '').slice(0, 90),
     };
   };
-  return checkGraphGaps(req, { engine, describeModel });
+  return checkGraphGaps(req, { engine, describeModel, knownModelIds: await modelIdIndex(bridge) });
 }

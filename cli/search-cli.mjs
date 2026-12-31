@@ -150,7 +150,8 @@ const GAP_KIND_LABELS = {
 function formatGapsHuman(res) {
   const lines = [
     '司直关系图查漏报告',
-    `  输入模型数：${res.inputModelCount}`,
+    `  输入模型数：${res.inputModelCount}，已检查：${res.checkedModelIds.length}`,
+    ...(!res.complete ? [`  查漏未完成，无效模型 ID：${res.invalidModelIds.join('、')}。请更正后重新检查全部模型。`] : []),
     `  判定模式：${res.strictEnabled ? '严格模式（strict=true，仅统计已映射的显式 supporting 未覆盖关联）' : '非严格提示模式（strict=false，仅作关联缺漏提示，未作严格判定）'}`,
     `  strictOk：${res.strictOk === null ? 'null（未作严格判定）' : String(res.strictOk)}`,
     `  严格相关未覆盖缺口数 strictGapCount：${res.strictGapCount}`,

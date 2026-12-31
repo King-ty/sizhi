@@ -209,7 +209,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     description: [
       '给定一组已选 modelIds（或含 claims[].modelId 的草稿论据包 bundle），基于上游 Reading.supporting 显式支撑关系、模型说明条文提及与法条引用图检查可能遗漏的关联条文并给出候选补充模型。',
       '默认 strict=false：只返回关联缺漏提示报告（advisory），strictOk 返回 null 表示未作严格判定，不判失败。',
-      'strict=true 时也只把「作者显式 supporting（model-supporting 边）且目标已映射到锁定语料法条节点」的未覆盖关联计入 strictGapCount，strictOk=(strictGapCount===0)；法条引用与说明提及即使 strict 也只提示。',
+      'strict=true 时也只把「作者显式 supporting（model-supporting 边）且目标已映射到锁定语料法条节点」的未覆盖关联计入 strictGapCount，目录中不存在的 ID 列在 invalidModelIds，complete=false 时有效模型继续检查且严格模式 strictOk=false，只有 complete=true 且 strictGapCount=0 才严格通过；法条引用与说明提及即使 strict 也只提示。',
       '诚实边界：图关系只覆盖已知文本/法源关联，strictOk=true 或 strictGapCount=0 均不代表法律要件无遗漏，最终论据仍须通过 legal_selfcheck 四关核验。',
     ].join('\n'),
     inputSchema: z.object({

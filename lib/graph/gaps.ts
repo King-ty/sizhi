@@ -8,6 +8,7 @@ export interface ModelSummaryInfo {
 
 export interface CheckGapsDeps {
   engine: LawGraphEngine;
+  knownModelIds: ReadonlySet<string>;
   describeModel?: (modelId: string) => Promise<ModelSummaryInfo>;
 }
 
@@ -36,9 +37,15 @@ function normArt(v: unknown): string {
 }
 
 export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps): Promise<CheckGapsResponse> {
-  const inputIds = [...new Set((req.modelIds || []).filter((x) => typeof x === 'string' && x.trim().length > 0))].sort();
-  if (inputIds.length === 0) throw new Error('查漏请求至少需要一个模型 ID（modelIds 非空，或传入含模型论据的论据包）');
-  if (inputIds.length > 200) throw new Error(`单次查漏模型数量过多（${inputIds.length} > 200），请分批提交`);
+  if (!Array.isArray(req.modelIds) || req.modelIds.some((id) => typeof id !== 'string' || !id.trim())) {
+    throw new Error('modelIds 必须是非空模型 ID 字符串数组');
+  }
+  const requestedIds = [...new Set(req.modelIds)].sort();
+  if (requestedIds.length === 0) throw new Error('查漏请求至少需要一个模型 ID（modelIds 非空，或传入含模型论据的论据包）');
+  if (requestedIds.length > 200) throw new Error(`单次查漏模型数量过多（${requestedIds.length} > 200），请分批提交`);
+  const inputIds = requestedIds.filter((id) => deps.knownModelIds.has(id));
+  const invalidModelIds = requestedIds.filter((id) => !deps.knownModelIds.has(id));
+  const complete = invalidModelIds.length === 0;
   const strictEnabled = Boolean(req.strict);
   const maxDepth = Math.min(Math.max(1, Math.floor(req.maxDepth ?? 1)), 3);
   const limit = Math.min(Math.max(1, Math.floor(req.limit ?? 30)), 200);
@@ -236,6 +243,9 @@ export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps)
   const notes: string[] = [
     '图查漏基于上游显式支撑法源、条文引用与模型说明提及的确定性关系，只能覆盖图中已知关系，不构成「法律要件无遗漏」的证明',
   ];
+  if (!complete) {
+    notes.push(`查漏未完成：${invalidModelIds.length} 个模型 ID 不在当前目录。以下结果仅覆盖有效模型，请更正后重新提交全部 ID。`);
+  }
   if (!strictEnabled) {
     notes.push('当前为非严格模式（strict=false）：结果仅为关联缺漏提示（advisory），strictOk 为 null 表示未作严格判定，不影响 legal_selfcheck 的四关与 pass/rejected');
   } else {
@@ -244,12 +254,15 @@ export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps)
 
   return {
     strictEnabled,
-    strictOk: strictEnabled ? strictGapCount === 0 : null,
+    strictOk: strictEnabled ? complete && strictGapCount === 0 : null,
     strictGapCount,
     gapCount: gaps.length,
     totalGaps: sortedPending.length,
     truncated: sortedPending.length > gaps.length,
-    inputModelCount: inputIds.length,
+    inputModelCount: requestedIds.length,
+    checkedModelIds: inputIds,
+    invalidModelIds,
+    complete,
     gaps,
     notes,
   };

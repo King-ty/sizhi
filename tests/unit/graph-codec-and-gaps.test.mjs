@@ -8,6 +8,8 @@ import { checkGraphGaps } from '../../lib/graph/gaps.ts';
 
 const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
+const knownModelIds = new Set(['A', 'B', 'M_art1']);
+
 test('图二进制编解码往返一致（中文、长字符串、none role、空数组）与坏文件拒绝、分桶哈希确定性', () => {
   const mItems = [
     { modelId: 'M.alpha', links: [{ edgeKind: 'model-main', targetArticleKey: 'corpus/甲/第001条.md', targetLawTitle: '甲法', targetArticle: '1', role: 'none', roles: ['none'], evidence: '' }] },
@@ -128,7 +130,7 @@ test('checkGraphGaps strict/advisory 口径、候选排除输入、弱关系不�
   articles.get('T').mainModelIds = ['B', 'B2'];
   const describeModel = async (id) => ({ lawTitle: '支撑法', article: id === 'B' || id === 'B2' ? '9' : '2', summary: '摘要' });
 
-  const r1 = await checkGraphGaps({ modelIds: ['A'], strict: false, limit: 30 }, { engine, describeModel });
+  const r1 = await checkGraphGaps({ modelIds: ['A'], strict: false, limit: 30 }, { knownModelIds, engine, describeModel });
   assert.equal(r1.strictEnabled, false);
   assert.equal(r1.strictOk, null);
   assert.equal(r1.strictGapCount, 1, 'external 目标不计入严格缺口，只有 T 计入');
@@ -136,14 +138,14 @@ test('checkGraphGaps strict/advisory 口径、候选排除输入、弱关系不�
   assert.ok(gT && gT.kind === 'supporting-source' && gT.candidateModels.some((c) => c.modelId === 'B'));
   assert.ok(r1.gaps.some((g) => g.kind === 'scope-note-mention'));
 
-  const r2 = await checkGraphGaps({ modelIds: ['A', 'B'], strict: false }, { engine, describeModel });
+  const r2 = await checkGraphGaps({ modelIds: ['A', 'B'], strict: false }, { knownModelIds, engine, describeModel });
   const gT2 = r2.gaps.find((g) => g.targetArticleKey === 'T');
   assert.ok(!gT2.candidateModels.some((c) => c.modelId === 'B'), '候选必须排除输入已选模型');
 
-  const r3 = await checkGraphGaps({ modelIds: ['A'], strict: true }, { engine, describeModel });
+  const r3 = await checkGraphGaps({ modelIds: ['A'], strict: true }, { knownModelIds, engine, describeModel });
   assert.equal(r3.strictEnabled, true);
   assert.equal(r3.strictOk, false);
-  const r4 = await checkGraphGaps({ modelIds: ['A', 'B'], strict: true }, { engine, describeModel });
+  const r4 = await checkGraphGaps({ modelIds: ['A', 'B'], strict: true }, { knownModelIds, engine, describeModel });
   assert.equal(r4.strictOk, true, '输入已含支撑目标模型时 strictOk=true，即便弱提示仍在');
   assert.ok(r4.gaps.some((g) => g.kind === 'scope-note-mention'), '弱提示缺口在 strict 下仍作提示保留');
 
@@ -163,14 +165,14 @@ test('checkGraphGaps strict/advisory 口径、候选排除输入、弱关系不�
     },
     async findArticlePaths() { return []; },
   };
-  const rMany = await checkGraphGaps({ modelIds: ['A'], strict: true, limit: 2, perGapModelLimit: 1 }, { engine: engMany });
+  const rMany = await checkGraphGaps({ modelIds: ['A'], strict: true, limit: 2, perGapModelLimit: 1 }, { knownModelIds, engine: engMany });
   assert.equal(rMany.totalGaps, 5);
   assert.equal(rMany.gapCount, 2);
   assert.equal(rMany.truncated, true);
   assert.equal(rMany.strictGapCount, 5, 'strictGapCount 必须按全部未截断缺口统计');
   assert.ok(rMany.gaps.every((g) => g.candidateModels.length <= 1 && g.totalCandidateModels === 2));
 
-  await assert.rejects(() => checkGraphGaps({ modelIds: [] }, { engine }), /至少需要一个模型/);
+  await assert.rejects(() => checkGraphGaps({ modelIds: [] }, { knownModelIds, engine }), /至少需要一个模型/);
 });
 
 test('formatArticleDisplay 展示归一化（0 显示为非条文化正文、37_1 显示为第37条之一）', () => {
@@ -195,7 +197,7 @@ test('checkGraphGaps：主法条 citesOut 同一文件内第5条与第6条是不
     async getArticleNodes(keys) { const m = new Map(); for (const k of keys) if (articles.has(k)) m.set(k, articles.get(k)); return m; },
     async findArticlePaths() { return []; },
   };
-  const r = await checkGraphGaps({ modelIds: ['A'], strict: false }, { engine });
+  const r = await checkGraphGaps({ modelIds: ['A'], strict: false }, { knownModelIds, engine });
   const arts = r.gaps.map((g) => g.targetArticle).sort();
   assert.deepEqual(arts, ['5', '6'], '同文件第5条和第6条引用提示必须各自独立成缺口');
   assert.ok(r.gaps.every((g) => g.targetLawTitle === '整编目标法'));
@@ -218,7 +220,31 @@ test('checkGraphGaps：整编文件模型只继承自己条号(srcArticle)的引
     },
     async findArticlePaths() { return []; },
   };
-  const r = await checkGraphGaps({ modelIds: ['M_art1'] }, { engine });
+  const r = await checkGraphGaps({ modelIds: ['M_art1'] }, { knownModelIds, engine });
   assert.ok(r.gaps.some((g) => g.targetArticleKey === 'T5'), '第1条自己的引用必须出现');
   assert.ok(!r.gaps.some((g) => g.targetArticleKey === 'T6'), '同文件第2条的引用不得算到第1条模型头上');
+});
+
+test('目录中无边、无效 ID 与图资源失败互相区分，不能因无边误拒或因无效 ID 通过', async () => {
+  const received = [];
+  const engine = {
+    async getModelLinks(ids) { received.push(ids); return new Map(); },
+    async getArticleNodes() { return new Map(); },
+  };
+  const ok = await checkGraphGaps({ modelIds: ['B'], strict: true }, { knownModelIds, engine });
+  assert.deepEqual(ok.checkedModelIds, ['B']);
+  assert.equal(ok.complete, true);
+  assert.equal(ok.strictOk, true);
+
+  const missing = await checkGraphGaps({ modelIds: ['BX', 'B', 'BX'], strict: true }, { knownModelIds, engine });
+  assert.equal(missing.strictGapCount, 0);
+  assert.equal(missing.strictOk, false);
+  assert.equal(missing.complete, false);
+  assert.equal(missing.inputModelCount, 2);
+  assert.deepEqual(missing.invalidModelIds, ['BX']);
+  assert.deepEqual(received, [['B'], ['B']]);
+  await assert.rejects(checkGraphGaps({ modelIds: ['A'], strict: true }, {
+    knownModelIds,
+    engine: { ...engine, async getModelLinks() { throw new Error('图分包损坏'); } },
+  }), /图分包损坏/);
 });

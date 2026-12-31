@@ -97,10 +97,35 @@ test('构建产物：原文压缩检索包与图分片齐全、哈希登记一�
     const m = byId.get(id);
     return m ? { lawTitle: m.lawTitle, article: m.article, summary: String(m.conclusion || '').slice(0, 90) } : {};
   };
-  const gapRes = await checkGraphGaps({ modelIds: [SEED_MODEL], strict: false, limit: 10 }, { engine: graph, describeModel });
+  const gapRes = await checkGraphGaps({ modelIds: [SEED_MODEL], strict: false, limit: 10 }, { engine: graph, describeModel, knownModelIds: new Set([SEED_MODEL]) });
   assert.equal(gapRes.strictEnabled, false);
   assert.equal(gapRes.strictOk, null);
   assert.ok(gapRes.strictGapCount >= 1);
   assert.ok(gapRes.totalGaps >= 1);
   assert.ok(Array.isArray(gapRes.notes) && gapRes.notes.length > 0);
+});
+
+test('真实目录查漏先过滤无效 ID，保留其余结果与全量计数，全部无效不宣称严格通过', async () => {
+  const { createSearchGraphRuntime } = await import('../../cli/search-graph-runtime.mjs');
+  const runtime = createSearchGraphRuntime({ resources: new LocalFsSource(PUBLIC_DIR) });
+  const wrong = SEED_MODEL + 'X';
+  const valid = await runtime.runCheckGaps({ modelIds: [SEED_MODEL], strict: true });
+  assert.equal(valid.complete, true);
+  assert.ok(valid.strictGapCount > 1);
+  const mixed = await runtime.runCheckGaps({ modelIds: [SEED_MODEL, wrong], strict: true, limit: 1 });
+  assert.equal(mixed.complete, false);
+  assert.equal(mixed.strictOk, false);
+  assert.equal(mixed.strictGapCount, valid.strictGapCount);
+  assert.equal(mixed.truncated, true);
+  assert.deepEqual(mixed.checkedModelIds, [SEED_MODEL]);
+  assert.deepEqual(mixed.invalidModelIds, [wrong]);
+  assert.deepEqual(mixed.gaps, valid.gaps.slice(0, 1));
+  for (const strict of [true, false]) {
+    const invalid = await runtime.runCheckGaps({ modelIds: [wrong], strict });
+    assert.equal(invalid.complete, false);
+    assert.equal(invalid.strictOk, strict ? false : null);
+    assert.equal(invalid.strictGapCount, 0);
+    assert.deepEqual(invalid.checkedModelIds, []);
+    assert.deepEqual(invalid.invalidModelIds, [wrong]);
+  }
 });
