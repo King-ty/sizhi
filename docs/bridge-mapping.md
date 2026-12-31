@@ -195,7 +195,7 @@
 | `let` | `name`、`value`、`body` | 先求 `value`，把 `(name, 值)` 压入词法环境后求 `body`（支持嵌套遮蔽） |
 | `field` | `field`（字段名字符串）、`arg` | 从对象读取签名中存在的字段，缺失或不适用时报错 |
 | `not` | `arg` | 对 `arg` 结果按 K3 取反（`triNot`），返回三值字符串 |
-| `toBool` | `arg` | 输入布尔原样返回；三值中 `established` 转 `true`、其余转 `false`（`Val.bool`） |
+| `toBool` | `arg` | 布尔值原样保留，`established` 转 `true`，`negated` 转 `false`。输入未确定或无法保证为确定值时拒绝构造函数。可以保留三值、补充事实，或明确用 `cmp` 判断是否等于 `established` |
 | `toTri` | `arg` | 输入布尔 `true/false` 转 `"established"`/`"negated"`；三值字符串原样规范化返回 |
 | `and` | `args`（JSON 数组） | 各子项求三值后按 K3 `triAnd` 从左到右折叠（初值 `established`；至少一项） |
 | `or` | `args`（JSON 数组） | 各子项求三值后按 K3 `triOr` 折叠（初值 `negated`；至少一项） |
