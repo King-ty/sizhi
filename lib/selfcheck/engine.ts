@@ -19,59 +19,10 @@ import type {
   SelfCheckRequest,
 } from './types.ts';
 
-const TRI_VALUES = new Set(['established', 'negated', 'undetermined']);
-
-function isObj(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function isTriStr(v: unknown): v is string {
-  return typeof v === 'string' && TRI_VALUES.has(v);
-}
-
-export function parseTriValue(v: JsonValue | undefined): string | null {
-  if (typeof v === 'string' && TRI_VALUES.has(v)) return v;
-  if (typeof v === 'boolean') return v ? 'established' : 'negated';
-  return null;
-}
-
-export function extractClaimTriValue(
-  result: JsonValue,
-  extract?: { field?: string; index?: number },
-): string | null {
-  let v: JsonValue | undefined = result;
-  if (extract) {
-    if (typeof extract.field === 'string') {
-      v = isObj(v) ? (v[extract.field] as JsonValue | undefined) : undefined;
-    } else if (typeof extract.index === 'number') {
-      v = Array.isArray(v) ? v[extract.index] : undefined;
-    }
-  }
-  if (v === undefined) return null;
-  const direct = parseTriValue(v);
-  if (direct) return direct;
-  if (isObj(v)) {
-    const rec = v as Record<string, JsonValue>;
-    const fieldTri = (k: string) => parseTriValue(rec[k]);
-    const vTri = fieldTri('violated');
-    if (vTri) return vTri;
-    const cTri = fieldTri('conclusion');
-    if (cTri) return cTri;
-    const triFields = Object.keys(rec).filter((k) => parseTriValue(rec[k]) !== null);
-    if (triFields.length === 1) return parseTriValue(rec[triFields[0]]);
-  }
-  return null;
-}
-
-function parseExtract(v: unknown, claimLabel: string): { field?: string; index?: number } | undefined {
-  if (v === undefined) return undefined;
-  if (!isObj(v)) throw new Error(`${claimLabel} 的 extract 必须是对象 { field } 或 { index }`);
-  checkFields(v, ['field', 'index'], `${claimLabel}.extract`);
-  if ('field' in v && 'index' in v) throw new Error(`${claimLabel}.extract 只能指定 field 或 index 之一`);
-  if (typeof v.field === 'string' && v.field.length > 0) return { field: v.field };
-  if (Number.isInteger(v.index) && (v.index as number) >= 0) return { index: v.index as number };
-  throw new Error(`${claimLabel} 的 extract 须含非空 field 字符串或非负整数 index`);
-}
+import { extractClaimTriValue, isObj, isTriStr, parseExtract } from './claim-value.ts';
+import { analyzeLogic, prepareLogic } from './logic-validity.ts';
+import { verificationRuns, type TriResult } from './verification-runs.ts';
+export { extractClaimTriValue, parseTriValue } from './claim-value.ts';
 
 type SubmittedClaim = Omit<SelfCheckClaimInput, 'args'> & { args: ModelArguments };
 type SubmittedRequest = Omit<SelfCheckRequest, 'claims'> & { claims: SubmittedClaim[] };
@@ -198,8 +149,7 @@ export async function runSelfCheck(
   const req: SelfCheckRequest = { ...input, claims: [] };
   const deps = await checkedStep('prepare', 'runtime', checks, () => typeof source === 'function' ? source() : source);
   const specs = new Map<string, ModelSpec>();
-  let modelRuns = 0;
-  let logicEvals = 0;
+  const runs = verificationRuns(deps, checks);
 
   // ① 原版模型真值核对：所有论据用真实 Lean 模型重算，logic 代入也只使用真算输出。
   const actualResults: Record<string, JsonValue> = Object.create(null);
@@ -226,12 +176,7 @@ export async function runSelfCheck(
       throw new SelfCheckFailure('input', `claims[${i}].args`, checks, new Error(reason));
     }
     const label = `论据 ${c.id}（${spec.lawTitle || ''}第${spec.article || '?'}条 ${c.modelId.split('.').pop() || c.modelId}）`;
-    modelRuns += 1;
-    const result = await checkedStep('model', `claims[${i}].model`, checks, async () => {
-      const run = await deps.bridge.run(c.modelId, c.args);
-      if (run.status !== 'ok' || run.result === undefined) throw new Error(run.message || run.status);
-      return run.result;
-    });
+    const result = await runs.model(c.modelId, c.args, `claims[${i}].model`, 'model');
 
     const expectedBox: Record<string, JsonValue> = {};
     if (c.expectedResult !== undefined) expectedBox.expectedResult = c.expectedResult;
@@ -302,17 +247,15 @@ export async function runSelfCheck(
   }
 
   // ② 连接公式由 Lean 编译代码求值，与 C 一致且不得为 undetermined。
-  let computedConclusion: string | null = null;
-  let logicError = '';
-  if (req.claims.length > 0) {
-    logicEvals += 1;
-    computedConclusion = await checkedStep('logic', 'logic_eval', checks, async () => {
-      const out = await deps.logicEval(req.logic, actualResults as JsonValue);
-      if (!isTriStr(out)) throw new Error('Lean 公式未返回三值');
-      return out;
-    });
+  let computedConclusion: TriResult | null = null;
+  const plan = prepareLogic(req.logic, actualResults);
+  const logicError = plan.ok ? '' : plan.reason;
+  if (plan.ok) {
+    computedConclusion = await runs.logic(req.logic, actualResults, 'logic');
+    checks.push(await analyzeLogic(plan, runs, computedConclusion));
   } else {
-    logicError = '论据为空，未执行公式代入';
+    checks.push({ code: 'logic-validity', title: '逻辑有效性检查', target: plan.path,
+      actual: plan.reason, expected: '有效的运算符、引用和三值提取路径', ok: false, reason: plan.reason, help: plan.help });
   }
 
   const logicOk = computedConclusion !== null && computedConclusion === req.conclusion && computedConclusion !== 'undetermined';
@@ -322,7 +265,7 @@ export async function runSelfCheck(
     logicReason = `连接公式在 Lean 编译代码中代入模型真值后得到 ${computedConclusion}，与结论 C 一致且为确定成立态`;
     logicHelp = '该项已通过，无需修改。';
   } else if (logicError) {
-    logicReason = `连接公式在 Lean 中代入求值失败：${logicError}`;
+    logicReason = `连接公式未执行，结构或提取方式错误。${logicError}`;
     logicHelp = '检查 logic JSON AST：op 支持 var/claim、lit、not、and、or、implies、cmp；var 用 id 引用论据 id，论据输出为多字段结构体时在 var 节点加 extract: { "field": "三值字段名" }。';
   } else if (computedConclusion === 'undetermined') {
     logicReason = `连接公式实算结果为 undetermined（即使结论 C 也是 undetermined，未定结论不得算作成立）`;
@@ -368,18 +311,8 @@ export async function runSelfCheck(
         if (!unk.can) continue;
 
         const newArgs = c.args.map((v, i) => (i === argIndex ? unk.value : v));
-        modelRuns += 1;
-        const variantC = await checkedStep('elimination', 'model', checks, async () => {
-          const rr = await deps.bridge.run(c.modelId, newArgs);
-          if (rr.status !== 'ok' || rr.result === undefined) throw new Error(rr.message || rr.status);
-          const variantResults = { ...actualResults, [c.id]: rr.result };
-          logicEvals += 1;
-          return checkedStep('elimination', 'logic_eval', checks, async () => {
-            const lc = await deps.logicEval(req.logic, variantResults as JsonValue);
-            if (!isTriStr(lc)) throw new Error('消元公式未返回三值');
-            return lc;
-          });
-        });
+        const result = await runs.model(c.modelId, newArgs, 'model', 'elimination');
+        const variantC = await runs.logic(req.logic, { ...actualResults, [c.id]: result }, 'elimination');
 
         const unchanged = variantC === computedConclusion;
         const evidence = verified.get(c.id)![argIndex];
@@ -450,8 +383,7 @@ export async function runSelfCheck(
     stats: {
       passed: passedCount,
       failed: failedCount,
-      modelRuns,
-      logicEvals,
+      ...runs.stats,
     },
     boundaryNotes: [
       '模型真值与消元重算均来自原版 Lean 模型编译代码执行；连接公式代入求值由纯 Lean 实现的 evalLogic 编译代码真跑（TS 只传 JSON 不计算公式）。',

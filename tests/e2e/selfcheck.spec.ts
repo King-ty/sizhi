@@ -289,3 +289,18 @@ test('未手交 quotes 时展示可展开的自动主条原文和模型', async 
   await expect(card.locator('pre')).toContainText('二十日');
   await expect(card).toContainText('SHA-256');
 });
+
+test('正式自证显示使结论脱离模型的常量位置', async ({ page }) => {
+  await page.goto('/');
+  const field = page.getByTestId('manual-json-input');
+  const request = JSON.parse(await field.inputValue());
+  request.logic = { op: 'or', args: [request.logic, { op: 'lit', value: true }] };
+  await field.fill(JSON.stringify(request));
+  await page.getByTestId('manual-run-btn').click();
+  const report = page.getByTestId('manual-report-root');
+  await expect(report).toHaveAttribute('data-overall', 'rejected', { timeout: 30_000 });
+  const validity = report.locator('[data-code="logic-validity"][data-ok="false"]');
+  await expect(validity).toContainText('逻辑有效性检查');
+  await expect(validity).toContainText('logic.args[1]');
+  await expect(report.locator('[data-code="model-truth"]')).toHaveAttribute('data-ok', 'true');
+});
