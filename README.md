@@ -162,6 +162,10 @@ cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 
 MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。共 6 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）、`legal_search`（全文检索，默认 `scan`，可选 `sqlite-fts5`）、`legal_check_gaps`（关系图查漏，默认 `strict: false` 时 `strictOk` 为 `null`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。
 
+#### 资源缺失时的行为
+
+模型目录、参数、独立试算、核验、检索和图谱按需读取。独立试算返回 `sourceVerification: "not-checked"`，仅表示本次没有核验法源，不能把结果当成自证通过。语料登记表缺失时可继续试算，依赖原文的核验会报告错误。补齐同版文件后，在同一个 MCP 会话或本地服务中重新提交即可。网页可点击“重新读取语料”。并发操作共用加载，程序不会自动反复重试。更换发行版本时需切换整套资源。
+
 #### 入口参数检查
 
 CLI 使用 `--law-title`，MCP 与 HTTP JSON 使用 `lawTitle`。例如 `sizhi search 赔偿 --law-title 劳动合同法`。未知字段如 `law_title` 会返回错误和拼写提示，即使请求同时含有正确字段也不会自动更名或扩大查询。HTTP GET 另保留 `q` 作为 `query` 的别名，不得同时传两者。GET 和命令行布尔值只认 `true/false/1/0`，JSON 和 MCP 只接受真正的布尔值。检索 `limit` 在 1 到 200 之间，`offset` 在 0 到 1000000 之间，均为整数。模型的结构体字段逐字匹配。输入错误返回 HTTP 400、MCP 工具错误或 CLI 退出码 2。

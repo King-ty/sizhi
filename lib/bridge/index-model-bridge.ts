@@ -1,3 +1,4 @@
+import { sharedLoad } from './shared-load.ts';
 import type { ResourceSource } from './resource-source.ts';
 import { joinRelPath } from './resource-source.ts';
 import type { JsonValue, ModelBridge, ModelSpec, ModelSummary, ParamSpec, ResultSpec, RunResult } from './types.ts';
@@ -75,8 +76,6 @@ export class IndexModelBridge implements ModelBridge {
   private readonly dataBase: string;
   private readonly runFn?: (modelId: string, args: JsonValue[]) => Promise<RunResult>;
   private readonly maxCachedSpecPacks: number;
-  private indexPromise: Promise<ModelsIndexFile> | null = null;
-  private entryMapPromise: Promise<Map<string, ModelsIndexEntry>> | null = null;
   private specPackCache = new Map<number, Promise<Record<string, SpecPackExtra>>>();
   private resolvedSpecCache = new Map<string, ModelSpec>();
 
@@ -91,22 +90,19 @@ export class IndexModelBridge implements ModelBridge {
     return joinRelPath(this.dataBase, rel);
   }
 
-  private ensureIndex(): Promise<ModelsIndexFile> {
-    if (!this.indexPromise) {
-      this.indexPromise = this.source.readJson(this.dataPath('models-index.json')).then(parseModelsIndex).catch((e) => {
-        const msg = e instanceof Error ? e.message : String(e);
-        throw new Error(`加载 models-index.json 失败（若指向远端静态站，可能该站尚未部署新版运行索引 models-index.json；请改用已更新资源地址或全量离线包）：${msg}`);
-      });
+  private readonly ensureIndex = sharedLoad(async () => {
+    try {
+      return parseModelsIndex(await this.source.readJson(this.dataPath('models-index.json')));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`加载 models-index.json 失败（请检查运行索引或全量离线包）：${msg}`);
     }
-    return this.indexPromise;
-  }
+  });
 
-  private ensureEntryMap(): Promise<Map<string, ModelsIndexEntry>> {
-    if (!this.entryMapPromise) {
-      this.entryMapPromise = this.ensureIndex().then((idx) => new Map(idx.models.map((m) => [m.id, m])));
-    }
-    return this.entryMapPromise;
-  }
+  private readonly ensureEntryMap = sharedLoad(async () => {
+    const idx = await this.ensureIndex();
+    return new Map(idx.models.map((m) => [m.id, m]));
+  });
 
   async listModels(filter?: { lawId?: string; text?: string; includeUnsupported?: boolean }): Promise<ModelSummary[]> {
     const idx = await this.ensureIndex();

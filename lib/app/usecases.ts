@@ -38,11 +38,17 @@ export function getModelSpecUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: 
   return deps.bridge.getModelSpec(modelId);
 }
 
-export async function runModelUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: string, args: JsonValue[]): Promise<RunResult> {
+export async function runModelUseCase(
+  deps: Pick<RuntimeDeps, 'bridge'>, modelId: string, args: JsonValue[],
+): Promise<RunResult & { sourceVerification: 'not-checked'; sourceNote: string }> {
   if (!modelId || typeof modelId !== 'string') throw new Error('modelId 必须为非空字符串');
   if (!Array.isArray(args)) throw new Error('args 必须为 JSON 数组');
   checkModelArgs((await deps.bridge.getModelSpec(modelId)).params, args);
-  return deps.bridge.run(modelId, args);
+  return {
+    ...await deps.bridge.run(modelId, args),
+    sourceVerification: 'not-checked',
+    sourceNote: '仅执行模型，尚未核验锁定法源。需核验时请提交自证请求。',
+  };
 }
 
 export function selfCheckUseCase(deps: RuntimeDeps | (() => Promise<RuntimeDeps>), request: unknown): Promise<SelfCheckReport> {
