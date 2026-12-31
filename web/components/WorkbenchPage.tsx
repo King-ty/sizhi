@@ -8,7 +8,7 @@ import { reportSources } from '../../lib/collide/report-sources.ts';
 import { useRunGuard } from '../useRunGuard.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../../lib/bridge/types.ts';
-import type { Binding, DraftRule, Expr, VarDecl } from '../../lib/ir/types.ts';
+import type { Binding, DraftRule, VarDecl } from '../../lib/ir/types.ts';
 import { ruleToZhLines, triToZh, unitToZh } from '../../lib/ir/print.ts';
 import type { ModelInputMapping, MappingBinding } from '../../lib/collide/mapping.ts';
 import { ResultConversionEditor, UnitSelect } from './ResultConversionEditor.tsx';
@@ -25,7 +25,7 @@ import { makeBackup, parseBackupJson } from '../state.ts';
 import type { WorkspaceSnapshot } from '../state.ts';
 import { ParamMappingRow } from './ParamMappingRow.tsx';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
-import { ConditionRow } from './ConditionRow.tsx';
+import { ConditionEditor } from './ConditionEditor.tsx';
 import { downloadTextFile } from './ReportPage.tsx';
 
 interface Props {
@@ -119,8 +119,6 @@ export function WorkbenchPage(props: Props) {
     const found = mapping?.bindings.find((b) => b.argIndex === argIndex);
     return found || { argIndex, source: 'const' };
   };
-
-  const setExprList = (key: 'when' | 'unless', list: Expr[]) => setDraft({ ...draft, [key]: list });
 
   const addVar = (type: 'tri' | 'int') => {
     const n = draft.vars.length + 1;
@@ -357,29 +355,7 @@ export function WorkbenchPage(props: Props) {
           </div>
           <RuleBranches rule={draft} change={setDraft} fork={props.forkDraft} />
 
-          <h4>适用条件 when</h4>
-          <div data-testid="when-list">
-            {draft.when.map((e, i) => (
-              <ConditionRow key={i} expr={e} vars={draft.vars} index={i} prefix="when" onChange={(ne) => setExprList('when', draft.when.map((x, j) => (j === i ? ne : x)))} onRemove={() => setExprList('when', draft.when.filter((_, j) => j !== i))} />
-            ))}
-          </div>
-          <button type="button" className="btn-small" data-testid="add-when-btn" onClick={() => {
-            const iv = draft.vars.find((v) => v.type === 'int');
-            const tv = draft.vars.find((v) => v.type === 'tri');
-            if (iv) setExprList('when', [...draft.when, { kind: 'cmp', op: '>=', left: { kind: 'var', name: iv.id }, right: { kind: 'int', value: 20 } }]);
-            else if (tv) setExprList('when', [...draft.when, { kind: 'var', name: tv.id }]);
-          }}>+ 添加适用条件</button>
-
-          <h4>例外条件 unless（优先于一般规则）</h4>
-          <div data-testid="unless-list">
-            {draft.unless.map((e, i) => (
-              <ConditionRow key={i} expr={e} vars={draft.vars} index={i} prefix="unless" onChange={(ne) => setExprList('unless', draft.unless.map((x, j) => (j === i ? ne : x)))} onRemove={() => setExprList('unless', draft.unless.filter((_, j) => j !== i))} />
-            ))}
-          </div>
-          <button type="button" className="btn-small" data-testid="add-unless-btn" onClick={() => {
-            const tv = draft.vars.find((v) => v.type === 'tri');
-            if (tv) setExprList('unless', [...draft.unless, { kind: 'var', name: tv.id }]);
-          }}>+ 添加例外</button>
+          <ConditionEditor key={props.draftId} rule={draft} change={setDraft} />
 
           <details className="rule-preview">
             <summary>预览草案规则</summary>

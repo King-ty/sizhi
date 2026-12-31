@@ -32,6 +32,8 @@ export interface DraftRule {
   vars: VarDecl[];
   when: Expr[];
   unless: Expr[];
+  /** Optional editable DAG. when/unless must match its projection on every boundary. */
+  conditionGraph?: import('./condition-graph.ts').ConditionGraph;
   then: Tri;
   /** Legacy rules omit both remaining branches. A new rule must specify both. */
   else?: Tri;

@@ -200,7 +200,7 @@ export function listSubtrees(graph: LogicBuilderGraph): { nodeId: string; rootNo
 }
 
 export function computeTopologicalLayout(
-  nodes: LogicBuilderNode[],
+  nodes: { id: string }[],
   edges: LogicBuilderEdge[],
   colWidth = 320,
   rowHeight = 175,
