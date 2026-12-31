@@ -3,16 +3,14 @@
 // Exit codes: 0 = pass (验证通过); 1 = rejected (打回重写); 2 = bad request / runtime error.
 
 import { parseExactJson } from '../lib/bridge/model-arguments.ts';
-import { ModelInputError } from '../lib/bridge/schema-validate.ts';
-import { accessFailure, parseGrant, terminalPrompt, withAccess } from '../adapters/node-network.ts';
 import { pendingDownload } from '../lib/resources/network.ts';
-import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
-import fs from 'node:fs';
+import { batchText, parseBundle, readBundle, runSelfCheckBatch, selfCheckError } from '../adapters/node-batch.ts';
+import { parseGrant, terminalPrompt, withAccess } from '../adapters/node-network.ts';
 import { unknownField } from '../lib/bridge/field-names.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase } from '../lib/app/usecases.ts';
-import { getNodeBridge, getNodeRuntimeDeps, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
+import { getNodeBridge, createNodeRuntime, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.mjs';
 
 const ROOT = REPO_ROOT;
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
@@ -21,7 +19,8 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
 
 用法（建议 node --experimental-strip-types，或 npm run verify:claim --）：
   selfcheck <bundle.json> [--engine wasm|native] [--text] [--compact]   论据自证核验（默认命令 verify 同义）
-  --stdin                                                               从标准输入读取论据包 JSON
+  selfcheck <a.json> <b.json> [...] [--compact] [--text]                 同进程顺序核验，逐份返回结果。错误 2 优先于打回 1
+  --stdin                                                               从标准输入读取单个论据包，不与文件路径混用
   list [关键词] [--all] [--compact]                                     列出可算上游模型（--all 含暂不可算目录项）
   spec <modelId> [--compact]                                            查看模型参数签名、引文核验标记与口径说明
   run <modelId> <argsJson数组或具名对象> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
@@ -99,7 +98,8 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
   }
 
   if (flags.engine === 'precompute' && cmd !== 'run') throw new Error('precompute 仅用于开发者 run 查表');
-  if (cmd !== 'list' && rest.length > (cmd === 'run' ? 2 : 1)) throw new Error(`${cmd} 多余的位置参数`);
+  if (flags.stdin && cmd !== 'selfcheck' && cmd !== 'verify') throw new Error('--stdin 只用于单份自证。');
+  if ((cmd === 'run' && rest.length > 2) || (cmd === 'spec' && rest.length > 1)) throw new Error(`${cmd} 多余的位置参数`);
   const compactJson = (v) => JSON.stringify(v, null, flags.compact ? 0 : 2);
   const bridgeOpts = {
     ...(flags.offline ? { offline: true } : {}),
@@ -132,35 +132,22 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
     return r.status === 'ok' ? 0 : 1;
   }
 
-  let rawText = '';
-  if (opts.stdinText !== undefined) rawText = opts.stdinText;
-  else if (flags.stdin || rest.length === 0) rawText = await readStdin(opts.stdinStream || process.stdin);
-  else rawText = fs.readFileSync(path.resolve(rest[0]), 'utf8');
-
-  let parsed;
-  try {
-    parsed = parseExactJson(rawText);
-  } catch (err) {
-    const issue = new SelfCheckFailure('input', 'request', [], err instanceof ModelInputError ? err : new Error('自证输入不是合法 JSON'));
-    (opts.stderr || process.stderr).write(JSON.stringify(issue) + '\n');
-    return 2;
-  }
-
+  if ((flags.stdin || opts.stdinText !== undefined) && rest.length) throw new Error('--stdin 不能与论据包文件同时指定。');
   const modelEngine = flags.engine === 'native' ? 'native' : 'wasm';
+  const { getDeps } = createNodeRuntime(modelEngine, ROOT, modelEngine === 'wasm' ? bridgeOpts : {});
+  if (rest.length > 1) {
+    const batch = await runSelfCheckBatch(rest, getDeps);
+    outStream.write((flags.text ? batchText(batch) : compactJson(batch)) + '\n');
+    return batch.exitCode;
+  }
   try {
-    const load = () => getNodeRuntimeDeps(modelEngine, ROOT, modelEngine === 'wasm' ? bridgeOpts : {});
-    const report = await selfCheckUseCase(load, parsed);
-    if (flags.text) outStream.write(report.textDiagnostic + '\n');
-    else outStream.write(compactJson(report) + '\n');
+    const request = rest.length ? await readBundle(rest[0])
+      : parseBundle(opts.stdinText ?? await readStdin(opts.stdinStream || process.stdin));
+    const report = await selfCheckUseCase(getDeps, request);
+    outStream.write((flags.text ? report.textDiagnostic : compactJson(report)) + '\n');
     return report.overall === 'rejected' ? 1 : 0;
   } catch (error) {
-    const pending = pendingDownload(error) ?? accessFailure();
-    if (pending) {
-      (opts.stderr || process.stderr).write(JSON.stringify(pending.toJSON()) + '\n');
-      return 2;
-    }
-    if (!(error instanceof SelfCheckFailure)) throw error;
-    (opts.stderr || process.stderr).write(JSON.stringify(error.toJSON()) + '\n');
+    (opts.stderr || process.stderr).write(JSON.stringify(selfCheckError(error)) + '\n');
     return 2;
   }
 }

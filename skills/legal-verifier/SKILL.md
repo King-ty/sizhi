@@ -142,6 +142,7 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 
 - 本地 CLI（需本机有运行资源或配 `--base-url` 按需拉取；退出码 `0`=pass、`1`=rejected、`2`=格式/运行错误）：
   - 源码内：`node --experimental-strip-types cli/verify.mjs selfcheck <bundle.json>`（或单文件 `./sizhi selfcheck <bundle.json>`）。加 `--text` 打印 `textDiagnostic`，`--stdin` 从管道读，`--compact` 压缩 JSON，`--offline` / `--base-url` / `--cache-dir` 控制按需缓存。
+  - 本地 CLI 批量核验用 `sizhi selfcheck a.json b.json --compact`。批次内复用只读资源，各份单独核验证据。按 `results[].index` 对回传入顺序，重名文件也不能只按 `source` 配对。退出 2 仍须读取完整标准输出，逐份处理 `error`、打回及通过报告。`--stdin` 仅适用于单份。
   - 其他子命令：`list [关键词] [--all]`、`spec <modelId>`、`run <modelId> '<argsJson>'`；检索与查漏 `./sizhi search <关键词> [--engine scan|sqlite-fts5] [--json]`、`./sizhi gaps --model <modelId> [--strict] [--json]`（非严格退 0，strict 下 `strictOk=false` 退 1），SQLite 引擎一键安装 `./sizhi search-engine install sqlite [--from-file <离线包.tar.gz>] --yes`（以及 `status` / `remove sqlite --yes`）。
   - 内置示例（真实通过 / 打回 / 消元）：`skills/legal-verifier/examples/` 下 `selfcheck.example.json`、`selfcheck.reject.example.json`、`selfcheck.elimination.example.json`。
 - 人类专业用户直接上手：`sizhi serve`（只监听本机回环地址，API/MCP 需带 token，页面网址 `http://127.0.0.1:<端口>/?token=<启动打印的token>`）或公网静态网页：在「法条与模型库」用中文表单试算、导出 Markdown 审阅单，在「逻辑搭建」可视化组合多模型规则，或在本页手动粘贴论据包 JSON 自证。
