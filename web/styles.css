@@ -263,6 +263,12 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
 .pvi-group { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 4px; background: var(--subtle); width: 100%; }
 .pvi-subfield { margin: 6px 0; padding-left: 8px; border-left: 2px solid var(--line); }
 .pvi-list-item { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; }
+.trial-actions > span { flex-basis: 100%; }
+.trial-field { flex: 1 1 260px; min-width: 0; }
+.trial-field .pvi-json-editor, .trial-field .pvi-funexpr { width: 100%; min-width: 0; }
+.trial-field .pvi-funexpr > select { max-width: 100%; }
+.trial-field textarea.code-area { min-height: 6em; resize: vertical; }
+.trial-field input[type="checkbox"] { min-width: 0; }
 .pvi-topline { width: 100%; text-align: right; }
 .pvi-inline-field { display: inline-flex; align-items: center; gap: 6px; }
 .btn-link { background: none; border: none; color: var(--accent); cursor: pointer; text-decoration: underline; padding: 2px 4px; }

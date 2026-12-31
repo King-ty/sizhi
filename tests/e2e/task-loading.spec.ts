@@ -79,6 +79,7 @@ test('打开模型库只取目录，用户选中之后才取详情，试算时�
   await page.waitForLoadState('networkidle');
   expect(paths.filter(file => file.includes('/spec-packs/'))).toHaveLength(1);
   expect(paths.filter(file => file.includes('/wasm/'))).toEqual([]);
+  await page.getByTestId('fill-sample-args').click();
   await page.getByTestId('run-model-trial-btn').click();
   await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok');
   expect(paths.filter(file => file.endsWith('.wasm'))).toHaveLength(1);
