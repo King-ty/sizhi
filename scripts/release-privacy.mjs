@@ -56,7 +56,7 @@ export function inspectDelivery(root) {
       if (entry.isDirectory()) { visit(file); continue; }
       if (!entry.isFile()) throw new Error('交付目录含非普通文件。');
       const raw = fs.readFileSync(file);
-      assertPortableBytes(entry.name.endsWith('.gz') ? gunzipSync(raw, { maxOutputLength: 256 * 1024 * 1024 }) : raw,
+      assertPortableBytes((entry.name.endsWith('.gz') || entry.name.endsWith('.gz.bin')) ? gunzipSync(raw, { maxOutputLength: 256 * 1024 * 1024 }) : raw,
         path.relative(root, file), ['sizhi', 'sizhi.exe'].includes(entry.name));
     }
   }

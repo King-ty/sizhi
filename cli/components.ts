@@ -65,7 +65,7 @@ export async function runComponentCli(argv: string[], io: CliIO = {}, legacy = f
     const target = extensionTarget(nodeExtensions(), id);
     const before = installedInfo(id, root);
     const from = flags['from-file'];
-    if (from && (!fs.statSync(from).isFile() || fs.statSync(from).size > maxComponentBytes)) throw new Error('需要大小不超过 64 MiB 的本地组件包。');
+    if (from && (!fs.statSync(from).isFile() || fs.statSync(from).size > maxComponentBytes(id))) throw new Error('需要大小不超过 ' + (maxComponentBytes(id) >> 20) + ' MiB 的本地组件包。');
     const component = target.components[id];
     if (!component) throw new Error('扩展包缺少对应的组件清单。');
     const plan = { action, engine: id, installDir: root, mode: from ? 'from-file' : 'online',

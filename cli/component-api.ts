@@ -40,7 +40,7 @@ export async function componentRequest(req: IncomingMessage, path: string, sourc
   const id = asExtension(match[1]);
   const action = match[2];
   if (action === 'import') {
-    const archive = await body(req, maxComponentBytes);
+    const archive = await body(req, maxComponentBytes(id));
     await installComponent(source, id, opts, archive);
   } else {
     await body(req, 0);

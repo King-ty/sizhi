@@ -32,6 +32,7 @@ export function nodeProofHost(source: ResourceSource): ProofHost {
       let closed = false;
       return {
         post: input => worker.postMessage(input),
+        idle: value => { if (value) worker.unref(); else worker.ref(); },
         listen: (resolve, fail) => {
           worker.on('message', resolve).on('error', fail).on('exit', fail);
           return () => { worker.off('message', resolve).off('error', fail).off('exit', fail); };

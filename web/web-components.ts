@@ -44,7 +44,7 @@ export async function componentList(): Promise<EngineReply & { components: Compo
 }
 
 export async function manageComponent(id: Extension, action: ComponentAction, archive?: Blob) {
-  if (action === 'import' && (!archive?.size || archive.size > maxComponentBytes)) throw new Error('请选择大小不超过 64 MiB 的组件包。');
+  if (action === 'import' && (!archive?.size || archive.size > maxComponentBytes(id))) throw new Error('请选择大小不超过 ' + (maxComponentBytes(id) >> 20) + ' MiB 的组件包。');
   if (localHost) {
     await localRequest(`/api/components/${id}/${action}`, archive ?? '', id);
   } else {

@@ -10,7 +10,7 @@ import { PassThrough } from 'node:stream';
 import { readyService, stopService } from '../../scripts/verify-runtime.mjs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { anchors, filesFor, inventoryPath, profiles } from '../../lib/resources/manifest.ts';
-import { budgets, checkContents, checkSize, DeliveryError, deliveryDiagnostic, targets } from '../../scripts/delivery.ts';
+import { budgets, checkContents, checkSize, limitsFor, DeliveryError, deliveryDiagnostic, targets } from '../../scripts/delivery.ts';
 import { extractLocalArchive, inspectArchiveHeaders, listLocalArchive, portableArchive } from '../../scripts/portable-archive.mjs';
 import { fetchArtifacts, sha256File } from '../../scripts/fetch-artifacts.mjs';
 
@@ -221,4 +221,20 @@ test('交付故障只记录已知异常代码和检查位置，去掉命令、�
   assert.equal(deliveryDiagnostic('raw child output'), 'verification');
   assert.match(deliveryDiagnostic(new DeliveryError('sqlite', 'integrity')), /^sqlite\.integrity\b/);
   assert.doesNotMatch(deliveryDiagnostic(new DeliveryError('private', 'sensitive')), /private|sensitive/);
+});
+
+
+test('仅分包证明与含该组件的完整离线包增加预算，旧版和其他规格保留原限额', () => {
+  const unit = 2 ** 20;
+  const first = { small:[64,192], standard:[200,768], full:[246,824], sqlite:[40,45], proof:[12,18], z3:[14,32] };
+  for (const [profile, [zip, raw]] of Object.entries(first)) {
+    assert.deepEqual(limitsFor(profile, false),[zip,raw]);
+    if (profile !== 'full' && profile !== 'proof') assert.deepEqual(limitsFor(profile, true),[zip,raw]);
+    assert.throws(() => checkSize(profile, zip*unit+1, raw*unit, false), violation(profile, 'size'));
+    assert.throws(() => checkSize(profile, zip*unit, raw*unit+1, false), violation(profile, 'size'));
+  }
+  assert.equal(budgets.full[1], first.full[1]);
+  assert.equal(budgets.full[0]-first.full[0], budgets.proof[0]-first.proof[0]);
+  checkSize('proof', 96*unit, 97*unit, true);
+  assert.throws(() => checkSize('proof', 96*unit, 97*unit, false), violation('proof','size'));
 });

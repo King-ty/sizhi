@@ -19,12 +19,22 @@ async function startKernelWorker() {
     } finally { engine._free(address); }
   }
 
-  /** @param {{ wasm?: Uint8Array, data?: Uint8Array, query?: string }} message */
-  async function receive({ wasm, data, query }) {
+  /** @param {SizhiKernel} current @param {Uint8Array} data @param {number[] | undefined} slots @param {boolean} first */
+  function load(current, data, slots, first) {
+    const select = new TextEncoder().encode(slots === undefined ? '' : JSON.stringify(slots));
+    const invoke = first ? current._load_declarations : current._extend_declarations;
+    return call(current, select, s => call(current, data, p => invoke(p, s)));
+  }
+
+  /** @param {{ slots?: number[], wasm?: Uint8Array, data?: Uint8Array, query?: string }} message */
+  async function receive({ wasm, data, query, slots }) {
     try {
       if (wasm && data && !engine) {
         engine = await createSizhiKernel({ wasmBinary: wasm, locateFile: f => f, printErr: () => {} });
-        const ok = call(engine, data, engine._load_declarations);
+        const ok = load(engine, data, slots, true);
+        port.postMessage({ result: ok ? 'ready' : 'invalid', heap: engine.HEAPU8.byteLength });
+      } else if (engine && data && !wasm && query === undefined) {
+        const ok = load(engine, data, slots, false);
         port.postMessage({ result: ok ? 'ready' : 'invalid', heap: engine.HEAPU8.byteLength });
       } else if (engine && typeof query === 'string' && query.length <= 262144) {
         const current = engine;

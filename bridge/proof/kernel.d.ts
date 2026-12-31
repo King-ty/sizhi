@@ -3,7 +3,8 @@ interface SizhiKernel {
   HEAPU8: Uint8Array;
   _malloc(length: number): number;
   _free(address: number): void;
-  _load_declarations(address: number): number;
+  _extend_declarations(address: number, selection: number): number;
+  _load_declarations(address: number, selection: number): number;
   _prove(address: number): number;
   UTF8ToString(address: number): string;
 }

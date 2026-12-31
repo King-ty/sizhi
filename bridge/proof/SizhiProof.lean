@@ -1,3 +1,4 @@
+import BridgeRuntime
 import CnLaw.Kernel.LegalModel.Attributes
 
 /-! Trusted vocabulary for the generated declarations. No case files or user code are imported. -/
@@ -75,4 +76,39 @@ theorem successor (mode a b : Nat) :
   rw [h]
   exact positive _ _
 
+end SizhiProof
+
+namespace SizhiProof
+open RuleSandbox.BJson RuleSandbox.Bridge CnLaw.Organization
+
+-- Construct values only through the bridge's closed data type. The bridge
+-- owns input validation, defaults, function decoding and output selection.
+def vNull : Val := .null
+def vBool (b : Bool) : Val := .bool b
+def vNat (n : Nat) : Val := .num (.ofNat n)
+def vInt (n : Int) : Val := .num n
+def vString (s : String) : Val := .str s
+def itemNil : List Val := []
+def itemCons (v : Val) (tail : List Val) := v :: tail
+def vArray (items : List Val) : Val := .arr items.toArray
+def pairNil : List (String × Val) := []
+def pairCons (key : String) (v : Val) (tail : List (String × Val)) := (key, v) :: tail
+def vObject (fields : List (String × Val)) : Val := .obj fields
+
+def runBridge (run : ModelRunner) (items : List Val) : Except String Val := run items.toArray
+def fixed (v : Val) : Except String Val := .ok v
+def resultNil : Except String (List (String × Val)) := .ok []
+def resultCons (key : String) (v : Except String Val)
+    (tail : Except String (List (String × Val))) : Except String (List (String × Val)) := do
+  let value ← v
+  let rest ← tail
+  pure ((key, value) :: rest)
+
+-- Never turn a decoding error into a three-valued result. The theorem
+-- requires a successful evaluation of every varying claim and of the formula.
+def bundle (logic : Val) (results : Except String (List (String × Val))) : Except String Val := do
+  let fields ← results
+  evalLogic logic (.obj fields)
+def Verified (expected : FactStatus) (actual : Except String Val) : Prop := actual = .ok (serTri expected)
+theorem checkedBundle (t : FactStatus) : Verified t (.ok (serTri t)) := rfl
 end SizhiProof

@@ -131,8 +131,8 @@ export function installationSource(root: string, id: Extension): ResourceSource 
 }
 
 export function archiveFiles(id: Extension, archive: Uint8Array) {
-  if (!archive.byteLength || archive.byteLength > maxComponentBytes) throw new Error('组件文件大小超出限制。');
-  const data = gunzipSync(archive, { maxOutputLength: maxComponentBytes });
+  if (!archive.byteLength || archive.byteLength > maxComponentBytes(id)) throw new Error('组件文件大小超出限制。');
+  const data = gunzipSync(archive, { maxOutputLength: maxComponentBytes(id) });
   return parseComponentTar(data, extensionTarget(nodeExtensions(), id), sha256HexBytes);
 }
 

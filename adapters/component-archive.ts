@@ -2,7 +2,11 @@ import { compareExtension, verifyExtension } from '../lib/resources/extensions.t
 import { type Inventory, inventoryPath, readInventory } from '../lib/resources/manifest.ts';
 import { sha256Hex } from '../lib/selfcheck/sha256.ts';
 
-export const maxComponentBytes = 64 * 1024 * 1024;
+// The sharded proof catalog includes typed bridge entries. Bound both upload and expansion
+// separately. Only an explicitly selected proof component gets this allowance.
+export function maxComponentBytes(id: string) {
+  return (id === 'proof' ? 128 : 64) * 1024 * 1024;
+}
 const invalid = () => new Error('组件归档损坏，或含有非普通文件、重复文件和未声明的路径。');
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -28,7 +32,7 @@ function ignoreLegacyMetadata(data: Uint8Array) {
 
 /** The shipped archives use short ASCII names. Never expand paths from a tar header on disk. */
 function readMembers(data: Uint8Array, allow: Set<string>, legacy: string[]) {
-  if (data.length > maxComponentBytes || data.length % 512) throw invalid();
+  if (data.length > maxComponentBytes(allow.has('proof/index.json') ? 'proof' : '') || data.length % 512) throw invalid();
   const members = new Map<string, Uint8Array>();
   let offset = 0;
   let pending: string | undefined;
@@ -92,7 +96,8 @@ export function parseComponentTar(data: Uint8Array, target: Inventory, hash: (by
 }
 
 export async function importComponent(archive: Blob, target: Inventory) {
-  if (archive.size > maxComponentBytes) throw invalid();
+  const limit = maxComponentBytes(target.components.proof ? 'proof' : '');
+  if (archive.size > limit) throw invalid();
   const input = archive.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let total = 0;
@@ -101,7 +106,7 @@ export async function importComponent(archive: Blob, target: Inventory) {
       const { done, value } = await input.read();
       if (done) break;
       total += value.length;
-      if (total > maxComponentBytes) throw invalid();
+      if (total > limit) throw invalid();
       chunks.push(value);
     }
     return parseComponentTar(new Uint8Array(await new Blob(chunks).arrayBuffer()), target);

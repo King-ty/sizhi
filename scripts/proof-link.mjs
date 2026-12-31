@@ -29,13 +29,13 @@ export async function linkProof({ env, dir, prefix, out }, { cpp, common, libs }
   fs.writeFileSync(path.join(dir, 'KernelHarness.lean'), replaySource(prefix));
   await run('lean', ['-c', 'KernelHarness.c', 'KernelHarness.lean'], opts);
   await run('leanc', ['-O2', '-o', 'KernelHarness', 'KernelHarness.c', 'objects/LeanExport.Parse.c'], opts);
-  await run(env.EMCC, [...common, '-fexceptions', '-Dmain=unused_native_main', '-c', 'KernelHarness.c', '-o', 'check.o'], opts);
+  await run(env.EMCC, [...common, '-fwasm-exceptions', '-Dmain=unused_native_main', '-c', 'KernelHarness.c', '-o', 'check.o'], opts);
   await run(env.EMXX, [...cpp, '-c', path.resolve('bridge/proof/Wrapper.cpp'), '-o', 'wrapper.o'], opts);
   const file = path.join(out, 'kernel.mjs');
-  await run(env.EMXX, ['-O1', '-fexceptions', '--no-entry', 'wrapper.o', 'check.o', ...libs,
+  await run(env.EMXX, ['-O1', '-fwasm-exceptions', '--no-entry', 'wrapper.o', 'check.o', ...libs,
     '-sALLOW_MEMORY_GROWTH=1', '-sINITIAL_MEMORY=67108864', '-sSTACK_SIZE=8388608', '-sMAXIMUM_MEMORY=536870912',
     '-sENVIRONMENT=web,worker', '-sEXPORT_ES6=1', '-sEXPORT_NAME=createSizhiKernel', '-sMODULARIZE=1',
-    '-sDISABLE_EXCEPTION_CATCHING=0', '-sEXPORTED_FUNCTIONS=["_load_declarations","_prove","_malloc","_free"]',
+    '-Wl,--fatal-warnings', '-sEXPORTED_FUNCTIONS=["_load_declarations","_extend_declarations","_prove","_malloc","_free"]',
     '-sEXPORTED_RUNTIME_METHODS=["UTF8ToString"]', '-o', file], opts);
   fs.appendFileSync(file, '\n' + fs.readFileSync('bridge/proof/Worker.mjs', 'utf8'));
 }

@@ -1,4 +1,4 @@
-import { parseProofIndex } from '../lib/proof/resources.ts';
+import { proofFiles } from '../lib/proof/resources.ts';
 import { gunzipSync } from 'node:zlib';
 import { SEARCH_INDEX_SQL_VERSION, SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
@@ -60,7 +60,9 @@ export function buildInventory(root: string, options: Options, profile?: Profile
   const index = (component: Component, format: string, offset = 0) => {
     const file = anchors[component][offset];
     const info = JSON.parse(fs.readFileSync(resourceFile(root, file), 'utf8'));
-    if (info.format !== format || (component !== 'models' && (info.version ?? (format === 'rule-sandbox-corpus-bundle' ? 1 : 0)) !== 1)) {
+    const version = info.version ?? (format === 'rule-sandbox-corpus-bundle' ? 1 : 0);
+    const valid = component === 'models' || version === 1 || (component === 'proof' && version === 2);
+    if (info.format !== format || !valid) {
       throw new Error(`资源索引格式不兼容 ${file}`);
     }
     if (info.upstreamCommit !== upstreamCommit) throw new Error(`资源上游提交不匹配（fail-closed）${file}`);
@@ -138,8 +140,8 @@ export function buildInventory(root: string, options: Options, profile?: Profile
     for (const row of [data.sqliteWasm, data.articles, data.models]) add('sqlite', `model-data/${row.file}`, row);
   }
   if (selected.has('proof')) {
-    const data = parseProofIndex(index('proof', 'sizhi-proof-index'), upstreamCommit);
-    for (const row of data.files) add('proof', `proof/${row.file}`, row);
+    const files = proofFiles(index('proof', 'sizhi-proof-index'), upstreamCommit);
+    for (const row of files) add('proof', `proof/${row.file}`, row);
   }
   m.components = componentDetails(m.files);
   m.identity = inventoryIdentity(m);
