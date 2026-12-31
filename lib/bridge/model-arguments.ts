@@ -41,23 +41,45 @@ export function positionalArgs(params: readonly ParamSpec[], args: unknown): Jso
   });
 }
 
-/** JSON.parse silently takes the last duplicate. Inspect keys (including escapes) while the raw input is available. */
-export function parseExactJson(raw: string): unknown {
-  const data: unknown = JSON.parse(raw);
-  const stack: Set<string>[] = [];
+type Frame = { keys: Set<string>; key: string } | { index: number };
+
+function fieldPath(stack: Frame[]): string {
+  return '$' + stack.map(frame => {
+    if ('index' in frame) return '[' + frame.index + ']';
+    return /^[a-zA-Z_]\w*$/.test(frame.key) ? '.' + frame.key : '[' + JSON.stringify(frame.key) + ']';
+  }).join('');
+}
+
+/** JSON.parse validates syntax but retains only the last value. Check decoded keys on the original text. */
+export function parseExactJson(raw: string, invalidMessage?: string): unknown {
+  let data: unknown;
+  try { data = JSON.parse(raw); }
+  catch (e) {
+    if (invalidMessage) throw new Error(invalidMessage);
+    throw e;
+  }
+  const stack: Frame[] = [];
   for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === '{') stack.push(new Set());
-    else if (raw[i] === '}') stack.pop();
-    else if (raw[i] === '"') {
+    const ch = raw[i];
+    if (ch === '{') stack.push({ keys: new Set(), key: '' });
+    else if (ch === '[') stack.push({ index: 0 });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const frame = stack[stack.length - 1];
+      if ('index' in frame) frame.index++;
+    } else if (ch === '"') {
       const start = i++;
       while (i < raw.length && raw[i] !== '"') i += raw[i] === '\\' ? 2 : 1;
       let after = i + 1;
       while (/\s/.test(raw[after] || '')) after++;
       if (raw[after] !== ':') continue;
-      const key: string = JSON.parse(raw.slice(start, i + 1));
-      const object = stack[stack.length - 1];
-      if (object.has(key)) throw new ModelInputError(`JSON 字段 ${key.slice(0, 100)} 重复赋值。`);
-      object.add(key);
+      const frame = stack[stack.length - 1];
+      if (!('keys' in frame)) continue; // Valid object keys can only occur inside an object.
+      frame.key = JSON.parse(raw.slice(start, i + 1));
+      if (frame.keys.has(frame.key)) {
+        throw new ModelInputError(`JSON 字段 ${fieldPath(stack)} 重复赋值，请只保留一个值。`);
+      }
+      frame.keys.add(frame.key);
     }
   }
   return data;

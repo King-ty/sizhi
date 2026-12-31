@@ -74,8 +74,7 @@ async function jsonInput(file: string) {
       buffers.push(chunk);
     }
   } else buffers.push(readFile(file, maxJsonBytes));
-  try { return parseExactJson(Buffer.concat(buffers).toString('utf8')); }
-  catch { throw new Error('输入不是有效的 JSON，或包含重名字段。'); }
+  return parseExactJson(Buffer.concat(buffers).toString('utf8'), '输入不是有效的 JSON，或包含重名字段。');
 }
 
 export async function requestSnapshot(source: ResourceSource, input: unknown, reportHash?: string,

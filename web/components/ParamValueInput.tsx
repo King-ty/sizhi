@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ParamFieldSpec } from '../../lib/bridge/types.ts';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
@@ -10,7 +11,7 @@ interface Props {
   onChange: (next: JsonValue) => void;
   baseTestId: string;
   disabled?: boolean;
-  onDraftError?: (hasError: boolean) => void;
+  onDraftError?: (hasError: boolean, field: string) => void;
 }
 
 const TRI_OPTIONS: { value: string; label: string }[] = [
@@ -28,7 +29,19 @@ function innerOptionIntSpec(p: ParamFieldSpec): ParamFieldSpec {
   return { ...p, kind: 'int', optionInner: undefined, leanType: p.leanType || 'Nat' };
 }
 
-function JsonParamEditor({ spec, value, onChange, baseTestId, disabled, onDraftError }: Props) {
+// A valid edit in one sibling must not clear the invalid draft in another.
+// Removing an editor (e.g. a list item) also discards its pending JSON.
+function useDraftError(field: string, notify: Props['onDraftError']) {
+  const discard = useRef<(() => void) | null>(null);
+  useEffect(() => () => { discard.current?.(); }, []);
+  return (invalid: boolean) => {
+    discard.current = invalid ? () => notify?.(false, field) : null;
+    notify?.(invalid, field);
+  };
+}
+
+function JsonParamEditor({ spec, value, onChange, baseTestId, disabled, onDraftError: notify }: Props) {
+  const onDraftError = useDraftError(baseTestId, notify);
   const [text, setText] = useState(() => JSON.stringify(value, null, 2));
   const [errMsg, setErrMsg] = useState('');
 
@@ -44,14 +57,14 @@ function JsonParamEditor({ spec, value, onChange, baseTestId, disabled, onDraftE
           const t = e.target.value;
           setText(t);
           try {
-            const parsed = JSON.parse(t) as JsonValue;
+            const parsed = parseExactJson(t) as JsonValue;
             setErrMsg('');
-            onDraftError?.(false);
+            onDraftError(false);
             onChange(parsed);
           } catch (err) {
             const m = `JSON 格式错误：${err instanceof Error ? err.message : String(err)}`;
             setErrMsg(m);
-            onDraftError?.(true);
+            onDraftError(true);
           }
         }}
       />
@@ -61,7 +74,8 @@ function JsonParamEditor({ spec, value, onChange, baseTestId, disabled, onDraftE
   );
 }
 
-function FnExprControl({ spec, value, onChange, baseTestId, disabled, onDraftError }: Props) {
+function FnExprControl({ spec, value, onChange, baseTestId, disabled, onDraftError: notify }: Props) {
+  const onDraftError = useDraftError(baseTestId, notify);
   const retKind = spec.ret?.kind || 'tri';
   const numArgs = (spec.args || []).length;
 
@@ -141,13 +155,13 @@ function FnExprControl({ spec, value, onChange, baseTestId, disabled, onDraftErr
             onChange(next);
             setJsonText(JSON.stringify(next, null, 2));
             setJsonErr('');
-            onDraftError?.(false);
+            onDraftError(false);
           } else if (k === 'arg0-ge') {
             const next: JsonValue = { op: 'cmp', cmpOp: '>=', args: [{ op: 'arg', index: 0 }, { op: 'lit', value: threshold }] };
             onChange(next);
             setJsonText(JSON.stringify(next, null, 2));
             setJsonErr('');
-            onDraftError?.(false);
+            onDraftError(false);
           } else {
             setJsonText(JSON.stringify(value, null, 2));
           }
@@ -206,14 +220,14 @@ function FnExprControl({ spec, value, onChange, baseTestId, disabled, onDraftErr
               const t = e.target.value;
               setJsonText(t);
               try {
-                const parsed = JSON.parse(t) as JsonValue;
+                const parsed = parseExactJson(t) as JsonValue;
                 setJsonErr('');
-                onDraftError?.(false);
+                onDraftError(false);
                 onChange(parsed);
               } catch (err) {
                 const m = `JSON 公式语法错误：${err instanceof Error ? err.message : String(err)}`;
                 setJsonErr(m);
-                onDraftError?.(true);
+                onDraftError(true);
               }
             }}
           />

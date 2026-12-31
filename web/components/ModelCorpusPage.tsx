@@ -69,7 +69,8 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
   const [otherSource, setOtherSource] = useState<LockedFileInfo | null>(null);
   const [lockedError, setLockedError] = useState('');
   const [paramValues, setParamValues] = useState<JsonValue[]>([]);
-  const [draftErrorMap, setDraftErrorMap] = useState<Record<number, boolean>>({});
+  const [draftErrorMap, setDraftErrorMap] = useState<Record<string, boolean>>({});
+  const [editorRevision, resetEditors] = useState(0);
   const [formRevision, setFormRevision] = useState(0);
   const [jsonInvalid, setJsonInvalid] = useState(false);
   const [requestedId, setRequestedId] = useState('');
@@ -443,7 +444,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
               <h4 className="trial-heading" ref={fieldRef} tabIndex={-1}>填写参数，使用原版 Lean 模型试算</h4>
               {selected.params.length === 0 && <p className="muted small">该模型为 0 参数常量模型，直接点击试算即可。</p>}
               {selected.params.map((p, i) => (
-                <div className="form-param-row" key={i} data-testid={`param-row-${i}`}>
+                <div className="form-param-row" key={`${selected.id}:${editorRevision}:${i}`} data-testid={`param-row-${i}`}>
                   <label className="param-label">
                     参数 {i + 1}（<code>{p.name}</code>）<code>{p.typeLabel}</code>
                     {(p.originalName || p.originalType) && (
@@ -468,7 +469,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                       value={paramValues[i] !== undefined ? paramValues[i] : defaultArgForParam(p)}
                       onChange={(next) => { setFormRevision((v) => v + 1); setJsonInvalid(false); setParamValues((prev) => prev.map((x, j) => (j === i ? next : x))); }}
                       baseTestId={`param-input-${i}`}
-                      onDraftError={(hasErr) => setDraftErrorMap((prev) => ({ ...prev, [i]: hasErr }))}
+                      onDraftError={(hasErr, field) => setDraftErrorMap((prev) => ({ ...prev, [field]: hasErr }))}
                     />
                     {paramSchemaErrors[i] && <div className="error-text small" data-testid={`param-schema-error-${i}`}>{paramSchemaErrors[i]}</div>}
                   </div>
@@ -478,6 +479,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                 onInvalid={() => setJsonInvalid(true)}
                 onApply={(next) => {
                   setJsonInvalid(false);
+                  resetEditors(v => v + 1);
                   setDraftErrorMap({});
                   setParamValues(next);
                   setTrialInputError('');
@@ -493,6 +495,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onCom
                   setFormRevision((v) => v + 1);
                   setJsonInvalid(false);
                   setParamValues(args);
+                  resetEditors(v => v + 1);
                   setDraftErrorMap({});
                   setTrialInputError('');
                 }}>填入另一组示例参数</button>

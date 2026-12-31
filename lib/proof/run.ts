@@ -189,7 +189,8 @@ export async function runProof(input: ProofRequest, opts: RunOptions): Promise<P
 }
 
 /** Replay reconstructs goals from the inputs, rechecks the current build, and never executes a supplied term. */
-export async function replayProof(raw: ProofReport, opts: RunOptions): Promise<ProofReport> {
+export async function replayProof(input: unknown, opts: RunOptions): Promise<ProofReport> {
+  const raw = input as ProofReport;
   if (raw?.format !== 'sizhi-proof-report' || raw.version !== 1 || !raw.request || raw.taskSha256 !== taskDigest(raw.request)
     || raw.kernel?.revision !== proofKernel || raw.kernel.indexSha256 !== opts.host.pins[proofIndexPath]) {
     throw new Error('不能重放，任务输入、工具链或构建摘要已变化。');

@@ -1,3 +1,4 @@
+import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
@@ -119,7 +120,7 @@ export function TargetSetEditor({ draft, bridge, targets, change, migrate, build
         updateNodes([...models, node], id);
         choose('');
       } else {
-        const input = kind === 'json' ? JSON.parse(text) : builder?.current;
+        const input = kind === 'json' ? parseExactJson(text) : builder?.current;
         if (!input) throw new Error('请先到「逻辑搭建」创建图，或粘贴逻辑图 JSON。');
         const next = await targetsFromGraph(input, async id => {
           if (!current()) throw new Error('已切换配置。');

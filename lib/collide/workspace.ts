@@ -1,3 +1,4 @@
+import { parseExactJson } from '../bridge/model-arguments.ts';
 import { validTarget, type ModelTarget } from './model-target.ts';
 import type { DraftRule } from '../ir/types.ts';
 import { hasBranches, isTri } from '../ir/eval.ts';
@@ -56,12 +57,7 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
 }
 
 export function parseBackupJson(text: string): WorkspaceSnapshot {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error('输入不是合法 JSON');
-  }
+  const parsed = parseExactJson(text, '输入不是合法 JSON');
   // Import inputs only. Never promote the report's claimed results to a live conclusion.
   if (parsed && typeof parsed === 'object' && 'format' in parsed && parsed.format === 'rule-sandbox-multi-report') {
     const report = parsed as Record<string, unknown>;

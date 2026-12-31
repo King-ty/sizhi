@@ -1,3 +1,4 @@
+import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { ProofControls, type ProofSettings } from './ProofControls.tsx';
 import { runTargetSet } from '../../lib/collide/multi.ts';
 import { multiHeadline, multiReport, renderMultiReport } from '../../lib/collide/multi-report.ts';
@@ -178,8 +179,7 @@ export function WorkbenchPage(props: Props) {
         };
         let saved;
         if (proof.replay) {
-          try { saved = JSON.parse(await proof.replay.text()); }
-          catch { throw new Error('请提供有效的司直证明报告 JSON。'); }
+          saved = parseExactJson(await proof.replay.text(), '请提供有效的司直证明报告 JSON。');
           if (!current()) return;
         }
         const result = proof.replay ? await replayProof(saved, options) : await runProof({
@@ -600,7 +600,7 @@ function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: 
     setBusy(true);
     setErrText('');
     try {
-      const parsed = JSON.parse(argsText) as unknown;
+      const parsed = parseExactJson(argsText);
       if (!Array.isArray(parsed)) throw new Error('请输入 JSON 数组，每个元素对应一个上游模型参数');
       if (parsed.length !== spec.params.length) throw new Error(`参数个数须为 ${spec.params.length} 个，当前为 ${parsed.length} 个`);
       const r = await bridge.run(spec.id, parsed as JsonValue[]);

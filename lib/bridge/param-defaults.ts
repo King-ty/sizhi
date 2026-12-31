@@ -1,3 +1,4 @@
+import { parseExactJson } from './model-arguments.ts';
 import type { JsonValue, ParamFieldSpec, ParamSpec, ResultSpec } from './types.ts';
 
 export function defaultArgForParam(p: ParamSpec | Omit<ParamSpec, 'index'> | ParamFieldSpec): JsonValue {
@@ -68,7 +69,7 @@ export function parseRawParamInput(raw: string, p: ParamSpec): JsonValue {
   }
   if (p.kind === 'enum') {
     if (t.startsWith('"')) {
-      const parsed = JSON.parse(t) as JsonValue;
+      const parsed = parseExactJson(t) as JsonValue;
       if (typeof parsed === 'string') return parsed;
       throw new Error(`参数 ${p.index + 1} 枚举值必须是字符串`);
     }
@@ -81,8 +82,9 @@ export function parseRawParamInput(raw: string, p: ParamSpec): JsonValue {
     if (Number.isFinite(n) && Number.isInteger(n)) return n;
   }
   try {
-    return JSON.parse(raw) as JsonValue;
-  } catch {
+    return parseExactJson(raw) as JsonValue;
+  } catch (e) {
+    if (!(e instanceof SyntaxError)) throw e;
     if (p.kind === 'string') return raw;
     throw new Error(`参数 ${p.index + 1}（${p.typeLabel}）输入不是合法 JSON：${raw.slice(0, 40)}`);
   }

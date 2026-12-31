@@ -10,6 +10,7 @@ import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import { buildInfo, currentRelease } from './build-info.ts';
 import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { strictStdioInput } from './stdio-input.ts';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   listSchema, specSchema, runSchema, selfcheckSchema, searchSchema, gapsSchema, searchInput, gapsInput,
@@ -223,8 +224,18 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
 
 export async function startStdioMcp(opts: McpOptions = {}) {
   const server = createVerifierMcpServer(opts.engine || process.env.SIZHI_MODEL_ENGINE || 'wasm', opts);
-  const transport = new StdioServerTransport();
+  const input = strictStdioInput(message => {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message } }) + '\n');
+  });
+  const transport = new StdioServerTransport(input);
   await server.connect(transport);
+  const close = transport.onclose;
+  transport.onclose = () => {
+    process.stdin.unpipe(input);
+    input.destroy();
+    close?.();
+  };
+  process.stdin.pipe(input);
   if (!opts.quiet) console.error('[sizhi-mcp] 论据自证 MCP 服务已启动（stdio，本地离线运行）');
   return { server, transport };
 }

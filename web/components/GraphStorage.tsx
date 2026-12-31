@@ -1,3 +1,4 @@
+import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { useState } from 'react';
 import { validateBuilderGraphDoc, type LogicBuilderGraph } from '../../lib/logic-builder/graph.ts';
 
@@ -17,7 +18,7 @@ export function GraphStorage({ graph, restore }: Props) {
         setMessage('逻辑图和参数已保存在此浏览器中。不会自动覆盖。');
       } else if (!previous) setMessage('此浏览器尚未保存逻辑图。');
       else if (action === 'load') {
-        const checked = validateBuilderGraphDoc(JSON.parse(previous));
+        const checked = validateBuilderGraphDoc(parseExactJson(previous));
         if (!checked.ok) return setMessage(checked.error);
         if (!window.confirm('读取本机保存的逻辑图？当前未保存的修改将被替换。')) return;
         restore(checked.graph);
