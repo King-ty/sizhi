@@ -8,23 +8,11 @@ import { accessFailure } from '../adapters/node-network.ts';
 import { pendingDownload } from '../lib/resources/network.ts';
 import { unknownField } from '../lib/bridge/field-names.ts';
 import { searchInput, gapsInput, readBoolean, readInteger, parseInput, gapsSchema } from '../adapters/request-schema.ts';
-import readline from 'node:readline';
 import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
-import {
-  fetchSqliteInstallPlanFromSource,
-  getInstalledSqliteInfo,
-  inspectSqliteOfflineTarball,
-  installSqliteFromSource,
-  installSqliteFromTarball,
-  removeSqliteEngine,
-  resolveTargetInstallDir,
-  SQLITE_ENGINE_FILES,
-} from './search-engine-install.mjs';
-import { resolveNodeResourceSource } from './node-runtime.mjs';
 import { formatArticleDisplay } from '../lib/graph/types.ts';
 import { GUIDANCE_KIND_LABELS } from '../lib/search/guidance.ts';
 
-function getStreams(io = {}) {
+export function getStreams(io = {}) {
   const inStream = io.inStream || process.stdin;
   const outStream = io.outStream || process.stdout;
   const errStream = io.errStream || process.stderr;
@@ -37,7 +25,7 @@ function getStreams(io = {}) {
   };
 }
 
-function parseFlags(argv, { bools = new Set(), vals = new Set(), multi = new Set() } = {}) {
+export function parseFlags(argv, { bools = new Set(), vals = new Set(), multi = new Set() } = {}) {
   const flags = Object.create(null);
   const positional = [];
   const keyOf = (a) => (a.startsWith('-') ? a.replace(/^--?/, '') : a);
@@ -81,7 +69,7 @@ function parseFlags(argv, { bools = new Set(), vals = new Set(), multi = new Set
   return { flags, positional };
 }
 
-function bridgeOptsFromFlags(flags) {
+export function bridgeOptsFromFlags(flags) {
   const b = {};
   if (flags.offline) b.offline = true;
   if (flags['base-url']) b.baseUrl = flags['base-url'];
@@ -90,16 +78,12 @@ function bridgeOptsFromFlags(flags) {
   return b;
 }
 
-function formatMb(bytes) {
-  if (!bytes && bytes !== 0) return '未知';
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB（${bytes} 字节）`;
-}
-
 function formatSearchHuman(res) {
   const engineLabel = res.engine === 'sqlite-fts5' ? 'SQLite FTS5 索引（sqlite-fts5）' : '原文精确扫描（scan）';
   const scopeLabel = res.scope === 'models' ? '仅模型说明' : res.scope === 'articles' ? '仅法条正文' : '法条正文与模型说明';
   const lines = [
     '司直全文检索结果',
+    ...(res.engineFallback ? [`  偏好 SQLite 暂不可用，已改用同版 Scan，偏好保留。${res.engineFallback.reason}`] : []),
     `  引擎：${engineLabel}`,
     `  查询：「${res.query}」  范围：${scopeLabel}`,
     `  本次返回：法条 ${res.articleHits.length} 条、模型 ${res.modelHits.length} 条（匹配统计见 stats：扫描候选 ${res.stats?.scannedRecords ?? 0}，匹配${res.stats.exact ? '共' : '至少'} ${res.stats.matchedRecords}）`,
@@ -298,204 +282,6 @@ export async function runGapsCli(argv = [], io = {}) {
     const msg = e instanceof Error ? e.message : String(e);
     if (jsonMode) writeOut(JSON.stringify({ ok: false, error: msg }) + '\n');
     else writeErr(`查漏失败：${msg}\n`);
-    return 2;
-  }
-}
-
-function askTtyConfirm(inStream, outStream, question, io) {
-  if (typeof io.askFn === 'function') return Promise.resolve(io.askFn(question));
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: inStream, output: outStream });
-    rl.question(question, (ans) => {
-      rl.close();
-      resolve(ans);
-    });
-  });
-}
-
-export async function runSearchEngineManageCli(argv = [], io = {}) {
-  const { writeOut, writeErr, inStream, outStream } = getStreams(io);
-  let jsonMode = argv.includes('--json');
-  try {
-    const action = argv[0] || '';
-    if (!['install', 'status', 'remove'].includes(action)) {
-      writeErr('用法：sizhi search-engine <install|status|remove> [sqlite] [--install-dir <目录>] [--from-file <离线包.tar.gz>] [--yes] [--dry-run] [--json]\n');
-      return 2;
-    }
-    const rest = argv.slice(1);
-    let target = 'sqlite';
-    if (rest[0] && !rest[0].startsWith('-')) {
-      target = rest[0];
-      rest.shift();
-    }
-    if (target !== 'sqlite') {
-      writeErr(`目前仅支持管理 sqlite 检索引擎（收到：${target}）\n`);
-      return 2;
-    }
-
-    const { flags } = parseFlags(rest, {
-      bools: new Set(['yes', 'y', 'dry-run', 'json', 'offline']),
-      vals: new Set(['install-dir', 'from-file', 'cache-dir', 'base-url', 'resources-dir']),
-    });
-    jsonMode = Boolean(flags.json);
-    const yes = Boolean(flags.yes || flags.y);
-    const dryRun = Boolean(flags['dry-run']);
-    const bridgeOpts = bridgeOptsFromFlags(flags);
-    const targetDirInfo = resolveTargetInstallDir({ installDir: flags['install-dir'], bridgeOpts });
-    const installDir = targetDirInfo.installDir;
-    const isTTY = io.isTTY !== undefined ? Boolean(io.isTTY) : Boolean(inStream.isTTY && outStream.isTTY);
-
-    if (action === 'status') {
-      const info = getInstalledSqliteInfo(installDir);
-      const rt = createSearchGraphRuntime({ root: io.root, bridgeOpts, ...(flags['install-dir'] ? { installDir } : {}) });
-      const scan = await rt.getScanAvailability();
-      const obj = {
-        ok: true,
-        defaultEngine: 'scan',
-        scan: { available: scan.available, articleCount: scan.articleCount || 0, modelCount: scan.modelCount || 0, upstreamCommit: scan.upstreamCommit || '' },
-        sqliteInstalled: info.installed,
-        sqliteBroken: Boolean(info.broken && !info.installed),
-        installDir: info.installDir,
-        installedUpstreamCommit: info.upstreamCommit || '',
-        sizeBytes: info.sizeBytes,
-      };
-      if (jsonMode) {
-        writeOut(JSON.stringify(obj) + '\n');
-      } else {
-        writeOut([
-          '司直检索引擎状态',
-          '  默认检索引擎：scan（原文内存精确扫描，开箱即用、无需安装）',
-          `  默认原文检索包：${scan.available ? `可用（法条 ${scan.articleCount} 条、模型说明 ${scan.modelCount} 条，语料版本 ${scan.upstreamCommit}）` : `当前资源源未发布（${scan.error || '不可用'}）`}`,
-          `  SQLite FTS5 可选引擎：${info.installed ? '已安装且文件完整（可在本地离线使用）' : info.broken ? '安装目录存在残留/不完整文件，建议重新执行一键安装' : '未安装（可选）'}`,
-          `  安装目录：${info.installDir}`,
-          `  已安装索引上游版本：${info.upstreamCommit || '（未安装）'}`,
-          `  安装文件占用字节数：${info.sizeBytes}（${formatMb(info.sizeBytes)}）`,
-          info.installed
-            ? `  使用方式：sizhi search 哺乳 --engine sqlite-fts5${targetDirInfo.explicit ? ` --install-dir "${installDir}"` : ''}`
-            : `  一键安装命令：sizhi search-engine install sqlite${targetDirInfo.explicit ? ` --install-dir "${installDir}"` : ''}（交互终端直接确认，非交互加 --yes）`,
-          '',
-        ].join('\n'));
-      }
-      return 0;
-    }
-
-    if (action === 'install') {
-      const fromFile = flags['from-file'];
-      let previewInfo;
-      let source = null;
-      if (fromFile) {
-        previewInfo = inspectSqliteOfflineTarball(fromFile);
-      } else {
-        source = resolveNodeResourceSource(io.root, bridgeOpts);
-        previewInfo = await fetchSqliteInstallPlanFromSource(source);
-      }
-      const planObj = {
-        action: 'install',
-        engine: 'sqlite',
-        installDir,
-        mode: fromFile ? 'from-file' : 'online',
-        source: fromFile ? `离线安装包 ${previewInfo.fileName}` : `资源源 ${source.name}`,
-        files: SQLITE_ENGINE_FILES.map((f) => `${installDir}/model-data/search-sqlite/${f}`),
-        estimatedBytes: fromFile ? previewInfo.bytes : previewInfo.totalDownloadBytes,
-        upstreamCommit: fromFile ? '（离线包内 pack-index.json 自动读取并核对）' : previewInfo.upstreamCommit,
-        sha256Check: fromFile ? '自动解包并核对包内 SHA256SUMS 与索引清单哈希（fail-closed），无需手动解压或复制文件' : '下载时通过资源哈希清单与 pack-index.json 双重 SHA-256 校验（fail-closed），原子写入',
-      };
-      const planText = [
-        '【SQLite FTS5 检索引擎一键安装计划】',
-        `  安装方式：${planObj.mode === 'from-file' ? '离线安装包一键导入（免手动解压/复制）' : '在线一键下载安装'}`,
-        `  安装来源：${planObj.source}`,
-        `  目标安装目录：${installDir}`,
-        `  写入文件（共 ${SQLITE_ENGINE_FILES.length} 个）：${SQLITE_ENGINE_FILES.join('、')}`,
-        `  预计大小：${formatMb(planObj.estimatedBytes)}`,
-        `  索引上游语料版本：${planObj.upstreamCommit}`,
-        `  完整性保障：${planObj.sha256Check}`,
-        `  后续使用：sizhi search 哺乳 --engine sqlite-fts5${targetDirInfo.explicit ? ` --install-dir "${installDir}"` : ''}`,
-      ].join('\n');
-
-      if (dryRun) {
-        if (jsonMode) writeOut(JSON.stringify({ ok: true, dryRun: true, plan: planObj }) + '\n');
-        else writeOut(`${planText}\n（--dry-run 预览结束，本次未做任何写入）\n`);
-        return 0;
-      }
-
-      const confirmed = yes;
-      if (!confirmed && !isTTY) {
-        if (jsonMode) writeOut(JSON.stringify({ ok: false, requiresYes: true, plan: planObj, error: '非交互环境执行安装必须显式传 --yes 确认' }) + '\n');
-        else writeOut(`${planText}\n非交互环境执行安装必须显式加 --yes 确认（可先加 --dry-run 预览）。本次未做任何写入。\n`);
-        return 1;
-      }
-      if (!confirmed && isTTY) {
-        writeOut(`${planText}\n`);
-        const ans = String(await askTtyConfirm(inStream, outStream, '确认按上述计划一键安装 SQLite FTS5 检索引擎？[y/N] ', io)).trim();
-        if (!/^(y|yes)$/i.test(ans)) {
-          writeOut('已取消安装（未做任何写入）。\n');
-          return 1;
-        }
-      }
-
-      const result = fromFile
-        ? installSqliteFromTarball({ installRoot: installDir, fromFile })
-        : await installSqliteFromSource({ installRoot: installDir, source });
-
-      if (jsonMode) writeOut(JSON.stringify({ ok: true, ...result }) + '\n');
-      else {
-        writeOut([
-          '',
-          '一键安装完成！SQLite FTS5 检索引擎已就绪并通过全部哈希校验。',
-          `  安装目录：${result.installDir}`,
-          `  上游语料版本：${result.upstreamCommit}`,
-          `  实际写入总字节数：${result.sizeBytes}（${formatMb(result.sizeBytes)}）`,
-          `  现在即可离线使用：sizhi search 哺乳 --engine sqlite-fts5${targetDirInfo.explicit ? ` --install-dir "${result.installDir}"` : ''}（也可在 MCP 调 legal_search 传 engine: "sqlite-fts5"）`,
-          '',
-        ].join('\n'));
-      }
-      return 0;
-    }
-
-    // action === 'remove'
-    const before = getInstalledSqliteInfo(installDir);
-    if (!before.installed) {
-      if (jsonMode) writeOut(JSON.stringify({ ok: true, removed: false, message: 'SQLite 检索引擎未安装或记录不存在，无需移除', installDir }) + '\n');
-      else writeOut(`当前安装目录未安装完整的 SQLite FTS5 检索引擎（${installDir}），无需移除。\n`);
-      return 0;
-    }
-    const rmPlanText = [
-      '【SQLite FTS5 检索引擎移除计划】',
-      `  安装目录：${installDir}`,
-      `  将删除：installed.json 记录的 ${Object.keys(before.files).length} 个索引/WASM 文件与 installed.json（目录内其他用户文件一律保留）`,
-      `  预计释放空间：${formatMb(before.sizeBytes)}`,
-    ].join('\n');
-    if (dryRun) {
-      if (jsonMode) writeOut(JSON.stringify({ ok: true, dryRun: true, action: 'remove', installDir }) + '\n');
-      else writeOut(`${rmPlanText}\n（--dry-run 预览结束，本次未删除任何文件）\n`);
-      return 0;
-    }
-    if (!yes && !isTTY) {
-      if (jsonMode) writeOut(JSON.stringify({ ok: false, requiresYes: true, action: 'remove', installDir, error: '非交互环境执行移除必须显式传 --yes 确认' }) + '\n');
-      else writeOut(`${rmPlanText}\n非交互环境执行移除必须显式加 --yes 确认。本次未删除任何文件。\n`);
-      return 1;
-    }
-    if (!yes && isTTY) {
-      writeOut(`${rmPlanText}\n`);
-      const ans = String(await askTtyConfirm(inStream, outStream, '确认移除上述目录中已安装的 SQLite FTS5 文件？[y/N] ', io)).trim();
-      if (!/^(y|yes)$/i.test(ans)) {
-        writeOut('已取消移除（未删除任何文件）。\n');
-        return 1;
-      }
-    }
-    const r = removeSqliteEngine(installDir);
-    if (jsonMode) writeOut(JSON.stringify(r) + '\n');
-    else writeOut(`移除完成：已删除 ${r.removedCount} 个已安装文件，${installDir} 内其他文件均已保留（现在可继续使用默认 scan 检索引擎）。\n`);
-    return 0;
-  } catch (e) {
-    const pending = pendingDownload(e) ?? accessFailure();
-    if (pending) {
-      writeErr(JSON.stringify(pending.toJSON()) + '\n');
-      return 2;
-    }
-    const msg = e instanceof Error ? e.message : String(e);
-    if (jsonMode) writeOut(JSON.stringify({ ok: false, error: msg }) + '\n');
-    else writeErr(`search-engine 执行失败：${msg}\n`);
     return 2;
   }
 }

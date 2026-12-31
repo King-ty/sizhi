@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
 import type { DemoStory } from '../../lib/selfcheck/story-types.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
@@ -9,6 +9,8 @@ import { useRunGuard } from '../useRunGuard.ts';
 import { makeWebLogicEvalFn } from '../wasm-loader.ts';
 import type { useWebCorpus } from '../corpus-loader.ts';
 import { SelfCheckReportView } from './SelfCheckReportView.tsx';
+
+const SnapshotPanel = lazy(() => import('./SnapshotPanel.tsx'));
 
 export interface ReviewDraft { text: string; report?: SelfCheckReport }
 export interface ReviewSession {
@@ -22,6 +24,7 @@ interface Props extends ReviewSession {
 }
 
 export function ManualSelfCheck({ story, bridge, resources, draft, change }: Props) {
+  const [snapshot, setSnapshot] = useState<'export' | 'replay'>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const begin = useRunGuard();
@@ -100,7 +103,17 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
         </div>
         {error && <div className="error-text" role="alert" data-testid={prefix + '-run-error'}>{error}</div>}
       </div>
-      <SelfCheckReportView report={draft.report ?? null} loading={loading} testIdPrefix={prefix + '-report'} />
+      <div className="toolbar no-print snapshot-actions">
+        {draft.report && <button type="button" className="btn btn-ghost" data-testid="snapshot-export"
+          onClick={() => setSnapshot('export')}>保存本次快照</button>}
+        <button type="button" className="text-action" disabled={loading} data-testid="snapshot-replay"
+          onClick={() => setSnapshot('replay')}>复算已有快照</button>
+      </div>
+      {snapshot && <Suspense fallback={<div role="status">正在载入快照工具…</div>}>
+        <SnapshotPanel mode={snapshot} draft={draft} close={() => setSnapshot(undefined)}
+          clearOldReport={() => { begin(); change({ text: draft.text }); }} />
+      </Suspense>}
+      {snapshot !== 'replay' && <SelfCheckReportView report={draft.report ?? null} loading={loading} testIdPrefix={prefix + '-report'} />}
     </section>
   );
 }

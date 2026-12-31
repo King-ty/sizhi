@@ -10,7 +10,7 @@ import { inspectDelivery } from './release-privacy.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { portableArchive } from './portable-archive.mjs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,7 +19,7 @@ function sha256File(p) {
   return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
-export function buildSqliteOfflineImportPack(opts = {}) {
+export async function buildSqliteOfflineImportPack(opts = {}) {
   const publicDir = path.resolve(opts.publicDir || path.join(ROOT, 'public'));
   const outDir = path.resolve(opts.outDir || path.join(ROOT, 'release-dist'));
   checkResources(publicDir, 'sqlite', currentRelease);
@@ -42,7 +42,7 @@ export function buildSqliteOfflineImportPack(opts = {}) {
     }
     fs.writeFileSync(path.join(tmp, 'SHA256SUMS'), sums.join('\n') + '\n', 'utf8');
     inspectDelivery(tmp);
-    execFileSync('tar', ['-czf', outTarPath, '-C', tmp, ...fs.readdirSync(tmp).sort()], { stdio: 'pipe', env: { ...process.env, COPYFILE_DISABLE: '1' }, timeout: 120_000 });
+    await portableArchive(outTarPath, tmp, fs.readdirSync(tmp).sort());
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -53,7 +53,7 @@ export function buildSqliteOfflineImportPack(opts = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const r = buildSqliteOfflineImportPack();
+    const r = await buildSqliteOfflineImportPack();
     console.log(`[sqlite-search-pack] 离线一键导入包已生成：${path.relative(ROOT, r.path)}（${(r.bytes / 1048576).toFixed(2)} MB，sha256=${r.sha256.slice(0, 16)}…）`);
   } catch (e) {
     console.error(`[sqlite-search-pack] 失败：${e?.message || e}`);

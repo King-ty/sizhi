@@ -10,7 +10,7 @@ import { getNodeWasmBridge } from '../cli/node-runtime.mjs';
 import { localInventory, checkResources } from '../adapters/node-resource-inventory.ts';
 import { verifyInstall } from './verify-runtime.mjs';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
-import { inventoryPath } from '../lib/resources/manifest.ts';
+import { inventoryPath, extensions } from '../lib/resources/manifest.ts';
 import { currentRelease } from './runtime-hashes.mjs';
 import http from 'node:http';
 import os from 'node:os';
@@ -387,7 +387,10 @@ async function verifySmall({ tmp, summary, binName, report }) {
     }, async (client) => {
       const tools = await client.listTools();
       const toolNames = tools.tools.map((t) => t.name).sort();
-      assertTrue(toolNames.length === 6 && toolNames.includes('legal_selfcheck') && toolNames.includes('legal_search') && toolNames.includes('legal_check_gaps'), `stdio MCP 工具数异常（应为 6）：${toolNames.join(',')}`);
+      assertTrue(toolNames.length === 7 && toolNames.includes('legal_selfcheck') && toolNames.includes('legal_search')
+        && toolNames.includes('legal_check_gaps') && tools.tools.filter(t => t.annotations?.readOnlyHint).length === 6
+        && tools.tools.some(t => t.name === 'legal_request_snapshot' && t.annotations?.readOnlyHint === false),
+        'stdio MCP 应保留六个只读工具并另设快照请求');
       const pr = await client.callTool({ name: 'legal_selfcheck', arguments: { request: JSON.parse(fs.readFileSync(PASS_EX, 'utf8')) } });
       assertTrue(pr.isError !== true && JSON.parse(pr.content[0].text).overall === 'pass', 'MCP stdio legal_selfcheck pass 失败');
 
@@ -438,6 +441,49 @@ async function verifySmall({ tmp, summary, binName, report }) {
 
 }
 
+async function verifyExtensions({ bin, cwd, env, summary, report }) {
+  const server = await startRuntimeOnlyStaticServer({ publicDir: path.join(ROOT, 'public') });
+  const online = { ...env, SIZHI_BASE_URL: server.url, SIZHI_OFFLINE: '0' };
+  const call = async (args, settings = env) => {
+    const result = await runBin(bin, [...args, '--json'], { cwd, env: settings });
+    assertTrue(result.code === 0, `独立组件核验未完成 ${args.slice(0, 3).join(' ')}`);
+    return parseJsonOut(result, args[0]);
+  };
+  const status = async id => (await call(['component', 'status', id])).components[0];
+  const remove = id => call(['component', 'remove', id, '--yes']);
+  try {
+    for (const id of extensions) {
+      const before = server.requestedPaths.length;
+      await call(['component', 'install', id, '--yes'], online);
+      assertTrue(server.requestedPaths.length > before && (await status(id)).installed, `独立在线安装失败 ${id}`);
+      await remove(id);
+      assertTrue((await status(id)).state === 'missing', `未移除 ${id}`);
+    }
+  } finally { await server.close(); }
+  for (const id of extensions) {
+    const file = path.resolve(ROOT, summary.extensions[id]);
+    for (const action of ['install', 'update']) {
+      const item = await call(['component', action, id, '--from-file', file, '--yes']);
+      assertTrue(item.ok && (await status(id)).installed, `本地导入或更新未生效 ${id}`);
+    }
+  }
+  const sqlite = await call(['search', '哺乳', '--engine', 'sqlite-fts5', '--limit', '2']);
+  assertTrue(sqlite.engine === 'sqlite-fts5' && sqlite.articleHits.length > 0, '独立 SQLite 执行失败');
+  const { snapshot } = await proofFixture(await getNodeWasmBridge(), 'days', 22);
+  const file = path.join(cwd, 'isolated-rule.json');
+  fs.writeFileSync(file, JSON.stringify(snapshot));
+  const result = await runBin(bin, ['prove', file, '--known-nat', '--strict-equivalence', '--z3', '--offline'], { env, cwd });
+  const proof = parseJsonOut(result, '独立证明组件');
+  assertTrue(result.code === 1 && proof.kernel.status === 'unproved' && proof.solver.status === 'sampled'
+    && proof.kernel.obligations[0].witness.strategy === 'hit', '独立 Z3 或证明组件没有参与核验');
+  for (const id of extensions) {
+    assertTrue((await status(id)).installed, '卸载误伤其他组件');
+    await remove(id);
+    assertTrue((await status(id)).state === 'missing', '移除组件未生效');
+  }
+  report.checks.extensions = { online: true, localImport: true, update: true, executed: extensions, removed: true };
+}
+
 async function verifyOffline({ tmp, summary, binName, report }) {
     const homeDir = path.join(tmp, 'isolated-home');
     const cleanCwd = path.join(tmp, 'isolated-cwd');
@@ -458,7 +504,19 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     const offBin = path.join(offlineCopy, binName);
     const offPackEnv = cleanEnv(homeDir, tmp);
 
+    const isolatedEnv = { ...offPackEnv, SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: path.join(homeDir, 'offline-cache'),
+      SIZHI_CONFIG_DIR: path.join(homeDir, 'settings'), SIZHI_BASE_URL: 'http://127.0.0.1:1/' };
+    const invoke = args => runBin(offBin, [...args, '--json'], { env: isolatedEnv, cwd: cleanCwd });
+    const state = parseJsonOut(await invoke(['component', 'status']), '离线组件状态');
+    assertTrue(state.components.length === 3 && state.components.every(row => row.state === (summary.profile === 'full' ? 'bundled' : 'missing')),
+      '离线包的内置组件不符合规格');
+    const scan = parseJsonOut(await invoke(['search', '哺乳', '--scope', 'articles', '--limit', '2']), '独立 Scan');
+    assertTrue(scan.engine === 'scan' && scan.articleHits?.length > 0, '初始默认不是可用的 Scan');
+    const gaps = parseJsonOut(await invoke(['gaps', '--model', GAPS_SEED_MODEL]), '独立查漏');
+    assertTrue(gaps.strictEnabled === false && typeof gaps.strictGapCount === 'number', '离线查漏不可用');
+    const explicit = await invoke(['search', '哺乳', '--scope', 'articles', '--engine', 'sqlite-fts5']);
     if (summary.profile === 'full') {
+      assertTrue(explicit.code === 0 && parseJsonOut(explicit, '内置 SQLite').engine === 'sqlite-fts5', '内置 SQLite 不可用');
       const bridge = await getNodeWasmBridge();
       const file = path.join(cleanCwd, 'rule.json');
       const results = [];
@@ -477,7 +535,15 @@ async function verifyOffline({ tmp, summary, binName, report }) {
         results.push(proof.kernel.status);
       }
       report.checks.proof = results;
+    } else {
+      assertTrue(explicit.code !== 0, '标准版未安装时显式请求 SQLite 不应成功');
+      if (summary.extensions) await verifyExtensions({ bin: offBin, cwd: cleanCwd, env: isolatedEnv, summary, report });
     }
+    await withMcpClient({ command: offBin, args: ['mcp', '--offline'], env: isolatedEnv, cwd: cleanCwd }, async client => {
+      const res = await client.callTool({ name: 'legal_selfcheck', arguments: { request: JSON.parse(fs.readFileSync(PASS_EX, 'utf8')) } });
+      assertTrue(!res.isError && JSON.parse(res.content[0].text).overall === 'pass', '隔离离线包 MCP 核验未通过');
+    });
+    report.checks.offlineTasks = { scan: true, gaps: true, mcp: true, sqlite: explicit.code === 0 };
     const buildStats = parseJsonOut(await runBin(offBin, ['--version', '--json'], { env: offPackEnv, cwd: cleanCwd }), '版本和构建统计');
     assertTrue(buildStats.applicationVersion === PKG.version && buildStats.upstreamCommit === isolated.upstreamCommit
       && buildStats.stats.models === isolated.stats.models, '源码、程序与清单版本不同');
@@ -503,7 +569,7 @@ async function verifyOffline({ tmp, summary, binName, report }) {
         if (m) { token = m[1]; break; }
         await new Promise((r) => setTimeout(r, 200));
       }
-      assertTrue(Boolean(token), `离线包 serve 未输出 token：${serveStderr.slice(0, 300)}`);
+      assertTrue(Boolean(token), '离线包 serve 未提供令牌');
       const noAuth = await fetch(`http://127.0.0.1:${freePort}/api/models`);
       assertTrue(noAuth.status === 401, `离线包 serve 无 token 未返回 401：${noAuth.status}`);
       const withAuth = await fetch(`http://127.0.0.1:${freePort}/api/run`, {

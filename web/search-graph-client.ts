@@ -1,3 +1,5 @@
+import { defaultEngine, sqliteReadyKey } from './web-components.ts';
+import { localHost } from './local-host.ts';
 import { webResources } from './versioned-resources.ts';
 import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
 import type { ModelBridge } from '../lib/bridge/types.ts';
@@ -15,7 +17,10 @@ import { sha256Hex } from '../lib/selfcheck/sha256.ts';
 
 export { SearchPackUnavailableError };
 
-export const WEB_SQLITE_READY_STORAGE_KEY = 'sizhi.webSqliteEngineReady';
+export const WEB_SQLITE_READY_STORAGE_KEY = sqliteReadyKey;
+window.addEventListener('sizhi-component', event => {
+  if ((event as CustomEvent).detail.id === 'sqlite') void session?.release();
+});
 
 let session: ReturnType<typeof createSearchSession> | undefined;
 const idleSetting = 'sizhi.searchIdleMs';
@@ -25,7 +30,9 @@ export function getWebSearchIdleMs() {
 
 function webSearch() {
   if (session) return session;
-  session = createSearchSession({ resources: webResources(), idleMs: getWebSearchIdleMs() });
+  const resources = webResources();
+  session = createSearchSession({ resources, expectedUpstreamCommit: async () => (await resources.inventory()).upstreamCommit,
+    idleMs: getWebSearchIdleMs() });
   return session;
 }
 
@@ -62,18 +69,23 @@ export function setWebSqliteReadyFlag(): void {
 export async function installOrGetWebSqliteEngine(onProgress?: (stage: string) => void) {
   onProgress?.('正在校验 SQLite WASM 与法条、模型索引分包…');
   await webSearch().verifySqlite();
-  setWebSqliteReadyFlag();
-  onProgress?.('SQLite FTS5 引擎已就绪');
+  const saved = localHost || await webResources().hasComponent('sqlite');
+  if (saved) setWebSqliteReadyFlag();
+  onProgress?.(saved ? 'SQLite FTS5 引擎已就绪（已缓存）' : '仅本次可用，浏览器未持久缓存。');
+  return saved;
 }
 
 export async function searchWithWebEngine(
   req: SearchRequest,
-  engineKind: 'scan' | 'sqlite-fts5',
+  engineKind: 'scan' | 'sqlite-fts5' | undefined,
   bridge: ModelBridge,
 ): Promise<{ response: SearchResponse | null; fallbackUsed: boolean; fallbackModels: Array<{ modelId: string; lawTitle: string; article: string }> }> {
   const packPromise = req.includeGuidance === false ? Promise.resolve(null) : getWebLawBasisIndex();
   try {
-    const rawRes = await webSearch().search(req, engineKind);
+    const preferred = engineKind ?? await defaultEngine();
+    const unavailable = !localHost && !engineKind && preferred === 'sqlite-fts5' && !getWebSqliteReadyFlag();
+    const rawRes = await webSearch().searchPreferred(req, unavailable ? 'scan' : engineKind, preferred);
+    if (unavailable) rawRes.engineFallback = { preferred: 'sqlite-fts5', reason: '浏览器尚未安装 SQLite 组件，请在组件管理中安装。' };
     return { response: applySearchGuidance(req, rawRes, await packPromise), fallbackUsed: false, fallbackModels: [] };
   } catch (e) {
     if (e instanceof SearchPackUnavailableError || (e && typeof e === 'object' && (e as { code?: string }).code === 'SEARCH_PACK_UNAVAILABLE')) {

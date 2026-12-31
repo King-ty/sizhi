@@ -12,6 +12,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { buildInfo } from '../cli/build-info.mjs';
+import { confirmationScript, portableBuild } from './portable-build.mjs';
+import { extensionCatalog } from '../lib/resources/extensions.ts';
 import { assertPortableBytes } from './release-privacy.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -76,7 +78,8 @@ export async function buildJsBundle(opts = {}) {
     skillExamples[name] = fs.readFileSync(path.join(examplesDir, name), 'utf8');
   }
 
-  const hashes = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/resource-hashes.json'), 'utf8')).hashes ?? {};
+  const inventory = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/resource-hashes.json'), 'utf8'));
+  const hashes = inventory.hashes ?? {};
   const proofPins = Object.fromEntries(['proof/index.json', 'wasm-z3/z3_bridge.mjs', 'wasm-z3/z3_bridge.wasm']
     .map(file => [file, hashes[file]]));
   await esbuild.build({
@@ -92,6 +95,9 @@ export async function buildJsBundle(opts = {}) {
     define: {
       'import.meta.url': '__SIZHI_BUNDLE_META_URL__',
       'globalThis.__SIZHI_BUNDLED__': 'true',
+      'globalThis.__SIZHI_CONFIRMATION__': JSON.stringify(confirmationScript()),
+      'globalThis.__SIZHI_PORTABLE__': JSON.stringify(portableBuild(inventory)),
+      'globalThis.__SIZHI_EXTENSIONS__': JSON.stringify(extensionCatalog(inventory)),
       'globalThis.__SIZHI_PROOF_PINS__': JSON.stringify(proofPins),
       'globalThis.__SIZHI_BUILD_INFO__': JSON.stringify({ ...buildInfo(), ...opts.release }),
       'globalThis.__SIZHI_VERSION__': JSON.stringify(PKG.version),

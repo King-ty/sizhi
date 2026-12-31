@@ -1,3 +1,6 @@
+import { engineChoice } from '../../lib/resources/extensions.ts';
+import { chooseEngine, defaultEngine, manageComponent } from '../web-components.ts';
+import { localHost } from '../local-host.ts';
 import { SearchPages } from './SearchPages.tsx';
 import { locationSummary } from '../../lib/search/locator.ts';
 import { editionLabel } from '../../lib/verify/edition.ts';
@@ -29,7 +32,8 @@ const GAP_KIND_LABEL: Record<GapKind, string> = {
 export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initialQuery }: Props) {
   const [ftQuery, setFtQuery] = useState(initialQuery ?? '');
   const [ftScope, setFtScope] = useState<'all' | 'models' | 'articles'>('all');
-  const [ftEngine, setFtEngine] = useState<'scan' | 'sqlite-fts5'>('scan');
+  const [ftEngine, setFtEngine] = useState<'scan' | 'sqlite-fts5' | ''>('');
+  const [askDefault, setAskDefault] = useState(false);
   const [ftLawFilter, setFtLawFilter] = useState('');
   const [idleMs, setIdleMs] = useState(getWebSearchIdleMs);
   const [ftGuidance, setFtGuidance] = useState(true);
@@ -41,6 +45,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
   const [ftError, setFtError] = useState('');
 
   const [sqliteReady, setSqliteReady] = useState(false);
+  const [sqliteCached, setSqliteCached] = useState(false);
   const [sqliteInstalling, setSqliteInstalling] = useState(false);
   const [sqliteProgress, setSqliteProgress] = useState('');
   const [sqliteError, setSqliteError] = useState('');
@@ -65,7 +70,9 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
     setSqliteInstalling(true);
     setSqliteProgress('正在准备 SQLite FTS5 一键安装…');
     try {
-      await installOrGetWebSqliteEngine((stage) => setSqliteProgress(stage));
+      if (localHost) await manageComponent('sqlite', 'install');
+      setSqliteCached(await installOrGetWebSqliteEngine((stage) => setSqliteProgress(stage)));
+      setAskDefault((await defaultEngine()) !== 'sqlite-fts5');
       setSqliteReady(true);
       return true;
     } catch (e) {
@@ -77,13 +84,19 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
     }
   };
 
+  useLayoutEffect(() => {
+    const invalidate = () => { setSqliteReady(false); setAskDefault(false); };
+    window.addEventListener('sizhi-component', invalidate);
+    return () => window.removeEventListener('sizhi-component', invalidate);
+  }, []);
+
   const executeSearch = async (request: SearchRequest) => {
     const id = ++searchRun.current;
     setFtError('');
     setFallbackModels(null);
     setFtLoading(true);
     try {
-      const out = await searchWithWebEngine(request, ftEngine, bridge);
+      const out = await searchWithWebEngine(request, ftEngine || undefined, bridge);
       if (searchRun.current !== id) return;
       if (out.response) {
         setFtRequest(request);
@@ -193,11 +206,17 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
             <option value="models">范围：仅模型说明</option>
           </select>
           <select data-testid="ft-search-engine" value={ftEngine} onChange={(e) => {
-            const v = e.target.value as 'scan' | 'sqlite-fts5';
+            const v = e.target.value as typeof ftEngine;
+            searchRun.current++;
+            setFtLoading(false);
+            setFtResult(null);
+            setFtError('');
+            setFallbackModels(null);
             setFtEngine(v);
             if (v === 'scan') setSqliteError('');
           }}>
-            <option value="scan">引擎：原文精确扫描（默认）</option>
+            <option value="">引擎：跟随{localHost ? '本机' : '浏览器'}设置</option>
+            <option value="scan">引擎：原文精确扫描</option>
             <option value="sqlite-fts5">引擎：SQLite FTS5（可选）</option>
           </select>
           <label className="inline-label small" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -240,14 +259,21 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
               <button type="button" className="btn btn-primary" data-testid="install-sqlite-btn" disabled={sqliteInstalling} onClick={() => void installSqlite()}>
                 {sqliteInstalling ? '正在安装/加载…' : sqliteReady ? '重新校验并加载' : '一键安装并启用 SQLite FTS5'}
               </button>
-              <button type="button" className="btn-small" onClick={() => setFtEngine('scan')}>切回默认 scan 引擎</button>
+              <button type="button" className="btn-small" onClick={() => setFtEngine('scan')}>本次用 Scan</button>
               {sqliteProgress && <span className="small muted">{sqliteProgress}</span>}
             </div>
             {sqliteReady && (
               <div className="small" style={{ color: 'var(--success)', marginTop: 6, fontWeight: 600 }} data-testid="sqlite-engine-status">
-                SQLite FTS5 引擎已就绪（已缓存）
+                SQLite FTS5 引擎已就绪{sqliteCached ? '（已缓存）' : '（仅本次）'}
               </div>
             )}
+            {askDefault && <div className="toolbar small">
+              <span>{engineChoice} 设为默认检索引擎吗？</span>
+              <button type="button" className="btn-small" onClick={() => setAskDefault(false)}>保留当前设置</button>
+              <button type="button" className="btn-small" onClick={() => void chooseEngine('sqlite-fts5')
+                .then(() => { setAskDefault(false); setSqliteProgress('已设为默认引擎'); })
+                .catch(e => setSqliteError(String(e)))}>设为默认</button>
+            </div>}
             {sqliteError && (
               <div className="error-text small" data-testid="sqlite-engine-error" style={{ marginTop: 6 }}>{sqliteError}</div>
             )}
@@ -273,7 +299,10 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
               )}
             </div>
           )}
-          {ftResult && ftRequest && ftResult.engine === ftEngine && <SearchPages
+          {ftResult?.engineFallback && <div className="warn-banner" data-testid="engine-fallback">
+            偏好 SQLite 暂不可用，已使用同版 Scan，原偏好保留。{ftResult.engineFallback.reason}
+          </div>}
+          {ftResult && ftRequest && (!ftEngine || ftResult.engine === ftEngine) && <SearchPages
             result={ftResult} request={ftRequest} busy={ftLoading} search={executeSearch} />}
           {fallbackModels !== null && (
             <div className="warn-banner" data-testid="ft-search-fallback-notice">

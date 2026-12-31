@@ -1,6 +1,7 @@
 // `sizhi serve`: local loopback-only HTTP server combining static Web UI, JSON API and MCP Streamable HTTP.
 // All /api/* and /mcp endpoints require token auth (401 without); static assets served from dist-web.
 
+import { componentRequest } from './component-api.ts';
 import { sendCatalog } from '../adapters/node-send-catalog.mjs';
 import {
   emptySchema, gapsInput, httpListSchema, parseInput, queryInput, quotesSchema, RequestInputError,
@@ -190,6 +191,15 @@ export async function startSizhiServe(opts = {}) {
         const method = req.method || 'GET';
         const query = queryInput(urlObj.searchParams, pathname === '/api/search');
         if (method !== 'GET' || pathname === '/api/health') parseInput(emptySchema, query);
+        if (pathname === '/api/components' || pathname.startsWith('/api/components/')) {
+          if (urlObj.search || !safeEqual(String(req.headers.authorization || ''), `Bearer ${token}`)
+            || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+            return sendJson(res, 403, { ok: false, error: '请通过同源本地页面管理组件。' });
+          }
+          const result = await componentRequest(req, pathname, await getResourceSource(), { ...bridgeOpts, installDir: opts.installDir });
+          if (method === 'POST') await searchHost?.releaseSearch();
+          return sendJson(res, 200, result, { 'Cache-Control': 'no-store' });
+        }
         if (pathname === '/api/selfcheck' && method === 'POST') {
           let body;
           try { body = await readJson(req); } catch (err) {
@@ -278,6 +288,12 @@ export async function startSizhiServe(opts = {}) {
       if (!filePath && !path.extname(rel) && hasWebIndex) {
         const idx = path.join(distDir, 'index.html');
         if (fs.existsSync(idx)) filePath = idx;
+      }
+      if (filePath && path.basename(filePath) === 'index.html') {
+        const html = await fs.promises.readFile(filePath, 'utf8');
+        res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+        res.end(html.replace('<head>', '<head><meta name="sizhi-host" content="local-v1">'));
+        return;
       }
       if (filePath) {
         res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream' });

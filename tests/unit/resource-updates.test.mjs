@@ -59,7 +59,15 @@ test('50 个已用资源中仅更新 8 个，未用分包即使发生变化也�
   assert.equal(result.updated.length, 8);
   assert.equal(result.failed.length, 0);
   assert.deepEqual(requests.sort(), [inventoryPath, ...Array.from({ length: 8 }, (_, i) => file(i))].sort());
+  const oldFile = path.join(opts.cacheDir, contentKey(file(0), (await original.inventory()).hashes[file(0)]));
+  const current = path.join(opts.cacheDir, contentKey(file(0), next.target.hashes[file(0)]));
   assert.equal((await original.readJson(file(0))).revision, 0);
+  assert.ok(fs.existsSync(oldFile));
+  assert.ok(fs.existsSync(current));
+  original.release();
+  assert.equal(fs.existsSync(oldFile), false);
+  assert.equal(fs.existsSync(oldFile + '.sizhi-meta.json'), false);
+  assert.ok(fs.existsSync(current));
   assert.equal((await new CatalogSource({ ...opts, offline: true }).readJson(file(0))).revision, 1);
   assert.equal((await source.updateUsed()).updated.length, 0);
   assert.equal(requests.length, 9);

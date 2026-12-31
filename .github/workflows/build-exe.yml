@@ -35,11 +35,15 @@ jobs:
       - name: Install postject without changing lockfile
         run: npm install --no-save --package-lock=false postject
       - name: Fetch pinned runtime WASM and model data
-        run: npm run fetch:artifacts -- --profile developer
+        run: npm run fetch:artifacts -- --profile full
       - name: Build Node SEA executable and packages
-        run: npm run package:local -- --with-sqlite-pack --platform-target "${{ matrix.target }}"
+        run: npm run package:local -- --with-sqlite-pack --with-extensions --platform-target "${{ matrix.target }}"
       - name: Verify built packages on native OS runner
         run: npm run verify:exe
+      - name: Build complete offline bundle and verify bundled extensions
+        run: |
+          npm run package:local -- --profile full --platform-target "${{ matrix.target }}"
+          npm run verify:exe -- --profile full
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: sizhi-${{ matrix.target }}

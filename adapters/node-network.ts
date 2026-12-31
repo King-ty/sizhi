@@ -8,8 +8,11 @@ import { stdin, stderr } from 'node:process';
 import { describeDownload, DownloadPending, type DownloadPrompt, type DownloadRequest, type NetworkMode } from '../lib/resources/network.ts';
 import { type Extension, extensions } from '../lib/resources/manifest.ts';
 
+import type { SearchEngineKind } from '../lib/search/types.ts';
+
 export interface Preferences {
   network: NetworkMode;
+  searchEngine?: SearchEngineKind;
 }
 export function preferenceFile() {
   const dir = process.env.SIZHI_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME ||
@@ -23,14 +26,25 @@ export function readPreferences(): Preferences {
   try {
     const preferences = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!['online', 'offline'].includes(preferences?.network)) throw new Error();
+    if (preferences.searchEngine !== undefined && !['scan', 'sqlite-fts5'].includes(preferences.searchEngine)) {
+      throw new Error();
+    }
     return preferences;
   } catch { throw new Error('无法确认本机联网策略，请检查 sizhi 配置。未联网。'); }
 }
 
 export function setNetworkMode(network: NetworkMode) {
   if (!['online', 'offline'].includes(network)) throw new Error('network 只支持 online 和 offline。');
+  return savePreferences({ ...readPreferences(), network });
+}
+
+export function setSearchEngine(searchEngine: SearchEngineKind) {
+  if (!['scan', 'sqlite-fts5'].includes(searchEngine)) throw new Error('searchEngine 只支持 scan 和 sqlite-fts5。');
+  return savePreferences({ ...readPreferences(), searchEngine });
+}
+
+function savePreferences(next: Preferences) {
   const file = preferenceFile();
-  const next = { ...readPreferences(), network };
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${randomUUID()}`;
   try {

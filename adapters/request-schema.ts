@@ -45,7 +45,7 @@ export const selfcheckSchema = exact({
 export const searchSchema = exact({
   query: z.string().refine(s => s.trim().length > 0, '搜索关键词不能为空').describe('检索关键词（必填非空；空格分隔多个词表示同时命中；支持“第42条”或“第四十二条”）'),
   scope: z.enum(['all', 'models', 'articles']).optional().describe('检索范围：all 全部（默认）、models 仅模型说明、articles 仅法条正文'),
-  engine: z.enum(['scan', 'sqlite-fts5']).optional().describe('检索引擎：scan 默认原文精确扫描；sqlite-fts5 可选 BM25 索引（需先一键安装）'),
+  engine: z.enum(['scan', 'sqlite-fts5']).optional().describe('省略跟随本机设置，初始为 scan。显式指定 scan 或 sqlite-fts5 时固定本次选择。'),
   lawTitle: nonempty.optional().describe('可选限定法律名称子串（如“劳动合同法”）'),
   exactLawTitle: z.boolean().optional().describe('为 true 时 lawTitle 按规范化全称精确匹配（不混入实施条例等子串，须同时传非空 lawTitle）；默认 false 子串匹配'),
   edition: z.union([z.iso.date(), z.literal('all')]).optional().describe('限定原始版次或有来源证据的规范版次，省略时查全部版次'),
@@ -111,7 +111,7 @@ export function queryInput(params: URLSearchParams, search = false): Record<stri
 }
 
 export function searchInput(params: unknown) {
-  const { query, engine = 'scan', scope = 'all', limit = 20, offset = 0, ...extra } = parseInput(searchSchema, params);
+  const { query, engine, scope = 'all', limit = 20, offset = 0, ...extra } = parseInput(searchSchema, params);
   return { request: { query, scope, limit, offset, ...extra }, engine };
 }
 

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Unified `sizhi` entry: --version | mcp | install | uninstall | search | gaps | search-engine | serve | selfcheck(list/spec/run...).
 
-import { accessFailure, parseGrant, readPreferences, setNetworkMode, terminalPrompt, withAccess } from '../adapters/node-network.ts';
+import { accessFailure, parseGrant, readPreferences, setNetworkMode, setSearchEngine, terminalPrompt, withAccess } from '../adapters/node-network.ts';
 import { pendingDownload } from '../lib/resources/network.ts';
 import { buildInfo, currentRelease } from './build-info.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startStdioMcp } from './mcp-server.mjs';
+import { resolveNodeResourceSource } from './node-runtime.mjs';
+import { runSnapshotCli } from './snapshot.ts';
 import { runProofCli } from './prove.mjs';
 import { runCollideCli } from './collide.mjs';
 import { runVerifyCli } from './verify.mjs';
@@ -16,7 +18,8 @@ import { bindInstalledRuntime } from './runtime-binding.mjs';
 import { runRuntimeCli } from './runtime-install.mjs';
 import { runResourcesCli } from './resources.mjs';
 import { runRemoteCli } from '../client/index.mjs';
-import { runGapsCli, runSearchCli, runSearchEngineManageCli } from './search-cli.mjs';
+import { runComponentCli } from './components.mjs';
+import { runGapsCli, runSearchCli } from './search-cli.mjs';
 
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
 
@@ -47,11 +50,14 @@ export async function runSizhiMain(argv = process.argv.slice(2)) {
   const { args, grant } = parseGrant(argv);
   if (args[0] === '--offline' && args.length > 1) args.push(args.shift());
   if (args[0] === 'config') {
+    if (args.at(-1) === '--json') args.pop();
     if (args.length === 1 || (args.length === 2 && args[1] === 'get')) {
       process.stdout.write(JSON.stringify(readPreferences()) + '\n');
     } else if (args.length === 4 && args[1] === 'set' && args[2] === 'network') {
       process.stdout.write(JSON.stringify(setNetworkMode(args[3])) + '\n');
-    } else throw new Error('请使用 sizhi config get 或 sizhi config set network online|offline。');
+    } else if (args.length === 4 && args[1] === 'set' && args[2] === 'search-engine') {
+      process.stdout.write(JSON.stringify(setSearchEngine(args[3])) + '\n');
+    } else throw new Error('请使用 sizhi config get、sizhi config set network online|offline 或 sizhi config set search-engine scan|sqlite-fts5。');
     return 0;
   }
   if (args[0] === 'mcp' || args[0] === 'serve') {
@@ -59,7 +65,8 @@ export async function runSizhiMain(argv = process.argv.slice(2)) {
     return dispatch(args);
   }
   const extensions = args[0] === 'prove' ? (args.includes('--z3') ? ['proof', 'z3'] : ['proof'])
-    : args[0] === 'search-engine' && args[1] === 'install' ? ['sqlite'] : [];
+    : ['component', 'search-engine'].includes(args[0]) && ['install', 'update'].includes(args[1])
+      ? [args[0] === 'search-engine' ? 'sqlite' : args[2]] : [];
   return withAccess({ grant, extensions, prompt: args.includes('--stdin') ? undefined : terminalPrompt() }, async () => {
     try { return await dispatch(args); }
     catch (e) {
@@ -80,6 +87,10 @@ async function dispatch(argv) {
     const engine = engineArgIdx >= 0 ? (sub[engineArgIdx + 1] || 'wasm') : (process.env.SIZHI_MODEL_ENGINE || 'wasm');
     await startStdioMcp({ engine, bridgeOpts });
     return undefined; // keep process alive on stdio
+  }
+  if (cmd === 'snapshot') {
+    const { bridgeOpts, rest } = extractBridgeOpts(sub);
+    return runSnapshotCli(rest, () => resolveNodeResourceSource(undefined, bridgeOpts));
   }
   if (cmd === 'prove') {
     const { bridgeOpts, rest } = extractBridgeOpts(sub);
@@ -110,8 +121,8 @@ async function dispatch(argv) {
   if (cmd === 'gaps') {
     return runGapsCli(sub);
   }
-  if (cmd === 'search-engine') {
-    return runSearchEngineManageCli(sub);
+  if (cmd === 'component' || cmd === 'search-engine') {
+    return runComponentCli(sub, {}, cmd === 'search-engine');
   }
 
   return runVerifyCli(argv);
