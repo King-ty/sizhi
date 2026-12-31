@@ -4,7 +4,7 @@ import { joinRelPath } from '../bridge/resource-source.ts';
 
 export interface GraphPackManifest {
   format: 'sizhi-law-graph-packs';
-  version: 1;
+  version: 2;
   upstreamCommit: string;
   corpusContentHash?: string;
   bucketCount: number;
@@ -175,7 +175,7 @@ export class ShardedLawGraphEngine implements LawGraphEngine {
 export function parseGraphPackManifest(raw: unknown): GraphPackManifest {
   if (!raw || typeof raw !== 'object') throw new Error('图分包清单格式非法');
   const m = raw as Partial<GraphPackManifest>;
-  if (m.format !== 'sizhi-law-graph-packs' || m.version !== 1) throw new Error('图分包清单 format/version 不受支持');
+  if (m.format !== 'sizhi-law-graph-packs' || m.version !== 2) throw new Error('图分包清单 format/version 不受支持，请更新或重建已核对法条版次的图资源。');
   if (typeof m.bucketCount !== 'number' || m.bucketCount < 1) throw new Error('图分包清单缺少有效 bucketCount');
   if (!m.modelBuckets || typeof m.modelBuckets !== 'object' || !m.articleBuckets || typeof m.articleBuckets !== 'object') {
     throw new Error('图分包清单缺少分桶索引');

@@ -45,7 +45,7 @@ test('构建产物：原文压缩检索包与图分片齐全、哈希登记一�
   assert.ok(graphIdx.stats.supportingMappedLinks > 0);
   assert.ok(graphIdx.stats.articleCitesEdgeCount > 1500, '修复条:款键与同文件跨条引用后引用边应显著恢复');
   assert.ok(graphIdx.stats.articleCitesCrossLawEdgeCount > 300, '跨法律引用边应明显恢复');
-  assert.ok(graphIdx.stats.supportingMultiRoleMergedLinks >= 20, '多角色 supporting 应合并保留');
+  assert.equal(graphIdx.version, 2);
 
   const scan = new ScanSearchEngine(textPacks);
   for (const q of ['哺乳', '行政处罚', '不可抗力']) {
@@ -57,13 +57,13 @@ test('构建产物：原文压缩检索包与图分片齐全、哈希登记一�
   const { formatArticleDisplay } = await import('../../lib/graph/types.ts');
   assert.equal(formatArticleDisplay('0'), '非条文化正文');
   assert.equal(formatArticleDisplay('37_1'), '第37条之一');
-  let foundMultiRole = false;
+  let mergedRoles = 0;
   let found37_1Node = false;
   for (const [k, entry] of Object.entries(graphIdx.modelBuckets)) {
     void k;
     const buf = fs.readFileSync(path.join(PUBLIC_DIR, 'model-data', entry.file));
     for (const it of decodeModelBucket(buf)) {
-      if (it.links.some((l) => (l.roles || []).length > 1)) foundMultiRole = true;
+      for (const link of it.links) mergedRoles += Math.max(0, link.roles.length - 1);
     }
   }
   for (const entry of Object.values(graphIdx.articleBuckets)) {
@@ -75,7 +75,8 @@ test('构建产物：原文压缩检索包与图分片齐全、哈希登记一�
       }
     }
   }
-  assert.ok(foundMultiRole, '真实分桶中须存在保留多角色 roles 的支持边');
+  assert.ok(mergedRoles > 0, '真实分桶中须存在保留多角色 roles 的支持边');
+  assert.equal(mergedRoles, graphIdx.stats.supportingMultiRoleMergedLinks, '逐边核对同一来源实际合并的角色数');
   assert.ok(found37_1Node, '真实分桶中须存在 37_1（第37条之一）法条节点');
 
   const rArt42 = await scan.search({ query: '第42条', lawTitle: '行政许可', scope: 'articles', limit: 5 });
@@ -103,6 +104,15 @@ test('构建产物：原文压缩检索包与图分片齐全、哈希登记一�
     const m = byId.get(id);
     return m ? { lawTitle: m.lawTitle, article: m.article, summary: String(m.conclusion || '').slice(0, 90) } : {};
   };
+  const [source, other] = ['art28RereviewDeadlineCandidates', 'art26Llc']
+    .map(name => 'CnLaw.Semantics.Economic.CertifiedPublicAccountant.Amendment2026.' + name);
+  const knownModelIds = new Set(byId.keys());
+  for (const modelIds of [[source], [source, other]]) {
+    const report = await checkGraphGaps({ modelIds, strict: true }, { engine: graph, describeModel, knownModelIds });
+    const gap = report.gaps.find(g => g.targetArticle === '26' && g.strictRelevant);
+    assert.ok(gap && gap.edges.some(e => e.role === 'historicalText'));
+    assert.ok(!gap.candidateModels.some(c => c.modelId === other));
+  }
   const gapRes = await checkGraphGaps({ modelIds: [SEED_MODEL], strict: false, limit: 10 }, { engine: graph, describeModel, knownModelIds: new Set([SEED_MODEL]) });
   assert.equal(gapRes.strictEnabled, false);
   assert.equal(gapRes.strictOk, null);

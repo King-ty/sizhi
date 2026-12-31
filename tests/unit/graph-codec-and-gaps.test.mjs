@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { encodeArticleBucket, encodeModelBucket, decodeArticleBucket, decodeModelBucket, hashBucketKey } from '../../lib/graph/codec.ts';
-import { ShardedLawGraphEngine, hashGraphPackForCheck } from '../../lib/graph/law-graph.ts';
+import { ShardedLawGraphEngine, hashGraphPackForCheck, parseGraphPackManifest } from '../../lib/graph/law-graph.ts';
 import { formatArticleDisplay } from '../../lib/graph/types.ts';
 import { checkGraphGaps } from '../../lib/graph/gaps.ts';
 
@@ -73,7 +73,9 @@ test('ShardedLawGraphEngine 只按需拉取目标桶、缓存不重复拉取、S
   const articleMap = {};
   artBufs.forEach((buf, i) => { articleMap[String(i)] = { file: `graph-packs/art${i}.bin`, sha256: sha256(buf), bytes: buf.length }; });
 
-  const manifest = { format: 'sizhi-law-graph-packs', version: 1, upstreamCommit: 'c1', bucketCount: 2, modelBuckets: modelMap, articleBuckets: articleMap };
+  const manifest = { format: 'sizhi-law-graph-packs', version: 2, upstreamCommit: 'c1', bucketCount: 2, modelBuckets: modelMap, articleBuckets: articleMap };
+  assert.equal(parseGraphPackManifest(manifest), manifest);
+  assert.throws(() => parseGraphPackManifest({ ...manifest, version: 1 }), /版次/);
   const readCalls = [];
   const resources = {
     async readBytes(rel) {
@@ -148,6 +150,13 @@ test('checkGraphGaps strict/advisory 口径、候选排除输入、弱关系不�
   const r4 = await checkGraphGaps({ modelIds: ['A', 'B'], strict: true }, { knownModelIds, engine, describeModel });
   assert.equal(r4.strictOk, true, '输入已含支撑目标模型时 strictOk=true，即便弱提示仍在');
   assert.ok(r4.gaps.some((g) => g.kind === 'scope-note-mention'), '弱提示缺口在 strict 下仍作提示保留');
+
+  for (const target of [[], [{ ...linksByModel.get('B')[0], targetArticle: '' }],
+    [{ ...linksByModel.get('B')[0], targetArticle: '8' }]]) {
+    linksByModel.set('B', target);
+    const result = await checkGraphGaps({ modelIds: ['A', 'B'], strict: true }, { knownModelIds, engine, describeModel });
+    assert.equal(result.strictGapCount, 1, '反向索引和目录条号不能代替定位到同版同条的主条连接');
+  }
 
   // Truncation independence
   const linksMany = [
