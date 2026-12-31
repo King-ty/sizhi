@@ -68,6 +68,9 @@ test('B4 复现信息：同输入同版本两次 runSelfCheck 的 reportHash/rep
       quotes: normReq.quotes,
       caseMaterials: normReq.caseMaterials,
     },
+    sourceChecks: r1.checks.filter(c => c.origin).map(({ origin, quoteIndex, modelIds, actual }) => ({
+      origin, quoteIndex, modelIds, actual,
+    })),
     modelOutputs: r1.reproducibility.modelOutputs,
     overall: r1.overall,
     computedConclusion: r1.computedConclusion,

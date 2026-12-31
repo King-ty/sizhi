@@ -6,7 +6,7 @@ import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
 import { checkEvidence } from './evidence.ts';
-import { runQuoteChecks } from '../verify/quote-check.ts';
+import { checkLegalSources } from './sources.ts';
 import type { QuoteInput } from '../verify/types.ts';
 import { formatDiagnosticText } from './diagnostic.ts';
 import { canonicalJson, sha256Hex } from './sha256.ts';
@@ -126,8 +126,9 @@ export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
   if (!isObj(raw.logic) || typeof raw.logic.op !== 'string' || !raw.logic.op.trim()) {
     throw new Error('logic 必须是含字符串 op 字段的三值逻辑 AST 对象');
   }
-  if (!Array.isArray(raw.quotes)) throw new Error('quotes 必须是数组（每项含 text 与 citation 或 lawTitle+article）');
-  const quotes: QuoteInput[] = raw.quotes.map((q, i): QuoteInput => {
+  const submittedQuotes = raw.quotes === undefined ? [] : raw.quotes;
+  if (!Array.isArray(submittedQuotes)) throw new Error('quotes 必须是数组（每项含 text 与 citation 或 lawTitle+article）');
+  const quotes: QuoteInput[] = submittedQuotes.map((q, i): QuoteInput => {
     if (!isObj(q) || typeof q.text !== 'string' || !q.text.trim()) throw new Error(`quotes[${i}].text 必须是非空字符串`);
     checkFields(q, ['text', 'lawId', 'lawTitle', 'article', 'paragraph', 'edition', 'citation'], `quotes[${i}]`);
     const item: QuoteInput = { text: q.text };
@@ -343,41 +344,9 @@ export async function runSelfCheck(
     help: logicHelp,
   });
 
-  // ③ 法条引文逐字核对（明确为文本逐字核验，不冒充 Lean 证明）。
-  if (req.quotes.length === 0) {
-    checks.push({
-      code: 'quote-verbatim',
-      title: '法条引文逐字核对',
-      target: 'quotes',
-      actual: 0,
-      expected: '≥1 条逐字命中的法条原文引文',
-      ok: false,
-      reason: '未提供任何法条原文引文，无法核对引文真实性',
-      help: '在 quotes 中至少附一条 { citation: "《法律名》第X条", text: "条文原文（连续逐字）" } 或 { lawTitle, article, text }。',
-    });
-  } else {
-    const qRes = await checkedStep('quotes', 'corpus-packs', checks, () => runQuoteChecks(req.quotes, {
-      bridge: deps.bridge,
-      corpus: deps.corpus,
-      ...(deps.corpusResolver ? { corpusResolver: deps.corpusResolver } : {}),
-    }));
-    const feedbackQueue = [...qRes.feedback];
-    req.quotes.forEach((q, i) => {
-      const item = qRes.items[i];
-      const target = q.citation || (q.lawTitle ? `《${q.lawTitle}》第${q.article || '?'}条` : `quotes[${i}]`);
-      const fb = item.status !== 'pass' ? (feedbackQueue.shift() || '') : '';
-      checks.push({
-        code: 'quote-verbatim',
-        title: '法条引文逐字核对',
-        target,
-        actual: { ...item },
-        expected: '逐字命中锁定语料且法律名称、条号与版次一致',
-        ok: item.status === 'pass',
-        reason: item.status === 'pass' ? item.message : (item.expectedTextForTarget ? `${item.message}。目标条锁定原文：「${item.expectedTextForTarget.trim().slice(0, 200)}」` : item.message),
-        help: item.status === 'pass' ? '该项已通过，无需修改。' : (fb || '请按锁定原文逐字修正 text，或修正 lawTitle/citation 与 article 后重试。'),
-      });
-    });
-  }
+  // ③ Resolve the model declarations independently of the submitter's additional quotations.
+  const sourceChecks = await checkedStep('quotes', 'corpus-packs', checks, () => checkLegalSources(req, specs, deps));
+  checks.push(...sourceChecks);
 
   // ④ Keep verified spans separate from untrusted input, including extra or out-of-range excerpts.
   const verified = checkEvidence(req, specs, checks);
@@ -460,6 +429,7 @@ export async function runSelfCheck(
       quotes: req.quotes,
       caseMaterials: req.caseMaterials,
     },
+    sourceChecks: sourceChecks.map(({ origin, quoteIndex, modelIds, actual }) => ({ origin, quoteIndex, modelIds, actual })),
     modelOutputs: reproducibility.modelOutputs,
     overall,
     computedConclusion,

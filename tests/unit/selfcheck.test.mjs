@@ -205,8 +205,8 @@ test('四类打回条件逐项触发、undetermined 结论永不通过、help �
     const empty = structuredClone(base);
     empty.quotes = [];
     const repEmpty = await runSelfCheck(empty, deps);
-    assert.equal(repEmpty.overall, 'rejected');
-    assert.ok(repEmpty.checks.some((c) => c.code === 'quote-verbatim' && !c.ok));
+    assert.equal(repEmpty.overall, 'pass');
+    assert.ok(repEmpty.checks.some((c) => c.code === 'quote-verbatim' && c.ok && c.origin === 'automatic'));
   }
 
   // 4. evidence-anchor fail variants (missing, short, fabricated, numeric mismatch) + unknown exemption pass
@@ -330,12 +330,7 @@ test('新类型接入：含 enum 参数的可算模型自证可 pass，篡改声
           expectedResult: 'established', expectedConclusion: 'established', evidence,
         }],
         logic: { op: 'var', id: 'c1' },
-        quotes: [{
-          citation: '《中华人民共和国行政许可法》第四十二条',
-          lawTitle: '中华人民共和国行政许可法',
-          article: '42',
-          text: '除可以当场作出行政许可决定的外，行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定。',
-        }],
+        quotes: [],
         caseMaterials: [{ id: 'mat-enum-1', title: '虚构核查台账', text: matText }],
       };
       const rep = await runSelfCheck(req, deps);
@@ -359,13 +354,6 @@ test('新类型接入：含 enum 参数的可算模型自证可 pass，篡改声
 const NC_MAT_ID = 'mat-new-class-1';
 const NC_EXCERPT = '本案相关事实已逐项核对';
 const NC_BASE_TEXT = '虚构卷宗核查台账记载：本案相关事实已逐项核对并登记在案，承办人员核对签名确认无误，记录完整可查。';
-const NC_QUOTES = [{
-  citation: '《中华人民共和国行政许可法》第四十二条',
-  lawTitle: '中华人民共和国行政许可法',
-  article: '42',
-  text: '除可以当场作出行政许可决定的外，行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定。',
-}];
-
 function ncEvidence(args, params) {
   const excerpts = [];
   const evidence = [];
@@ -403,7 +391,7 @@ function ncBuildReq(m, args, rResult, extract) {
     conclusion: triVal,
     claims: [claim],
     logic,
-    quotes: structuredClone(NC_QUOTES),
+    quotes: [],
     caseMaterials: [{ id: NC_MAT_ID, title: '虚构核查台账', text }],
   };
 }
@@ -423,6 +411,7 @@ async function assertNcPassAndReject(req, label) {
   const deps = await getDeps();
   const rep = await runSelfCheck(req, deps);
   assert.equal(rep.overall, 'pass', `${label} 自证应通过：${rep.textDiagnostic}`);
+  assert.ok(rep.checks.some(c => c.origin === 'automatic' && c.modelIds.includes(req.claims[0].modelId)));
   assertConsistency(rep);
 
   const bad = structuredClone(req);

@@ -42,6 +42,7 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
     lines.push(`  ↳ 实得：${displayCheckValue(c)}`);
     lines.push(`  ↳ 期望：${fmtVal(c.expected)}`);
     lines.push(`  ↳ ${c.reason}`);
+    if (c.modelIds?.length) lines.push(`  对应模型 ${c.modelIds.join('、')}`);
     if (c.modelSource?.quoteVerbatim) lines.push(`  模型引文（${c.modelSource.edition}） ${sourceDescription(c.modelSource)}`);
     if (!c.ok) {
       lines.push('  ^');

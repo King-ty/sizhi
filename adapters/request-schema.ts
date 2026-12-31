@@ -27,7 +27,7 @@ export const runSchema = exact({
 });
 
 export const selfcheckSchema = exact({
-  request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?}] }], logic: {...}, quotes: [...], caseMaterials: [{id, text}] }'),
+  request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?}] }], logic: {...}, quotes?: [主条自动定位，额外引文逐条核对], caseMaterials: [{id, text}] }'),
 });
 
 export const searchSchema = exact({

@@ -14,6 +14,9 @@ export type SelfCheckCheckCode =
 
 export interface SelfCheckItem {
   code: SelfCheckCheckCode;
+  origin?: 'automatic' | 'submitted' | 'required';
+  modelIds?: string[];
+  quoteIndex?: number;
   modelSource?: ModelSource & { lawTitle?: string; article: string; edition: string; quoteVerbatim?: boolean;
     quoteSourceFile?: string; quoteFileSha256?: string };
   title: string;
