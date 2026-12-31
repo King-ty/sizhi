@@ -1,3 +1,4 @@
+import { proofVariables, type ProofVariable } from './names.ts';
 import { evalRule, hasBranches, isTri } from '../ir/eval.ts';
 import { draftIssue } from '../ir/validate.ts';
 import type { Binding, DraftRule, Expr, Tri } from '../ir/types.ts';
@@ -78,24 +79,26 @@ export function draftSample(rule: DraftRule, input: Binding): Goal {
   return { ...sample, kind: 'all' };
 }
 
-export function renderTerm([op, ...args]: Term): string {
-  if (op === 'x') return `x${args[0]}`;
+function renderTerm([op, ...args]: Term, names: ProofVariable[]): string {
+  if (op === 'x') return names[args[0] as number].name;
   if (op === 'nat') return String(args[0]);
   if (op === 'bundle' || op === 'text') throw new Error('桥接检查只使用封闭的内核数据格式。');
   const fn = op === 'model' ? `SizhiModel.m${args.shift()}` : `SizhiProof.${op}`;
-  return args.length ? `(${fn} ${args.map(t => renderTerm(t as Term)).join(' ')})` : fn;
+  return args.length ? `(${fn} ${args.map(t => renderTerm(t as Term, names)).join(' ')})` : fn;
 }
 
-export function leanBinders(rule: DraftRule) {
-  return rule.vars.map((v, i) => `(x${i} : ${v.type === 'tri' ? 'FactStatus' : 'Nat'})`).join(' ');
+function leanBinders(rule: DraftRule, names: ProofVariable[]) {
+  return rule.vars.map((v, i) => `(${names[i].name} : ${v.type === 'tri' ? 'FactStatus' : 'Nat'})`).join(' ');
 }
 
 export function leanTemplate(rule: DraftRule): string {
-  return `def draft ${leanBinders(rule)} : FactStatus :=\n  ${renderTerm(draftTerm(rule))}`;
+  const names = proofVariables(rule);
+  return `def draft ${leanBinders(rule, names)} : FactStatus :=\n  ${renderTerm(draftTerm(rule), names)}`;
 }
 
-export function proposition(goal: Goal): string {
-  const body = `SizhiProof.${goal.kind === 'all' ? 'Agrees' : 'Differs'} ${goal.mode} ${renderTerm(goal.draft)} ${renderTerm(goal.target)}`;
-  const binders = goal.domains.map((d, i) => `(x${i} : ${d === 'tri' ? 'FactStatus' : d === 'int' ? 'Int' : d === 'bool' ? 'Bool' : d === 'string' ? 'String' : 'Nat'})`);
+export function proposition(goal: Goal, names: ProofVariable[]): string {
+  if (goal.domains.length !== names.length) throw new Error('证明变量与量词数量不同。');
+  const body = `SizhiProof.${goal.kind === 'all' ? 'Agrees' : 'Differs'} ${goal.mode} ${renderTerm(goal.draft, names)} ${renderTerm(goal.target, names)}`;
+  const binders = goal.domains.map((d, i) => `(${names[i].name} : ${d === 'tri' ? 'FactStatus' : d === 'int' ? 'Int' : d === 'bool' ? 'Bool' : d === 'string' ? 'String' : 'Nat'})`);
   return binders.length ? `∀ ${binders.join(' ')}, ${body}` : body;
 }

@@ -10,13 +10,14 @@ import { accessFailure } from '../adapters/node-network.ts';
 import { workspaceTargets } from '../lib/collide/workspace.ts';
 import { resolveReportArticle } from '../lib/collide/report-sources.ts';
 import { leanTemplate } from '../lib/proof/terms.ts';
-import { replayProof, runProof } from '../lib/proof/run.ts';
+import { recomputeProof, replayProof, requireProofVersion, runProof } from '../lib/proof/run.ts';
 import { renderProof } from '../lib/proof/report.ts';
 
 const usage = [
   'sizhi prove <workspace.json> | --stdin [--strict-equivalence] [--known-nat] [--lean draft.lean]',
   'sizhi prove <workspace.json> --template',
   'sizhi prove --replay <report.json>',
+  'sizhi prove --recompute <v1-report.json>  重新检查旧版输入，输出新的 v2 报告',
   '可选 --z3 --limit 1..20000 --timeout-ms 1..180000 --offline --markdown',
   '数值变量须以 --known-nat 确认全部取已知非负整数。默认输出可重放 JSON。',
   '退出码 0 已证明，1 有实算反例，2 输入错误或已取消，3 未证明。',
@@ -29,6 +30,7 @@ async function read(file: string) {
 
 export async function runProofCli(args: string[], bridgeOpts: BridgeOptions) {
   if (args.includes('--help')) { process.stdout.write(usage + '\n'); return 0; }
+  let recompute = false;
   let input, strict, knownNat, source, replay, template, markdown, z3, limit, timeoutMs;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -40,7 +42,10 @@ export async function runProofCli(args: string[], bridgeOpts: BridgeOptions) {
     else if (a === '--limit') limit = Number(args[++i]);
     else if (a === '--timeout-ms') timeoutMs = Number(args[++i]);
     else if (a === '--lean' && args[i+1]) source = args[++i];
-    else if (a === '--replay' && args[i+1]) replay = args[++i];
+    else if ((a === '--replay' || a === '--recompute') && args[i+1] && !replay) {
+      recompute = a === '--recompute';
+      replay = args[++i];
+    }
     else if (!input && (!a.startsWith('-') || a === '--stdin')) input = a;
     else throw new Error(usage);
   }
@@ -49,6 +54,7 @@ export async function runProofCli(args: string[], bridgeOpts: BridgeOptions) {
   let request: ProofRequest | undefined;
   if (replay) {
     previous = parseExactJson(await read(replay), '请提供有效的证明报告 JSON。');
+    requireProofVersion(previous, recompute ? 1 : undefined);
   } else {
     if (!input) throw new Error(usage);
     const snapshot = await readWorkspace(input);
@@ -73,7 +79,8 @@ export async function runProofCli(args: string[], bridgeOpts: BridgeOptions) {
         return resolveReportArticle(spec, await corpus, commit);
       },
     };
-    const report = request ? await runProof(request, opts) : await replayProof(previous, opts);
+    const report = request ? await runProof(request, opts)
+      : recompute ? await recomputeProof(previous, opts) : await replayProof(previous, opts);
     if (accessFailure()) throw accessFailure();
     process.stdout.write(markdown ? renderProof(report) : JSON.stringify(report) + '\n');
     if (report.cancelled) return 2;

@@ -8,6 +8,7 @@ export interface ProofSettings extends Limits {
   knownNat: boolean;
   lean?: string;
   replay?: File;
+  recompute?: boolean;
 }
 
 interface Props {
@@ -40,10 +41,10 @@ export function ProofControls({ rule, disabled, running, run, invalidate }: Prop
     } catch (e) { setError(String(e)); }
     invalidate();
   }
-  function replay() {
+  function replay(recompute = false) {
     if (!file || file.size > 64 << 20) { setError('请选择 64 MiB 以内的证明报告。'); return; }
     setError('');
-    run({ ...options, replay: file });
+    run({ ...options, replay: file, recompute });
   }
 
   return <div className="proof-controls">
@@ -77,11 +78,13 @@ export function ProofControls({ rule, disabled, running, run, invalidate }: Prop
         <textarea className="code-area" rows={7} value={source} data-testid="proof-code" aria-label="Lean 草案" disabled={running}
           onChange={e => { setSource(e.target.value); invalidate(); }} />
       </>}
-      <p className="small">重放文件会单独核对报告内的草案、假设、比较口径和模型。当前表单保持原样。</p>
+      <p className="small">重放文件会单独核对报告内的草案、假设、比较口径和模型。当前表单保持原样。新版重算会读取旧版输入，另出 v2 报告，保留原文件。</p>
       <div className="toolbar">
         <input type="file" accept=".json" aria-label="选择证明报告" data-testid="proof-file" disabled={running}
           onChange={e => setFile(e.target.files?.[0])} />
-        <button type="button" className="btn-small" disabled={running || !file} data-testid="proof-replay" onClick={replay}>重放报告</button>
+        <button type="button" className="btn-small" disabled={running || !file} data-testid="proof-replay" onClick={() => replay()}>重放报告</button>
+        <button type="button" className="btn-small" disabled={running || !file} data-testid="proof-recompute"
+          onClick={() => replay(true)}>用新版重算 v1 报告</button>
       </div>
     </details>
     {outdated && <p className="warn-text">变量或单位已更改，请核对并重新生成模板。</p>}

@@ -1,3 +1,4 @@
+import { proofVariables, templateIdentifier } from './names.ts';
 import { draftIssue } from '../ir/validate.ts';
 import type { CompareOp, DraftRule, Expr, Tri } from '../ir/types.ts';
 import { comparisons, statuses, type Term } from './terms.ts';
@@ -33,6 +34,16 @@ function tokenize(text: string) {
 
 /** Parse a pure, terminating subset. No import, tactics, recursion, effects, attributes or custom propositions. */
 export function parseLeanDraft(base: DraftRule, text: string): DraftRule {
+  return parseTemplate(base, text, proofVariables(base).map(v => v.name));
+}
+
+/** Only for explicit re-evaluation. V1 draft functions bound x0, x1, ... in order.
+ * Parse them as data, without trusting the old result or renaming text in place. */
+export function importV1Template(base: DraftRule, text: string): DraftRule {
+  return parseTemplate(base, text, base.vars.map((_, i) => 'x' + i));
+}
+
+function parseTemplate(base: DraftRule, text: string, entryNames: string[]): DraftRule {
   const tokens = tokenize(text);
   let pos = 0, remaining = 16384;
   const functions = new Map<string, FunctionDef>();
@@ -43,9 +54,7 @@ export function parseLeanDraft(base: DraftRule, text: string): DraftRule {
   }
   function identifier() {
     const name = take();
-    if (!/^[a-zA-Z][a-zA-Z0-9_']*$/.test(name) || functions.has(name)
-      || ['def','theorem','axiom','unsafe','open','import','where','by','sorry','admit','let','in','fun',
-        'if','then','else','match','with','partial','Nat','FactStatus','decide','SizhiProof','IO'].includes(name)) {
+    if (!templateIdentifier(name) || functions.has(name)) {
       error('标识符无效、重复或受限。');
     }
     return name;
@@ -114,7 +123,7 @@ export function parseLeanDraft(base: DraftRule, text: string): DraftRule {
   }
   const entry = functions.get('draft');
   if (!entry || entry.value.type !== tri || entry.params.size !== base.vars.length
-    || [...entry.params].some(([key, v], i) => key !== `x${i}` || v.type !== (base.vars[i].type === 'tri' ? tri : nat))) {
+    || [...entry.params].some(([key, v], i) => key !== entryNames[i] || v.type !== (base.vars[i].type === 'tri' ? tri : nat))) {
     return error('必须保留 draft 入口、原参数顺序、数量和类型。');
   }
   function result(t: Term | number | string): Tri {

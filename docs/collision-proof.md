@@ -21,21 +21,29 @@ sizhi prove --replay report.json --markdown
 
 ## Lean 模板
 
-司直提供 `SizhiProof` 和 `open CnLaw.Organization`。模板入口必须为 `draft`，参数按工作区变量顺序命名 `x0`、`x1` 等。可在前面定义不递归的纯辅助函数。下面的两个例子各自独立。
+司直提供 `SizhiProof` 和 `open CnLaw.Organization`。模板入口必须为 `draft`，参数按工作区变量顺序和类型原样保留。可用的标识符沿用变量 ID，保留字或不支持的字符会获得稳定且不与其他变量重名的别名。JSON 的 `variables` 逐项列出原 ID、模板名称和从零起算的绑定位置。请沿用生成的入口参数，连同类型和顺序一起核对。可在前面定义不递归的纯辅助函数。下面的两个例子各自独立。
 
 ```lean
 def bothConditions (a b : FactStatus) : FactStatus := FactStatus.and a b
-def draft (x0 x1 : FactStatus) : FactStatus := bothConditions x0 x1
+def draft (x1 x2 : FactStatus) : FactStatus := bothConditions x1 x2
 ```
 
 ```lean
 def late (n : Nat) : FactStatus := FactStatus.ofBool (decide (20 < n))
-def draft (x0 : Nat) : FactStatus := late x0
+def draft (days : Nat) : FactStatus := late days
 ```
 
 模板只支持显式类型 `FactStatus` 与 `Nat`、变量、三值常量、自然数字面量、括号、此前定义的函数、`FactStatus.and/or/not` 和上例的可判定自然数比较。也支持 `SizhiProof` 里的 `yes/no/unknown`、`both/either/invert/implies`、`below/above/atMost/atLeast/equal`。最外层可使用 `branches` 或 `legacy` 与固定三值结果。例外优先。规则 v1 仍保留旧的未核实行为。
 
 只解析上述纯函数子集并按类型展开到规则表达式，宿主固定目标和量词。未开放任意 Lean 项目或源码执行。不能提供导入、宏、递归、I/O、`sorry`、公理、策略或另一个证明入口。自定义函数覆盖本次草案表达式，原表单的变量、单位与模型映射仍然有效。无效模板会报错，不会跳过模板改证其他规则。
+
+## 对撞证明报告的版本
+
+当前对撞证明报告格式为 v2。变量名、参数位置和实际命题均参与重放检查。任务摘要只标识输入，同一任务的报告仍须重新构造命题。自证快照有独立版本和恢复入口。
+
+- 要复验原 v1 报告，请用支持 v1 的原程序和对应证明资源。新版会在加载证明组件、比对命题前提示所需格式。
+- 要用新版重算，在网页选择旧文件后点击“用新版重算 v1 报告”，或执行 `sizhi prove --recompute original.json > new-v2.json`。请将输出写入新文件。程序校验原任务摘要，重新解析旧模板，检查入口顺序、类型和转换后的表达式，再运行当前内核。旧报告的结论和保存的证明项不会被当作输入。新报告标明来源版本、原任务和原报告内容摘要。
+- 若输入使用受限标识符、目标版本不匹配或模板转换失败，请先核对原稿和匹配资源。程序不会自动切换到表单内容。
 
 ## 复核方式与边界
 
