@@ -178,6 +178,8 @@ cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 ./sizhi search-engine remove sqlite --yes       # 卸载已安装 SQLite 索引（保留目录内其他文件）
 ```
 
+`legal_list_models` 和本地 `/api/models` 都先在指定法名、法律 ID、版次、条款和模型 ID 范围内查目录。没有直接结果才补查上游结论。例如“联合办理”会命中说明文字，返回 `matchMode=conclusion`、`matchedFields` 和补查原因。直接结果翻到末尾时不会切换检索方式。要检索锁定条文与说明其他字段，请使用 `legal_search`。
+
 `legal_list_models` 的 `detail` 有三档。只找模型位置用 `basic`，默认 `summary` 附上游结论原文。两档均仅读紧凑索引。`full` 按需取本页引文与来源，分包缺失会报告失败。旧版 v1 索引仍可用 `basic` 或 `full`，要读取默认摘要请重建或更新匹配的资源。查到模型后再用 `legal_get_model_spec` 看原始参数与完整说明。
 
 MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。共 6 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）、`legal_search`（全文检索，默认 `scan`，可选 `sqlite-fts5`）、`legal_check_gaps`（关系图查漏，默认 `strict: false` 时 `strictOk` 为 `null`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。

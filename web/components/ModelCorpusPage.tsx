@@ -361,7 +361,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
           <div className="toolbar">
             <input
               type="search"
-              placeholder="搜索法名、条号或模型名（如 行政许可法、第四十二条）"
+              placeholder="搜索法名、条号、模型名或上游结论"
               data-testid="lib-search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -372,6 +372,8 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
             同时显示暂不可算的全库目录模型
           </label>
           <div className="muted small" data-testid="lib-count">{lawsCountLabel}</div>
+          {!listLoading && models[0]?.matchedFields?.includes('conclusion') &&
+            <p className="small" role="status" data-testid="lib-match-reason">目录字段没有直接命中，以下结果来自上游结论。</p>}
           <div className="model-list" data-testid="lib-model-list">
             {models.map((m) => (
               <div key={m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={() => setRequestedId(m.id)}>
@@ -382,6 +384,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                     <span className={`tag ${m.sourceStatus === 'verified' ? 'tag-ok' : ''}`}>{m.quoteVerbatim ? '引文逐字' : '引文非逐字'}</span>
                   </span>
                 </div>
+                {m.matchedFields?.includes('conclusion') && <div className="small">{m.conclusion}</div>}
                 {m.quoteVerbatim && <div className="small">{sourceDescription(m)}</div>}
                 <div className="mono small">{m.id}</div>
                 <div className="muted small quote-clamp">版次 {m.edition || '—'} · 参数 {m.paramCount} 个</div>

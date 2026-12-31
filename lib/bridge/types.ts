@@ -105,6 +105,8 @@ export interface ModelSource {
 }
 
 export interface ModelSummary extends ModelSource {
+  /** Present only on a query result, never on the canonical model definition. */
+  matchedFields?: string[];
   id: string;
   module?: string;
   name: string;

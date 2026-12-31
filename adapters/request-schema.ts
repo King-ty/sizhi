@@ -1,5 +1,6 @@
 // One strict contract for JSON/MCP. Only the CLI and URL boundary decode strings.
 import { z } from 'zod';
+import { parseArticleNumber, parseParagraph } from '../lib/verify/citation.ts';
 import { unknownField } from '../lib/bridge/field-names.ts';
 
 export class RequestInputError extends Error {}
@@ -12,7 +13,13 @@ function exact<T extends z.ZodRawShape>(shape: T) {
 
 const nonempty = z.string().refine(s => s.trim().length > 0, '不能为空');
 
+const locationLabel = z.union([nonempty, z.number().int().positive()]);
 export const listSchema = exact({
+  lawId: nonempty.optional(), lawTitle: nonempty.optional(), modelId: nonempty.optional(),
+  article: locationLabel.refine(value => !!parseArticleNumber(value), '法条号无效').optional(),
+  paragraph: locationLabel.refine(value => !!parseParagraph(value), '款号无效').optional(),
+  edition: z.union([z.iso.date(), z.literal('all')]).optional(),
+  offset: z.number().int().nonnegative().optional().describe('从第几项开始，首项为 0'),
   detail: z.enum(['basic', 'summary', 'full']).optional().describe('basic 只读基础定位，默认 summary 附上游结论，full 再查引文和来源'),
   query: z.string().optional().describe('可选搜索词（法名、条号或模型名）'),
   limit: z.number().int().min(1).max(200).optional().describe('最多返回条数，默认 50'),
@@ -52,8 +59,7 @@ export const gapsSchema = exact({
 });
 
 export const httpListSchema = exact({
-  ...listSchema.shape, text: z.string().optional(), lawId: nonempty.optional(),
-  offset: z.number().int().nonnegative().optional(),
+  ...listSchema.shape, text: z.string().optional(),
   all: z.boolean().optional(),
 }).refine(q => q.text === undefined || q.query === undefined, 'query 与 text 不得重复指定')
   .refine(q => !q.all || (q.limit === undefined && q.offset === undefined), 'all=true 不能同时指定 limit 或 offset');
