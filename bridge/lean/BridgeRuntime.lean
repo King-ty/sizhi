@@ -335,10 +335,27 @@ def parseFnExprDsl (j : Val) (numArgs : Nat) : Except String Val := do
   validateDslLoop j numArgs [] 1000
   pure j
 
+-- Object keys are unique after parsing. Only arrays carry positional meaning.
+private def orderedEntries (fields : List (String × Val)) : List (String × Val) :=
+  fields.mergeSort (fun left right => decide (left.1 ≤ right.1))
+
+private partial def sameValue (a b : Val) : Bool :=
+  match a, b with
+  | .null, .null => true
+  | .bool x, .bool y => x == y
+  | .num x, .num y => x == y
+  | .str x, .str y => x == y
+  | .arr xs, .arr ys => xs.isEqv ys sameValue
+  | .obj xs, .obj ys =>
+    xs.length == ys.length &&
+      (orderedEntries xs).isEqv (orderedEntries ys)
+        (fun x y => x.1 == y.1 && sameValue x.2 y.2)
+  | _, _ => false
+
 private def evalDslCmp (cmpOp : String) (a b : Val) : Except String Val := do
   match cmpOp with
-  | "==" => pure (serTri (if RuleSandbox.BJson.toStr a == RuleSandbox.BJson.toStr b then .established else .negated))
-  | "!=" => pure (serTri (if RuleSandbox.BJson.toStr a != RuleSandbox.BJson.toStr b then .established else .negated))
+  | "==" => pure (serTri (if sameValue a b then .established else .negated))
+  | "!=" => pure (serTri (if !(sameValue a b) then .established else .negated))
   | _ =>
     let x ← parseInt a
     let y ← parseInt b
@@ -428,7 +445,7 @@ partial def evalDsl (dsl : Val) (fnArgs : Array Val) (env : List (String × Val)
       | .undetermined =>
         let tv ← evalDsl (← objField dsl "then") fnArgs env (fuel - 1)
         let ev ← evalDsl (← objField dsl "else") fnArgs env (fuel - 1)
-        if RuleSandbox.BJson.toStr tv == RuleSandbox.BJson.toStr ev then pure tv else pure (serTri .undetermined)
+        if sameValue tv ev then pure tv else pure (serTri .undetermined)
   | "add" | "sub" | "mul" | "div" =>
     let arr ← RuleSandbox.BJson.asArr (← objField dsl "args")
     let nums ← arr.toList.mapM (fun x => do let v ← evalDsl x fnArgs env (fuel - 1); parseInt v)
