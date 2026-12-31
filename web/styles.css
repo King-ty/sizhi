@@ -487,3 +487,20 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
   .main-content :is(details summary, .model-item) { padding-block: 9px; }
   .model-review-card button { flex: 1 1 auto; }
 }
+
+.scope-dialog {
+  max-width: min(92vw, 620px); max-height: 90vh; width: 100%; color: var(--ink);
+  border: 1px solid var(--control); border-radius: 14px; background: var(--panel);
+  padding: clamp(16px, 3vw, 28px); overflow-wrap: anywhere;
+}
+.scope-dialog::backdrop { background: #101d38a3; }
+.scope-dialog h3 { margin: 0; }
+.scope-dialog select { display: block; width: 100%; font-size: 15px; margin-top: 8px; }
+.scope-dialog select option { padding: 8px; }
+.scope-dialog .toolbar { justify-content: flex-end; }
+.graph-storage { color: var(--secondary); margin-bottom: 14px; }
+.graph-storage summary { cursor: pointer; }
+.builder-form .builder-canvas-inner { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.builder-node-card { min-width: 0; }
+.builder-node-card .shared-use { display: block; margin-bottom: 6px; color: var(--info); }
+.toolbar button[aria-pressed=true] { border-color: var(--accent); background: var(--info-bg); color: var(--accent); }

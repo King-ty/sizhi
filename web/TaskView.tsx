@@ -1,3 +1,4 @@
+import type { BuilderSession } from './useBuilderGraph.ts';
 import type { ReviewSession } from './components/ManualSelfCheck.tsx';
 import { Component, lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 
@@ -6,6 +7,7 @@ export interface TaskProps {
   active: boolean;
   query?: string;
   review?: ReviewSession;
+  builder?: BuilderSession;
   onUseModel: (id: string) => void;
   requested: { id: string } | null;
 }
@@ -33,7 +35,7 @@ const loaders = {
     const [{ LogicBuilderPage }, { getWebWasmBridge }] = await Promise.all([
       import('./components/LogicBuilderPage.tsx'), import('./wasm-loader.ts'),
     ]);
-    return { default: () => <LogicBuilderPage bridge={getWebWasmBridge()} logicEval={getWebWasmBridge().logicEval()} /> };
+    return { default: ({ builder }: TaskProps) => <LogicBuilderPage session={builder} bridge={getWebWasmBridge()} logicEval={getWebWasmBridge().logicEval()} /> };
   },
 };
 
