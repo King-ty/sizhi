@@ -272,7 +272,7 @@ test('本机确认页拒绝错误票据、跨源请求、上传正文、重复�
   assert.equal(calls, 1);
 });
 
-test('MCP 保留六个只读工具，只有独立请求、明确意愿和报告指纹才能启动确认', async t => {
+test('MCP 含七个只读工具，只有独立请求、明确意愿和报告指纹才能启动确认', async t => {
   let launches = 0;
   const server = createVerifierMcpServer('wasm', { resources: source, launchConfirmation: async () => { launches++; return false; } });
   const client = new Client({ name: 'snapshot-fixture', version: '1' });
@@ -281,7 +281,9 @@ test('MCP 保留六个只读工具，只有独立请求、明确意愿和报告�
   await client.connect(b);
   t.after(async () => { await client.close(); await server.close(); });
   const { tools } = await client.listTools();
-  assert.equal(tools.filter(tool => tool.annotations?.readOnlyHint).length, 6);
+  const readOnly = tools.filter(tool => tool.annotations?.readOnlyHint);
+  assert.equal(readOnly.length, 7);
+  assert.ok(readOnly.some(tool => tool.name === 'legal_read_report'));
   const name = 'legal_request_snapshot';
   assert.deepEqual(tools.filter(tool => !tool.annotations?.readOnlyHint).map(t => t.name), [name]);
   const request = { request: input, reportHash: expected.reportHash };

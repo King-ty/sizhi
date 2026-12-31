@@ -89,7 +89,19 @@ test('wrong signatures, duplicate references, missing claims and excess size fai
   assert.throws(()=>bridgeGoal(ctx,[{current:2,refs:[ref('A')]}],index),Unsupported);
   assert.throws(()=>bridgeGoal(ctx,vars,{...index,version:1}),Unsupported);
   assert.throws(()=>bridgeGoal(ctx,vars,{...index,models:[[id,'bogus']]}),/签名/);
-  assert.throws(()=>bridgeGoal(ctx,Array(65).fill(vars[0]),index),ProofBudget);
+  assert.throws(()=>bridgeGoal(ctx,Array(65).fill(vars[0]),index),Unsupported);
+  const tooManyClaims = make(amount, 1, 129);
+  assert.throws(() => bridgeGoal(tooManyClaims.ctx, vars, tooManyClaims.index), ProofBudget);
+});
+
+test('结构体列表中的独立字段按实际数量形成联合命题，保留每个字段的绑定和位置', () => {
+  const value = Array.from({ length: 65 }, (_, i) => ({ pair: [i, '合成'] }));
+  const { ctx, index } = make(items, value);
+  const variables = value.map((_, i) => ({ current: i, refs: [ref('A', [i, 'pair', 0])] }));
+  const { goal } = independenceGoal(ctx, variables, index);
+  assert.equal(goal.target[0], 'bundle');
+  assert.equal(goal.domains.length, 65);
+  assert.deepEqual(find(goal.target, 'x'), variables.map((_, i) => ['x', i]));
 });
 
 test('one verified directory selects multiple packs without performing another read', async () => {

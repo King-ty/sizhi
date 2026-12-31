@@ -2,6 +2,9 @@ import type { Strategy } from '../proof/client.ts';
 import type { FactPosition } from './types.ts';
 
 export const firstBatch = 32;
+// Signed receipts for large partial runs can exceed 128 KiB. Keep the same
+// outer input bound as a local HTTP request, independently of group count.
+export const receiptLimit = 32 * 1024 * 1024;
 export type ProofMode = 'batch' | 'all';
 export type ProofTaskStatus = 'proved' | 'unproved' | 'pending' | 'unsupported' | 'fault' | 'stopped' | 'skipped' | 'limit';
 export interface ProofTask {

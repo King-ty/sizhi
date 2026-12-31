@@ -28,7 +28,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { mcpSessions } from './mcp-sessions.ts';
 import { createVerifierMcpServer } from './mcp-server.ts';
 import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { createNodeRuntime, resolveNodeResourceSource, REPO_ROOT } from './node-runtime.ts';
@@ -163,6 +163,9 @@ export async function startSizhiServe(opts: ServeOptions = {}) {
   const getQuotes = opts.getQuotes || opts.getDeps || runtime.getQuotes;
   const getDeps = opts.getDeps || runtime.getDeps;
 
+  const sessions = mcpSessions(() => createVerifierMcpServer('wasm', {
+    root, getDeps, getModels, bridgeOpts, getSearchGraphRuntime: getSearchGraphRt,
+  }));
   const server = http.createServer((req, res) => {
     const rawGrant = req.headers['x-sizhi-resource-grant'];
     const grant = typeof rawGrant === 'string' ? rawGrant : undefined;
@@ -193,14 +196,7 @@ export async function startSizhiServe(opts: ServeOptions = {}) {
             return;
           }
         }
-        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-        const mcpServer = createVerifierMcpServer('wasm', { root, getDeps, getModels, getSearchGraphRuntime: getSearchGraphRt });
-        res.on('close', () => {
-          Promise.resolve(transport.close()).catch(() => {});
-          Promise.resolve(mcpServer.close()).catch(() => {});
-        });
-        await mcpServer.connect(transport);
-        await transport.handleRequest(req, res, parsedBody);
+        await sessions.handle(req, res, parsedBody);
         return;
       }
 
@@ -385,6 +381,7 @@ export async function startSizhiServe(opts: ServeOptions = {}) {
     token,
     sessionFile,
     async close() {
+      await sessions.close();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
         try { server.closeAllConnections(); } catch { /* older node */ }

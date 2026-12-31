@@ -36,7 +36,7 @@
 - **四项硬指标（只有 `pass` / `rejected` 两态）**：① 原版模型实算值与声称预期一致；② Lean 公式代入结果等于 `conclusion` 且非 `undetermined`；③ 引文逐字命中锁定语料且法名/条号/版次一致；④ 非 `undetermined`/`null` 参数的证据摘录在卷宗原文去空白逐字存在（≥6 字）且数值出现在摘录数字中。任一不过即 `rejected`，附中文 `reason` 与可执行 `help`。
 - **通过后自动消元**：逐个把可标未知的参数改为未知（`tri`→`undetermined`，`option-int`/`option`→`null`）重跑模型与公式，产出 `keyFacts.irrelevant`（无需核对）与 `keyFacts.critical`（关键前提，附原话与出处）。
 - **报告与复现字段**：机器可读 JSON 报告 + 同对象生成的编译器风纯文本 `textDiagnostic`；含只读 `reproducibility`（上游 commit、语料内容哈希、模型实算输出）与 `reportHash`（纯 TS 同步 SHA-256，载荷不含 `textDiagnostic` 与 `reportHash` 自身）。
-- **Agent 接口**：MCP 共 6 个只读工具（原 4 个 `legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck` 不变，新增 `legal_search` 全文检索与 `legal_check_gaps` 关系图查漏，详见 [`search-and-graph.md`](search-and-graph.md)）；`selfcheck` 的 `rejected` 与 `legal_check_gaps` 的 `strictOk=false` 作为正常结果返回（不标 `isError`）；`legal_check_gaps` 默认 `strict=false` 时 `strictOk=null` 仅提示，`strict=true` 只把已映射锁定语料且未覆盖的作者显式 `supporting` 计入 `strictGapCount`，不证明法律要件无遗漏；CLI `selfcheck`（别名 `verify`）退出码为 `0`（pass）/`1`（rejected）/`2`（请求格式或运行错误），支持 `--stdin`/`--compact`/`--text`；Skill `skills/legal-verifier/SKILL.md` 写明「自证 → 按 help 修正重试 → 如实说明关键前提」闭环与常见打回速查。核验器自身不做自动重试、不调用外部大模型 API。
+- **Agent 接口**：MCP 共 7 个只读工具（`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`、`legal_read_report` 分级读取、 `legal_search` 全文检索与 `legal_check_gaps` 关系图查漏，详见 [`search-and-graph.md`](search-and-graph.md)）；`selfcheck` 的 `rejected` 与 `legal_check_gaps` 的 `strictOk=false` 作为正常结果返回（不标 `isError`）；`legal_check_gaps` 默认 `strict=false` 时 `strictOk=null` 仅提示，`strict=true` 只把已映射锁定语料且未覆盖的作者显式 `supporting` 计入 `strictGapCount`，不证明法律要件无遗漏；CLI `selfcheck`（别名 `verify`）退出码为 `0`（pass）/`1`（rejected）/`2`（请求格式或运行错误），支持 `--stdin`/`--compact`/`--text`；Skill `skills/legal-verifier/SKILL.md` 写明「自证 → 按 help 修正重试 → 如实说明关键前提」闭环与常见打回速查。核验器自身不做自动重试、不调用外部大模型 API。
 
 ## 4. 网页、本地二进制与服务形态
 
@@ -54,7 +54,7 @@
 
 ## 5. 已执行的自动化验收与平台边界
 
-- `npm run verify`：在本地全量构建资源下实测退出码 0，覆盖隐私工作区与全历史扫描、`tsc --noEmit`、`oxlint --deny-warnings`、全部单元测试（含双引擎检索、图编解码与查漏、新分包真实产物断言、6 个 MCP 工具与 serve 新端点断言、架构分层断言、运行时元数据检查、CDN 客户端测试与搭建器真实 WASM/Lean 求值测试）、引文哈希冒烟、原生 vs 现场 WASM 全量 196,024 组向量 100% 一致对拍、Lean 公式对拍、CLI 通过/打回示例与 Vite 静态构建检查。
+- `npm run verify`：在本地全量构建资源下实测退出码 0，覆盖隐私工作区与全历史扫描、`tsc --noEmit`、`oxlint --deny-warnings`、全部单元测试（含双引擎检索、图编解码与查漏、新分包真实产物断言、7 个只读 MCP 工具、快照请求与 serve 新端点断言、架构分层断言、运行时元数据检查、CDN 客户端测试与搭建器真实 WASM/Lean 求值测试）、引文哈希冒烟、原生 vs 现场 WASM 全量 196,024 组向量 100% 一致对拍、Lean 公式对拍、CLI 通过/打回示例与 Vite 静态构建检查。
 - `npm run test:e2e`：Playwright 浏览器端到端 20/20 通过（无 skip，含新增全文检索、关联查漏、网页一键安装 SQLite FTS5 与旧资源回退 5 个用例），覆盖自证演示、中文表单与审阅卡、法条核对、逻辑搭建器防环与 Lean 真值、`serve` 本地服务等路径。
 - `npm run verify:exe` / `npm run verify:cdn`：均实测通过（无 Node PATH 二进制自证与 MCP、`install`→MCP→`uninstall` 闭环、按需只下载实际用到的 WASM 分包、SHA-256 篡改拒绝、断网 `--offline` 复跑；CDN 磁盘缓存与纯内存模式全流程及零 `qa-data` 访问）。
 - **平台验证边界与跨平台实机覆盖**：日常本地数字以 macOS arm64（Node 24）为主；GitHub Actions `CI` 工作流在 PR 与 `main` 上于 Linux（ubuntu-24.04 x64）从源码构建原生桥接与 WASM 并独立跑完整 `npm run verify` 与 Playwright e2e；`.github/workflows/build-exe.yml`（`workflow_dispatch` 手动触发）在 Linux x64 / Windows x64 / macOS arm64 三平台原生 runner 打包后、上传前各自运行 `npm run verify:exe`。`v0.4.1` 起另完成了三平台本地/虚拟机实机交叉复测（Windows 11 UTM `--disposable` 虚拟机、macOS arm64 本机、Ubuntu 24.04 ARM64 Linux 虚拟机），具体口径、Windows Session 0 GUI 限制与实测矩阵记录见 [`docs/testing.md`](testing.md)。

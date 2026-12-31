@@ -42,7 +42,7 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
    - `counterexample` 给出实算能改变结论的值和新结论。`unproved`、`unsupported`、`budget`、`fault` 分别表示未证明、未覆盖、超出预算、执行故障。以上均保留事实。没有反例时不能声称事实一定影响结论。
    - 检查 `joint.unavailable` 和 `dependence.checks[].unavailable`。替换后违反模型约束（`constraint`）或原提取方式无法得到唯一三值（`no-tri`）时，保留相关事实。不要把缺少输出当成“未确定”或程序故障。有限域后续取值仍可能给出反例。
    - 需要尝试证明未穷尽的参数时，在 MCP `legal_selfcheck` 或 HTTP `/api/selfcheck` 的 `request` **同级**传 `"proveDependence": true`。传 `false` 可单次关闭。CLI 用 `--prove-dependence` 或 `--no-prove-dependence`，宿主可设 `SIZHI_DEPENDENCE_PROOF=auto`。不要求用户提供 Lean。遵守上面的下载授权流程。
-   - 启用消元证明后首批最多 32 个单项或联合命题。逐行核对 `keyFacts.dependence.proofBatch.items` 和 `checks`，告知已尝试、复用、未证出、跳过、停止、故障、超限和尚未尝试的项目。单项通过且联合命题待证时，不得合并省略。用户明确要求全部才用 `proofMode: "all"` 或 CLI `--prove-dependence=all`，无需逐批再问。续跑提交相同输入，在 `request` 同级传 `proofResume`，值取上次的 `proofBatch.continuation`。若用户已保存上一份 JSON 报告，CLI 可用 `--resume-dependence 报告文件`。凭据无效时重新核验。保留原下载授权约束，未经明确要求不保存材料或报告。
+   - 启用消元证明后首批最多 32 个单项或联合命题。从摘要和待处理清单核对各项，需要原始记录时读取完整报告的 `keyFacts.dependence.proofBatch.items` 和 `checks`，告知已尝试、复用、未证出、跳过、停止、故障、超限和尚未尝试的项目。单项通过且联合命题待证时，不得合并省略。用户明确要求全部才用 `proofMode: "all"` 或 CLI `--prove-dependence=all`，无需逐批再问。续跑提交相同输入，在 `request` 同级传 `proofResume`，值取同一会话上次摘要的 `proofBatch.continuation`。若用户已保存上一份 JSON 报告，CLI 可用 `--resume-dependence 报告文件`。凭据无效时重新核验。保留原下载授权约束，未经明确要求不保存材料或报告。
    - `critical`（关键前提）：改成未知后结论会变化，是结论成立的关键前提。给用户的回复里**必须**说明这些前提及其原话出处（`excerpt` / `materialId`），不得隐去前提打包票。
 5. **重试归你，解释归你**：核验器不调外部大模型、不自动循环。把 `textDiagnostic` 展示给人看很直观（编译器诊断风格），`JSON` 报告供你机器读取。
 6. **上位法核对义务（强流程义务，允许如实声明例外）**：当你的答复依据包含行政法规、部门规章、地方性规定等非全国人大法律层模型时，**必须先**用 `legal_search` 查看返回的 `guidance`（优先 `[statutory-basis]` 明文制定依据原句指引，其次 `[scenario]` 场景通用建议）补查相关上位法，并把查到的相关上位法模型与下位法模型**放进同一个 `legal_selfcheck` 论据包**一起自证。若确实查不到相关上位法模型，或你判断本案不适用该上位法，**允许不纳入**，但你必须在给用户的最终答复里**明确声明「未核验适用上位法」**（并说明原因），严禁硬凑模型或硬写公式刷 `pass`。注意：`selfcheck` 的 `pass` 只代表包内论据自洽为真；`guidance` 只是核对线索，不代表上位法必然适用，也不改变 `pass`/`rejected` 判定与 `reportHash`。
@@ -119,7 +119,7 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 - 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。
 - 手动配置 stdio MCP 时命令就是 `<sizhi可执行绝对路径>`，参数 `["mcp"]`（在源码仓库内也可 `npm run mcp` 或 `node --experimental-strip-types cli/mcp-server.mjs`）。
-- 6 个只读工具：
+- 7 个只读工具：
   1. `legal_search` `{ query, scope?, engine?, lawTitle?, exactLawTitle?, includeGuidance?, limit?, offset? }`：全文检索找法条正文与候选模型（案情口语/概念第一步线索来源，不判结论对错）。`engine` 默认 `"scan"`（原文内存精确子串扫描、中文条号数字归一化如「第四十二条」↔「第42条」、空格分词 AND、透明打分与 `matchReason`，零安装开箱即用）；`scope` 默认 `"all"`（可 `"articles"` 仅法条或 `"models"` 仅模型说明）。`lawTitle` 默认子串匹配（传 `"档案法"` 会同时匹配「档案法实施条例」）；要只查母法本身须同时传 `lawTitle: "中华人民共和国档案法"` 和 `exactLawTitle: true`（规范化后全称精确匹配）。`engine: "sqlite-fts5"` 为可选 BM25 索引，须先用 `sizhi search-engine install sqlite` 一键安装（或网页一键安装按钮）；若报未安装错误，按错误提示运行安装命令或改用 `scan`，不要反复盲试。默认返回 `guidance` 上位法核对提示数组（传 `includeGuidance: false` 关闭，关闭时响应不含 `guidance` 键）：`kind: "statutory-basis"` 为上游行政法规库锁表登记的本法第一条明文制定依据（附 `clause` 原句与 `sourceLawTitle`），`kind: "scenario"` 为处罚/许可/强制场景通用建议，`kind: "non-law-level"` 为来源规范层级非法律提醒；带 `suggestedCall` 的项可直接 `legal_search({ ...item.suggestedCall })` 再查一次目标母法范围内的候选条文与模型。
   2. `legal_list_models` 可传 `query`、`limit`、`offset`、`includeUnsupported` 和 `detail`。定位字段可用 `lawId`、`lawTitle`、`edition`、`article`、`paragraph`、`modelId`。目录没有直接结果才补查 `conclusion`，按 `matchMode` 与 `matchedFields` 区分命中原因。范围更广的说明或原文检索用 `legal_search`。只定位模型用 `basic`，默认 `summary` 同时返回上游结论原文 `conclusion`。这两档只读目录。核对模型引文时选 `full` 按需取引文和来源，只有 `sourceStatus=verified` 表示版次、条号也一致。查询暂不可算项传 `includeUnsupported: true`。执行前用 `legal_get_model_spec` 查完整参数。
      - `models` 是当前页。用返回的 `nextCall` 原样续查，页长不足上限也可能还有下一页。`splitGroup` 表示同条被拆页。未翻完不得声称“没有其他模型”。版本冲突须从头查，禁止拼接旧页。
@@ -128,11 +128,13 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
   3. `legal_get_model_spec` `{ modelId }`：读取 `params`（`index`、`name`（通常为 `p0/p1`）、`kind`、`typeLabel`、`leanType`、`unit`、结构体 `fields` / `item` / `element` / `items`）、`result`（`triField` 提示等）、完整上游说明原文 `conclusion`、`scopeNote`、`externalFacts` / `externalFactsArr`（需外部认定的事实数组）、`assumptions`（建模约定数组）、`quote` 与 `quoteVerbatim`。
   4. `legal_run_model` `{ modelId, args }`：用原版 Lean WASM 模型真算一次参数。
   5. `legal_check_gaps` `{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`：关系图查漏（提示可能遗漏的关联条文与候选补充模型）。`modelIds` 与 `bundle.claims[].modelId` 合并去重（为空或超 200 个报 `isError: true`）。**默认 `strict: false` 仅返回提示报告，`strictOk` 为 `null`（未作严格判定），不判失败**；`strict: true` 时也只把「作者显式 `supporting`（`model-supporting` 边）且目标已映射到锁定语料法条节点」的未覆盖关联计入 `strictGapCount`，只有 `complete=true` 且 `strictGapCount=0` 才严格通过。出现 `invalidModelIds` 时，`checkedModelIds` 仅列有效模型，查漏未完成，请更正后重查全部模型，法条引用与说明提及即使 strict 也只提示。`strictOk: false` 属正常业务结果（不标 `isError`）。
-  6. `legal_selfcheck` 默认调用 `{ request, includeTextDiagnostic: false }`，开关与 `request` 同级。保留 `overall`、全部 `checks[]`、原因和帮助、`keyFacts`（含 `joint`）、`stats`、`reportHash`、`reproducibility` 与 `boundaryNotes`。用户需要完整中文诊断时再传 `includeTextDiagnostic: true`。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；请求非法或执行失败返回 `isError: true`，没有 `overall`。按 `stage`、`resource` 与 `help` 修复后重新提交。已完成的 `completedChecks` 仅供定位，不能作为通过证据。
+  6. `legal_selfcheck` 默认传 `{ request }`。先看摘要 `overall`、`computedConclusion`、`counts`、`dependence.joint` 和 `proofBatch`。需要整份旧格式时显式传 `reportView: "full"`。`reportHash` 只用于同上游版本、同语料、同输入与同模型实算输出的复现一致性核对。`rejected` 是正常业务结果（不标 `isError`）；请求非法或执行失败返回 `isError: true`，没有 `overall`。按 `stage`、`resource` 与 `help` 修复后重新提交。已完成的 `completedChecks` 仅供定位，不能作为通过证据。
+  7. `legal_read_report` 先传摘要的 `nextCall`，后续按返回的 `nextCall` 翻页至空。按需传 `{ reportId, view: "items", category: "critical" }` 逐一查关键前提，`attention` 查待处理项，`failed` 查失败，`alternatives` 查可选组合，`joint` 查联合项。要看原因、原话和位置，用 `{ reportId, view: "detail", itemId: "p1" }`，编号取自清单。命题用 `view: "proof"`，原报告用 `view: "full"`。摘要未列出的证据不可猜测。只使用当前会话最新的报告 ID，续跑后重新取摘要。读明细不会追加计算或保存快照。
+
 ### 仅用户明确要求保存这次核验时使用
 
 - 平时完成核验即可。不要自动发起保存、记录案情或留存快照。只要求展示报告、引用或指纹不算授权保存。
-- 已有用户明确要求时，带本次核验原输入和原始指纹调用独立工具 `legal_request_snapshot`，参数为 `{ userRequested: true, request, reportHash }`。它会请求本机确认，不属于上面六个只读工具。没有该工具时，可在用户本机将同一输入送入 `sizhi snapshot request --stdin --user-requested --report-hash <本次报告指纹>`。
+- 已有用户明确要求时，带本次核验原输入和原始指纹调用独立工具 `legal_request_snapshot`，参数为 `{ userRequested: true, request, reportHash }`。它会请求本机确认，不属于上面七个只读工具。没有该工具时，可在用户本机将同一输入送入 `sizhi snapshot request --stdin --user-requested --report-hash <本次报告指纹>`。
 - 范围、保存位置与加密均由用户在本机选择。默认只保存环境和摘要，需另存原输入。不得索要、读取、传递或保存密码。不得替用户选择路径、点击确认或通过其他方式写入。
 - 拒绝、关闭、取消、超时、没有本机确认通道或请求失败时停止，不自动重试。`download_requested` 仅表示用户已请求保存，请用户核对实际下载并单独保管外部摘要。
 - 检索未指定引擎时遵从用户偏好。检查 `engineFallback` 并说明本次使用的实际引擎。显式请求 SQLite 失败时报告诊断，不暗中换用 Scan。
@@ -173,7 +175,7 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 
 1. 听懂用户案情 → 先用 `legal_search`（默认 `engine: "scan"`）按案情关键词/法律概念搜锁定法条正文与候选模型（`legal_list_models` 按模型名/法名子串快筛作为补充）→ 必要时调 `legal_check_gaps` 查漏，对每条提示缺口核实是否需要补充模型或说明不涉及原因（记住：非严格模式 `strictOk` 为 `null` 仅代表未作判定，即使 `strict=true` 且 `strictOk=true` 也只说明图内已知显式 supporting 已覆盖，**绝不向用户宣称「法律要件已穷尽/绝无遗漏」**）→ 用 `legal_get_model_spec` 读候选 `modelId` 的参数口径（结合 `externalFacts`/`externalFactsArr` 原文清单、`assumptions`、`conclusion`、`scopeNote`、参数 `typeLabel`/`unit` 与结构体字段名综合理解每个参数填什么，不做逐参数位置硬猜；注意单位是分/元、工作日/自然日、是否扣除法定不计入期间等）。先在工具列表里选定 `modelId`，绝不凭印象拼 `modelId`。
 2. 把案情事实映射成 `args`。实值附上逐字摘录 `evidence`。未核实的三值与允许无值的可选参数按类型填写，缺少必填事实时先补充材料。
-3. 组装 `conclusion`、`logic`、`quotes`、`caseMaterials` 调 `legal_selfcheck`，默认传 `includeTextDiagnostic: false`。
+3. 组装 `conclusion`、`logic`、`quotes`、`caseMaterials` 调 `legal_selfcheck`，按上述流程从摘要读到失败项或关键前提和证据。
 4. 若 `rejected`：逐项读 `reason`/`help` 修正后由你决定是否再提交；不要为骗过检查而篡改模型输出含义或编造引文/原话。
 5. 若 `pass`：用自然语言给用户准确回答，结合 `scopeNote` 说明适用边界，并如实列出 `keyFacts.critical` 关键前提及其原话依据，说明已验证的可替代组合及未覆盖范围。
 

@@ -98,10 +98,29 @@ test('首批只算真正启动的命题，续跑只检查剩余项，联合结�
   const pair = await run(priceRequest(), {}, 2);
   assert.deepEqual(pair.checks.map(x => x.status), ['exhausted', 'proved', 'unproved']);
   assert.equal(pair.b.items.at(-1).kind, 'joint');
-  const cap = await run(request(65), { mode: 'all' });
-  assert.equal(cap.b.items.at(-1).status, 'limit');
-  assert.equal(cap.b.attempted, 65);
-  assert.equal(cap.b.status, 'partial');
+  for (const n of [65, 257]) {
+    const input = request(n);
+    const ordinary = await runSelfCheck(input, deps);
+    assert.equal(ordinary.keyFacts.dependence.groups.length, Math.min(n, 256));
+    const first = await run(input);
+    assert.equal(first.b.attempted, 32);
+    const resumed = await run(input, { mode: 'all', resume: first.b.continuation });
+    const complete = await run(input, { mode: 'all' });
+    assert.equal(complete.b.status, 'complete');
+    assert.equal(complete.b.attempted, n + 1);
+    assert.equal(resumed.b.attempted, n + 1 - 32);
+    assert.equal(resumed.b.reused, 32);
+    assert.equal(complete.b.items.at(-1).status, 'proved');
+    assert.equal(complete.checks.at(-1).proof.goal.domains.length, n);
+    assert.deepEqual(complete.checks, resumed.checks);
+    assert.deepEqual(complete.r.keyFacts.joint, ordinary.keyFacts.joint);
+    assert.equal(ordinary.reportHash, complete.r.reportHash);
+  }
+  const mixed = await run(request(65, 'established'), { mode: 'all' });
+  assert.equal(mixed.b.counts.unproved, 1);
+  assert.equal(mixed.checks.at(-1).varying.length, 64);
+  const failed = mixed.checks.find(row => row.status === 'unproved');
+  assert.ok(!mixed.checks.at(-1).varying.includes(failed.varying[0]));
 });
 
 test('停止已开始的命题保留其他结果，跳过准备阶段不计入次数', available, async () => {

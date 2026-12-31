@@ -55,9 +55,10 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
   const byId = new Map<string, Material>();
   const duplicateIds = new Set<string>();
   const verified = new Map<string, VerifiedEvidence[][]>();
-  const record = (target: string, actual: JsonValue, ok: boolean, reason: string, help: string) => {
+  const add = (target: string, actual: JsonValue, ok: boolean, reason: string, help: string,
+    evidenceFor?: SelfCheckItem['evidenceFor']) => {
     checks.push({
-      code: 'evidence-anchor', title: '卷宗证据锚点核对', target, actual,
+      code: 'evidence-anchor', ...(evidenceFor ? { evidenceFor } : {}), title: '卷宗证据锚点核对', target, actual,
       expected: '每条摘录都指向有效参数和唯一的材料 ID，原话逐字命中且适用的数值匹配',
       ok, reason, help: `${help} ${NOTE}`,
     });
@@ -66,7 +67,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
   req.caseMaterials.forEach((m, i) => {
     if (!m.id.trim() || byId.has(m.id)) {
       if (byId.has(m.id)) duplicateIds.add(m.id);
-      record(`caseMaterials[${i}].id`, { materialId: m.id }, false,
+      add(`caseMaterials[${i}].id`, { materialId: m.id }, false,
         m.id.trim() ? `重复的材料 ID ${m.id}` : '材料 ID 不能为空', '请给每份材料分配唯一 ID，并更新相应摘录的 materialId。');
     } else byId.set(m.id, m);
   });
@@ -74,6 +75,9 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
 
   const conflicts = periodConflicts();
   for (const claim of req.claims) {
+    const evidenceFor = { claimId: claim.id, modelId: claim.modelId };
+    const record = (target: string, actual: JsonValue, ok: boolean, reason: string, help: string) =>
+      add(target, actual, ok, reason, help, evidenceFor);
     const { params } = specs.get(claim.modelId)!;
     const anchors = claim.args.map((): VerifiedEvidence[] => []);
     verified.set(claim.id, anchors);

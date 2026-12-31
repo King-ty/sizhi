@@ -73,12 +73,12 @@
    - 分别篡改制造 ① 模型真值不符（`model-truth`）、② 公式/结论不符或 `undetermined` 结论（`logic-entailment`）、③ 引文错字或条号错配（`quote-verbatim`）、④ 卷宗不存在摘录（`evidence-anchor`，且文案含「不等于」事实已证明提示）→ 对应 check `ok:false`、`reason`/`help` 非空、退出码 `1`；
    - 消元样例断言 `pass` 且 `keyFacts.irrelevant` 与 `keyFacts.critical` 均非空并带原话/出处。
 5. **CLI 契约**：`--stdin` 管道输入 pass 包退出码 `0`；非法 JSON 退出码 **`2`**；`--compact` 单行可 `JSON.parse` 且不混入第二份 JSON。
-6. **MCP stdio 官方 SDK 契约**：`tools/list` 恰为 `legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`、`legal_search`、`legal_check_gaps` 6 个工具；逐个真调用结果正确（含 `legal_search` 默认 scan 命中、指定未安装目录请求 `sqlite-fts5` 返回中文安装提示 `isError=true`、安装后真跑 `sqlite-fts5` 成功，`legal_check_gaps` 非严格 `strictOk === null`）；`legal_selfcheck` 对 pass 和 rejected 均 `isError !== true`，对非法 schema 请求 `isError === true`；关闭 stdin（EOF）后进程以退出码 `0` 结束且 stdout 每行都是合法 JSON-RPC。
+6. **MCP stdio 官方 SDK 契约**：`tools/list` 恰为 `legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`、`legal_search`、`legal_check_gaps`、`legal_read_report` 七个只读工具及单独的 `legal_request_snapshot`；逐个真调用结果正确（含 `legal_search` 默认 scan 命中、指定未安装目录请求 `sqlite-fts5` 返回中文安装提示 `isError=true`、安装后真跑 `sqlite-fts5` 成功，`legal_check_gaps` 非严格 `strictOk === null`）；`legal_selfcheck` 对 pass 和 rejected 均 `isError !== true`，对非法 schema 请求 `isError === true`；关闭 stdin（EOF）后进程以退出码 `0` 结束且 stdout 每行都是合法 JSON-RPC。
 7. **`serve` 全功能**（带 token）：
    - 安全：无 token 请求 `/api/models`、`/api/run`、`/mcp` 均 `401`；`--host 0.0.0.0` 拒绝启动；
    - `GET /api/models` 先校验访问凭据。默认页最多 50 个，翻页使用 `nextCall`。`node --test tests/unit/serve.test.mjs` 核对分页拼接与相同条件下 `all=true` 的顺序、唯一 ID、空页、非法值、筛选及字段级别。
    - REST：`/api/health`、`/api/models`、`/api/spec`、`/api/run` 正常；`/api/selfcheck` 对 pass 与 rejected **均返回 HTTP 200**，JSON 与本地 CLI 输出 `deepEqual`；`/api/quotes/verify` 真引文通过、篡改引文不通过；
-   - Streamable HTTP `/mcp`：官方 `StreamableHTTPClientTransport` 带 `Authorization: Bearer` 握手、`listTools` 为 6 个、`callTool` 自证 pass/rejected 与 `legal_search`/`legal_check_gaps` 调用均 `isError !== true`；HTTP `/api/search` 与 `/api/gaps` 同样鉴权并返回一致口径结果；
+   - Streamable HTTP `/mcp`：官方 `StreamableHTTPClientTransport` 带 `Authorization: Bearer` 握手、`listTools` 为 8 个、`callTool` 自证 pass/rejected 与 `legal_search`/`legal_check_gaps` 调用均 `isError !== true`；HTTP `/api/search` 与 `/api/gaps` 同样鉴权并返回一致口径结果；
    - 网页与资源：`/` 返回含 `<script` 的 HTML，`/assets/*.js` 200 且 Content-Type 为 JS，`/model-data/models-index.json` 200 且 `models.length === 24503`。
 8. **在线/离线缓存口径**：
    - `small`：在线自证 pass 与离线（`--offline --base-url http://127.0.0.1:1`）缓存复跑 `reportHash` 完全一致；

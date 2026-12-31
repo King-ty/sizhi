@@ -20,6 +20,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'rejected', { timeout: 60_000 });
     await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready');
     await expect(page.getByTestId('story-report-banner')).toHaveText('打回重写');
+    await page.getByTestId('story-report-tab-cards').click();
     expect(await page.getByTestId('sc-check-help').count()).toBeGreaterThanOrEqual(2);
 
     // Step 3 -> help-driven fixes
@@ -48,6 +49,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
 
     await page.getByTestId('step-pill-3').click();
     await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'pass', { timeout: 60_000 });
+    await page.getByTestId('story-report-tab-cards').click();
     expect(Number(await page.getByTestId('irrelevant-count').innerText())).toBeGreaterThanOrEqual(1);
     expect(Number(await page.getByTestId('critical-count').innerText())).toBeGreaterThanOrEqual(1);
     expect(await page.getByTestId('keyfact-critical').count()).toBeGreaterThanOrEqual(1);
@@ -256,11 +258,13 @@ test('手动报告逐条显示已核实来源，混入假摘录后打回并移�
   await field.fill(JSON.stringify(request));
   await page.getByTestId('manual-run-btn').click();
   await expect(report).toHaveAttribute('data-overall', 'pass');
+  await page.getByTestId('manual-report-tab-cards').click();
   await expect(report.getByTestId('keyfact-critical').filter({ hasText: 'second-record' })).toContainText(excerpt);
   request.claims[0].evidence.push({ argIndex: 0, excerpt: '此份卷宗从未提及这条记录' });
   await field.fill(JSON.stringify(request));
   await page.getByTestId('manual-run-btn').click();
   await expect(report).toHaveAttribute('data-overall', 'rejected');
+  await page.getByTestId('manual-report-tab-cards').click();
   await expect(report).toContainText('evidence[3]');
   await expect(report.getByTestId('keyfact-critical')).toHaveCount(0);
 });
@@ -275,6 +279,7 @@ test('中文法条号和结构化条号矛盾时显示提交值、原文定位�
   await page.getByTestId('manual-run-btn').click();
   const report = page.getByTestId('manual-report-root');
   await expect(report).toHaveAttribute('data-overall', 'rejected');
+  await page.getByTestId('manual-report-tab-cards').click();
   const failed = report.locator('[data-code="quote-verbatim"][data-ok="false"]');
   await expect(failed).toContainText('citation.article');
   await expect(failed).toContainText('填写“43”');
@@ -290,6 +295,7 @@ test('未手交 quotes 时展示可展开的自动主条原文和模型', async 
   await page.getByTestId('manual-run-btn').click();
   const report = page.getByTestId('manual-report-root');
   await expect(report).toHaveAttribute('data-overall', 'pass', { timeout: 30_000 });
+  await page.getByTestId('manual-report-tab-cards').click();
   const card = report.locator('[data-code="quote-verbatim"]');
   await expect(card).toContainText(request.claims[0].modelId);
   await card.getByTestId('sc-source').locator('summary').click();
@@ -306,6 +312,7 @@ test('正式自证显示使结论脱离模型的常量位置', async ({ page }) 
   await page.getByTestId('manual-run-btn').click();
   const report = page.getByTestId('manual-report-root');
   await expect(report).toHaveAttribute('data-overall', 'rejected', { timeout: 30_000 });
+  await page.getByTestId('manual-report-tab-cards').click();
   const validity = report.locator('[data-code="logic-validity"][data-ok="false"]');
   await expect(validity).toContainText('逻辑有效性检查');
   await expect(validity).toContainText('logic.args[1]');

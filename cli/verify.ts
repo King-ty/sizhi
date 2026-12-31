@@ -1,7 +1,9 @@
+import { receiptLimit } from '../lib/selfcheck/proof-progress.ts';
 // Agent-friendly CLI for model lookup, model execution and selfcheck (论据自证).
 // Exit codes: 0 = pass (验证通过); 1 = rejected (打回重写); 2 = bad request / runtime error.
 
 import type { BridgeOptions } from './contracts.ts';
+import { packReport, reportChunks, unpackReport } from '../lib/selfcheck/report-codec.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import { batchText, parseBundle, readBundle, runSelfCheckBatch, selfCheckError } from '../adapters/node-batch.ts';
@@ -27,6 +29,7 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   --prove-dependence                                                    自证时可选 Lean 证明，首批最多 32 个命题
   --prove-dependence=all                                                尝试本案全部适用命题，仍遵守离线授权
   --resume-dependence <report.json>                                    按原输入和本机凭据继续全部剩余项
+  --deduplicate                                                         单份自证输出无损去重 JSON，可用于续跑
   --proof-progress                                                      逐项向标准错误流输出进度。Ctrl+C 停止并保留结果
   --no-prove-dependence                                                 本次仅实算，覆盖 SIZHI_DEPENDENCE_PROOF=auto
   --offline                                                             优先使用本地文件，缺少必需资源先征求单次授权
@@ -58,6 +61,7 @@ interface VerifyFlags extends Pick<BridgeOptions, 'cacheDir' | 'baseUrl'> {
   proofMode?: 'all';
   resumeFile?: string;
   proofProgress?: boolean;
+  deduplicate?: boolean;
   engine: string; compact: boolean; stdin: boolean; help: boolean; text: boolean; all: boolean; offline: boolean;
 }
 
@@ -79,6 +83,7 @@ function parseArgs(argv: string[]) {
       if (flags.resumeFile) throw new Error('仅可指定一份续跑报告');
       flags.resumeFile = argv[++i];
     }
+    else if (a === '--deduplicate') flags.deduplicate = true;
     else if (a === '--proof-progress') flags.proofProgress = true;
     else if (a === '--prove-dependence' || a === '--prove-dependence=all' || a === '--no-prove-dependence') {
       if (flags.dependenceProof !== undefined) throw new Error('请只指定一次消元证明开关');
@@ -93,7 +98,7 @@ function parseArgs(argv: string[]) {
     else if (a === '--help' || a === '-h' || a === 'help') flags.help = true;
     else if (a === '--') { pos.push(...argv.slice(i + 1)); break; }
     else if (a.startsWith('-')) throw new Error(unknownField(a, [
-      '--engine', '--base-url', '--cache-dir', '--offline', '--prove-dependence', '--prove-dependence=all', '--resume-dependence', '--proof-progress', '--no-prove-dependence', '--compact', '--stdin', '--text', '--all', '--help',
+      '--engine', '--base-url', '--cache-dir', '--offline', '--prove-dependence', '--prove-dependence=all', '--resume-dependence', '--proof-progress', '--deduplicate', '--no-prove-dependence', '--compact', '--stdin', '--text', '--all', '--help',
     ]));
     else pos.push(a);
   }
@@ -127,6 +132,9 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
     cmd = 'selfcheck';
   }
 
+  if (flags.deduplicate && (flags.text || rest.length > 1 || !['selfcheck', 'verify'].includes(cmd))) {
+    throw new Error('--deduplicate 仅适用于单份自证的 JSON 输出。');
+  }
   if (flags.engine === 'precompute' && cmd !== 'run') throw new Error('precompute 仅用于开发者 run 查表');
   if (flags.resumeFile && (flags.dependenceProof === false || rest.length > 1 || !['selfcheck', 'verify'].includes(cmd))) {
     throw new Error('续跑仅适用于单份自证，不能与关闭消元证明同时使用。');
@@ -173,9 +181,10 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
   try {
     let resume: string | undefined;
     if (flags.resumeFile) {
-      const report = await readBundle(flags.resumeFile) as import('../lib/selfcheck/types.ts').SelfCheckReport;
-      resume = report?.keyFacts?.dependence?.proofBatch?.continuation;
-      if (typeof resume !== 'string' || !resume || resume.length > 131072) {
+      const saved = await readBundle(flags.resumeFile);
+      try { resume = unpackReport(saved).keyFacts.dependence?.proofBatch?.continuation; }
+      catch { throw new SelfCheckFailure('input', 'file', [], new Error('无法读取报告，请核对版本和公式引用。')); }
+      if (typeof resume !== 'string' || !resume || resume.length > receiptLimit) {
         throw new SelfCheckFailure('input', 'file', [], new Error('这份报告没有可用的消元证明续跑凭据。'));
       }
     }
@@ -196,7 +205,11 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
     const request = rest.length ? await readBundle(rest[0])
       : parseBundle(opts.stdinText ?? await readStdin(opts.stdinStream || process.stdin));
     const report = await selfCheckUseCase(getDeps, request);
-    outStream.write((flags.text ? report.textDiagnostic : compactJson(report)) + '\n');
+    if (flags.deduplicate) outStream.write(JSON.stringify(packReport(report)) + '\n');
+    else if (!flags.text && (flags.compact || report.keyFacts.dependence?.proofBatch)) {
+      for (const chunk of reportChunks(report)) outStream.write(chunk);
+      outStream.write('\n');
+    } else outStream.write((flags.text ? report.textDiagnostic : compactJson(report)) + '\n');
     return report.overall === 'rejected' ? 1 : 0;
   } catch (error) {
     (opts.stderr || process.stderr).write(JSON.stringify(selfCheckError(error)) + '\n');

@@ -65,7 +65,7 @@ function binding(p: ParamFieldSpec, i: number, current: JsonValue): Binding {
  * An error from a runner or the evaluator cannot satisfy Verified. */
 export function bridgeGoal(ctx: Context, variables: Varying, index: ProofIndex) {
   requireShape(index.version === 2 && variables.length);
-  limit(variables.length <= 64 && ctx.req.claims.length <= 128);
+  limit(ctx.req.claims.length <= 128);
   const active = new Map<string, Map<number, Map<string, number>>>();
   const bindings = new Map<number, Binding>();
   const used = new Map<string, Independence['models'][number]>();

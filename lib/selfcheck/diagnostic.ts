@@ -143,8 +143,9 @@ export function dependenceSummary(d: NonNullable<SelfCheckReport['keyFacts']['de
     pending: '尚未尝试，保留', skipped: '已跳过，保留', stopped: '已停止，保留', limit: '超出支持范围，保留',
     fault: '执行故障，保留', counterexample: '存在改变结论的取值，保留' };
   const tasks = new Map(batch?.items.map(t => [t.varying.join(','), t]));
+  const groups = new Map(d.groups.map(group => [group.id, group]));
   for (const row of d.checks) {
-    const names = row.varying.map(v => d.groups.find(g => g.id === v)!.refs.map(ref =>
+    const names = row.varying.map(v => groups.get(v)!.refs.map(ref =>
       ref.claimId + '.args[' + ref.argIndex + ']' + pathSuffix(ref.path)).join('、')).join(' ＋ ');
     const example = row.counterexample ? '。取值 ' + JSON.stringify(row.counterexample.values)
       + ' 时结论为 ' + row.counterexample.conclusion : '';

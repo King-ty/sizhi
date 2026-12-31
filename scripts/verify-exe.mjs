@@ -448,10 +448,10 @@ async function verifySmall({ tmp, summary, binName, report }) {
     }, async (client) => {
       const tools = await client.listTools();
       const toolNames = tools.tools.map((t) => t.name).sort();
-      assertTrue(toolNames.length === 7 && toolNames.includes('legal_selfcheck') && toolNames.includes('legal_search')
-        && toolNames.includes('legal_check_gaps') && tools.tools.filter(t => t.annotations?.readOnlyHint).length === 6
+      assertTrue(toolNames.length === 8 && toolNames.includes('legal_read_report') && toolNames.includes('legal_selfcheck') && toolNames.includes('legal_search')
+        && toolNames.includes('legal_check_gaps') && tools.tools.filter(t => t.annotations?.readOnlyHint).length === 7
         && tools.tools.some(t => t.name === 'legal_request_snapshot' && t.annotations?.readOnlyHint === false),
-        'stdio MCP 应保留六个只读工具并另设快照请求');
+        'stdio MCP 应保留七个只读工具并另设快照请求');
       const pr = await client.callTool({ name: 'legal_selfcheck', arguments: { request: JSON.parse(fs.readFileSync(PASS_EX, 'utf8')) } });
       assertTrue(pr.isError !== true && parseTool(pr).overall === 'pass', 'MCP stdio legal_selfcheck pass 失败');
 

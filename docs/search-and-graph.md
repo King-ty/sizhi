@@ -134,13 +134,13 @@
 
 ## 5. 对外接口与页面入口汇总
 
-- **MCP（6 个只读工具，`cli/mcp-server.mjs`）**：原 4 个不变，新增：
+- **MCP（7 个只读工具，`cli/mcp-server.mjs`）** 包括下列两个检索与查漏入口，报告读取见[分级报告](report-reading.md)。
   - `legal_search`：`{ query, scope?, engine?, lawTitle?, exactLawTitle?, edition?, exactTotal?, includeGuidance?, limit?, offset? }`；空查询、`exactLawTitle=true` 但未给非空 `lawTitle`、未安装却请求 `sqlite-fts5` 等返回 `isError: true` 并附中文说明或安装指引（提示 `sizhi search-engine install sqlite` 或改用 `--engine scan`）。
   - `legal_check_gaps`：`{ modelIds?, bundle?, strict?, maxDepth?, limit?, perGapModelLimit? }`；返回 `CheckGapsResponse`。
 - **CLI（`cli/search-cli.mjs`）**：
   - `sizhi search <词...> | --query <词>`：`--engine`、`--scope`、`--law-title`、`--exact-law-title`、`--edition`、`--exact-total`、`--no-guidance`、`--limit`、`--offset`、`--install-dir`、`--cache-dir`、`--base-url`、`--offline`、`--json`；`--json` 时 stdout 只输出纯 JSON，退出码 `0` 正常（含 0 命中）/`2` 参数或运行错误。
   - `sizhi gaps --model <id>`（可重复）/`--bundle <论据包.json>`/`--stdin`：`--strict`、`--max-depth`、`--limit`、`--per-gap-limit` 与通用资源参数；退出码非严格正常 `0`，`--strict` 下 `strictOk=true` 退 `0`、`strictOk=false` 退 `1`，参数/运行错误退 `2`。
-- **HTTP API 与 `serve`**：`serve` 的 `/mcp` 暴露 6 个只读工具与独立的本机保存请求工具；另提供带 token 鉴权的 `GET|POST /api/search` 与 `POST /api/gaps`（缺 token 401，参数/配置错误 400，`strictOk=false` 为 HTTP 200 正常结论）。
+- **HTTP API 与 `serve`**：`serve` 的 `/mcp` 暴露 7 个只读工具与独立的本机保存请求工具；另提供带 token 鉴权的 `GET|POST /api/search` 与 `POST /api/gaps`（缺 token 401，参数/配置错误 400，`strictOk=false` 为 HTTP 200 正常结论）。
 - **网页「法条与模型库」**：顶部新增独立「全文检索」卡片（`data-testid="fulltext-search-card"`）与「关联查漏」卡片（`data-testid="graph-gaps-card"`），保留原有 `lib-search` / `lib-model-item` 按 ID/法名快筛完全不变；全文检索命中模型可一键「载入下方表单试算」。
 
 ## 6. 未来扩展位置（本期未实现）

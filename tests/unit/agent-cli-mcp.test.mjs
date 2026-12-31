@@ -79,7 +79,7 @@ test('CLI selfcheck：通过退 0（含 --text），打回退 1 且文本带 hel
   assert.equal(JSON.parse(runRes.stdout).status, 'ok');
 });
 
-test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正常返回，检索与查漏可用，schema 错标 isError', async () => {
+test('官方 MCP SDK stdio 客户端：7 个只读工具，pass/rejected 均正常返回，检索与查漏可用，schema 错标 isError', async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-mcp-test-'));
   const emptyInstallDir = path.join(tmpRoot, 'empty-sqlite');
   fs.mkdirSync(emptyInstallDir, { recursive: true });
@@ -95,7 +95,7 @@ test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正�
     await client.connect(transport);
     const tools = await client.listTools();
     const names = tools.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ['legal_check_gaps', 'legal_get_model_spec', 'legal_list_models', 'legal_request_snapshot', 'legal_run_model', 'legal_search', 'legal_selfcheck']);
+    assert.deepEqual(names, ['legal_check_gaps', 'legal_get_model_spec', 'legal_list_models', 'legal_read_report', 'legal_request_snapshot', 'legal_run_model', 'legal_search', 'legal_selfcheck']);
 
     const info = JSON.parse((await client.readResource({ uri: 'sizhi://build/info' })).contents[0].text);
     assert.equal(client.getServerVersion().version, info.applicationVersion);
@@ -116,13 +116,21 @@ test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正�
     assert.ok(!okRes.isError);
     const okRep = JSON.parse(okRes.content[0].text);
     assert.equal(okRep.overall, 'pass');
-    assert.ok(okRep.textDiagnostic.includes('验证通过'));
+    assert.equal(okRep.view, 'summary');
+    assert.equal('checks' in okRep, false);
+    const read = async args => client.callTool({ name: 'legal_read_report', arguments: args });
+    const full = JSON.parse((await read({ reportId: okRep.reportId, view: 'full' })).content[0].text);
+    assert.ok(full.textDiagnostic.includes('验证通过'));
+    assert.equal(full.reportHash, okRep.reportHash);
 
     const badRes = await client.callTool({ name: 'legal_selfcheck', arguments: { request: rejectBundle() } });
     assert.ok(!badRes.isError, 'rejected 作为正常结果返回，不标 isError');
     const badRep = JSON.parse(badRes.content[0].text);
     assert.equal(badRep.overall, 'rejected');
-    assert.ok(badRep.checks.some((c) => !c.ok && c.help));
+    assert.ok(badRep.counts.failed > 0);
+    const list = JSON.parse((await read(badRep.nextCall)).content[0].text);
+    const detail = JSON.parse((await read({ reportId: badRep.reportId, view: 'detail', itemId: list.items[0].id })).content[0].text);
+    assert.ok(!detail.value.ok && detail.value.help);
 
     const invalidRes = await client.callTool({ name: 'legal_selfcheck', arguments: { request: { conclusion: 123 } } });
     assert.equal(invalidRes.isError, true);

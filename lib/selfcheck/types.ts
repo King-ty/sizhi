@@ -18,6 +18,7 @@ export type SelfCheckCheckCode =
 
 export interface SelfCheckItem {
   code: SelfCheckCheckCode;
+  evidenceFor?: { claimId: string; modelId: string };
   origin?: 'automatic' | 'submitted' | 'required';
   modelIds?: string[];
   quoteIndex?: number;
