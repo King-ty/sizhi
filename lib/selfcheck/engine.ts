@@ -4,9 +4,8 @@ import { validateParamValues } from '../bridge/schema-validate.ts';
 import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
-import { matchNumber, type NumberMatch } from '../verify/numbers.ts';
+import { checkEvidence } from './evidence.ts';
 import { runQuoteChecks } from '../verify/quote-check.ts';
-import { normWs, findNormalizedSpan } from '../verify/text.ts';
 import type { QuoteInput } from '../verify/types.ts';
 import { formatDiagnosticText } from './diagnostic.ts';
 import { canonicalJson, sha256Hex } from './sha256.ts';
@@ -19,7 +18,6 @@ import type {
   SelfCheckRequest,
 } from './types.ts';
 
-const MIN_EXCERPT_LEN = 6;
 const TRI_VALUES = new Set(['established', 'negated', 'undetermined']);
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -169,7 +167,6 @@ function unknownValueForKind(kind: string | undefined): { can: boolean; value: J
   return { can: false, value: null };
 }
 
-const ANCHOR_HONEST_NOTE = '提示：卷宗原话核对仅确认该文字在卷宗材料中出现，不等于该事实已在法律上被证明为真。';
 const corpusHashCache = new WeakMap<object, string>();
 
 function computeCorpusContentHash(corpus: { upstreamCommit: string; files: { file: string; sha256: string }[] }): string {
@@ -368,117 +365,8 @@ export async function runSelfCheck(
     });
   }
 
-  // ④ 证据锚点核对：非 undetermined/null 参数必须有卷宗逐字摘录（去空白 ≥6 字），数值须命中摘录数字。
-  for (const c of req.claims) {
-    const spec = specs.get(c.modelId)!;
-    c.args.forEach((val, argIndex) => {
-      const pSpec = spec?.params[argIndex];
-      const pName = pSpec?.name || `参数${argIndex + 1}`;
-      const target = `论据 ${c.id} 参数#${argIndex + 1}（${pName}）`;
-      const isUnknown = val === null || val === 'undetermined';
-      if (isUnknown) {
-        checks.push({
-          code: 'evidence-anchor',
-          title: '卷宗证据锚点核对',
-          target,
-          actual: val,
-          expected: '显式未知值（undetermined / null）允许，进入消元判断',
-          ok: true,
-          reason: '该参数已显式标为未知，不强求原话证据；通过后由消元判断它是否影响结论',
-          help: '若后续消元把它判为「关键前提」，给用户回复时必须说明该前提尚待核实，不能打包票。',
-        });
-        return;
-      }
-
-      const evs = (c.evidence || []).filter((e) => e.argIndex === argIndex);
-      if (evs.length === 0) {
-        checks.push({
-          code: 'evidence-anchor',
-          title: '卷宗证据锚点核对',
-          target,
-          actual: { value: val, evidenceCount: 0 },
-          expected: '至少一条 ≥6 字卷宗逐字摘录（数值参数还须含该数值）',
-          ok: false,
-          reason: '非未知参数未附任何 evidence 证据摘录，无法核对参数值是否有卷宗依据',
-          help: `在 claims 中 id=${c.id} 的 evidence 里添加 { argIndex: ${argIndex}, materialId: "材料id", excerpt: "卷宗连续原文" }；若无原话依据，把该参数改为 undetermined（Option 参数填 null）。`,
-        });
-        return;
-      }
-
-      const mats = req.caseMaterials || [];
-      let bestPass: { excerpt: string; materialId: string; numeric?: NumberMatch } | null = null;
-      const failReasons: string[] = [];
-      const failHelps: string[] = [];
-
-      for (const ev of evs) {
-        const ne = normWs(ev.excerpt);
-        if (ne.length < MIN_EXCERPT_LEN) {
-          failReasons.push(`摘录「${ev.excerpt}」去空白后仅 ${ne.length} 字（不足 ${MIN_EXCERPT_LEN} 字）`);
-          failHelps.push('摘录卷宗中连续完整的一句原话（去空白后至少 6 字）。');
-          continue;
-        }
-        const candidates = ev.materialId ? mats.filter((m) => m.id === ev.materialId) : mats;
-        if (ev.materialId && candidates.length === 0) {
-          failReasons.push(`caseMaterials 中不存在 materialId=${ev.materialId}`);
-          failHelps.push(`在 caseMaterials 中补充 id=${ev.materialId} 的材料，或修改 evidence.materialId。`);
-          continue;
-        }
-        if (candidates.length === 0) {
-          failReasons.push('未提供卷宗材料 caseMaterials，无从核对摘录');
-          failHelps.push('在请求 caseMaterials 中附上卷宗原文文本（[{ id, text }]）。');
-          continue;
-        }
-        const hit = candidates.find((m) => normWs(m.text).includes(ne));
-        if (!hit) {
-          failReasons.push(`摘录「${ev.excerpt.slice(0, 40)}」未在${ev.materialId ? `材料 ${ev.materialId}` : '卷宗原文'}中逐字找到`);
-          failHelps.push('excerpt 必须是卷宗原文连续片段（不可凭记忆改写）；确实没有原话依据时请把参数标为 undetermined / null。');
-          continue;
-        }
-        const span = findNormalizedSpan(hit.text, ne)!;
-        const result = typeof val === 'number'
-          ? matchNumber(hit.text, val, pSpec?.unit ?? (pSpec?.kind === 'fin' ? 'none' : undefined), span.start, span.end)
-          : undefined;
-        if (result && !result.ok) {
-          failReasons.push(result.reason);
-          failHelps.push(`请摘录完整数值与单位，按模型单位精确填写 ${val}。不确定时请标为未知。`);
-          continue;
-        }
-        bestPass = { excerpt: ev.excerpt, materialId: hit.id, ...(result ? { numeric: result.match } : {}) };
-        break;
-      }
-
-      if (bestPass) {
-        checks.push({
-          code: 'evidence-anchor',
-          title: '卷宗证据锚点核对',
-          target,
-          actual: { ...bestPass, value: val },
-          expected: '卷宗逐字命中且数值匹配',
-          ok: true,
-          reason: `证据原话在卷宗材料 ${bestPass.materialId} 中逐字命中${bestPass.numeric ? `，${bestPass.numeric.conversion}（原文位置 ${bestPass.numeric.start}–${bestPass.numeric.end}）` : ''}`,
-          help: '该项已通过，无需修改。',
-        });
-      } else {
-        checks.push({
-          code: 'evidence-anchor',
-          title: '卷宗证据锚点核对',
-          target,
-          actual: { value: val, excerpts: evs.map((e) => e.excerpt) },
-          expected: '至少一条证据摘录满足：去空白≥6字 + 卷宗逐字命中 + 数值匹配',
-          ok: false,
-          reason: failReasons.join('；') || '证据摘录未通过核对',
-          help: failHelps[0] || '请补充真实卷宗原话，或将参数标为 undetermined / null。',
-        });
-      }
-    });
-  }
-
-  for (let i = 0; i < checks.length; i += 1) {
-    const c = checks[i];
-    if (c.code === 'evidence-anchor' && !c.help.includes(ANCHOR_HONEST_NOTE)) {
-      checks[i] = { ...c, help: `${c.help} ${ANCHOR_HONEST_NOTE}` };
-    }
-  }
+  // ④ Keep verified spans separate from untrusted input, including extra or out-of-range excerpts.
+  const verified = checkEvidence(req, specs, checks);
 
   const failedCount = checks.filter((c) => !c.ok).length;
   const passedCount = checks.length - failedCount;
@@ -511,7 +399,8 @@ export async function runSelfCheck(
         });
 
         const unchanged = variantC === computedConclusion;
-        const ev = (c.evidence || []).find((e) => e.argIndex === argIndex);
+        const evidence = verified.get(c.id)![argIndex];
+        const [ev] = evidence;
         const base = {
           claimId: c.id,
           modelId: c.modelId,
@@ -521,6 +410,7 @@ export async function runSelfCheck(
           paramName: pSpec?.name || `参数${argIndex + 1}`,
           value: origVal,
           unknownValue: unk.value,
+          evidence,
           excerpt: ev?.excerpt || '',
           ...(ev?.materialId ? { materialId: ev.materialId } : {}),
         };

@@ -1,3 +1,4 @@
+import type { NumberMatch } from '../verify/numbers.ts';
 import type { JsonValue, ModelBridge } from '../bridge/types.ts';
 import type { LogicEvalFn } from '../bridge/logic-eval.ts';
 import type { CorpusBundle, QuoteInput } from '../verify/types.ts';
@@ -22,6 +23,17 @@ export interface SelfCheckItem {
   help: string;
 }
 
+export type VerifiedEvidence = {
+  evidenceIndex: number;
+  argIndex: number;
+  materialId: string;
+  /** UTF-16 half-open range in the named original material. */
+  start: number;
+  end: number;
+  excerpt: string;
+  numeric?: NumberMatch;
+};
+
 export interface KeyFactItem {
   claimId: string;
   modelId: string;
@@ -33,6 +45,7 @@ export interface KeyFactItem {
   unknownValue: JsonValue;
   variantConclusion?: string | null;
   label: '无需核对' | '关键前提';
+  evidence: VerifiedEvidence[];
   reason: string;
   excerpt: string;
   materialId?: string;
