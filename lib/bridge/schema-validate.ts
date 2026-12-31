@@ -45,7 +45,14 @@ export function validateDslFormulaJson(v: unknown, numArgs: number, bound: strin
     case 'sub':
     case 'mul':
     case 'div': {
-      if (!Array.isArray(node.args) || node.args.length === 0) return err(path, `${node.op} 需要非空 args 数组`);
+      if (!Array.isArray(node.args)) return err(path + '.args', `${node.op} 需要 args 数组`);
+      if (node.op === 'sub' || node.op === 'div') {
+        if (node.args.length !== 2) return err(path + '.args', `${node.op} 需要恰好两个操作数，实际收到 ${node.args.length} 个`);
+        const divisor = node.args[1] as Record<string, unknown> | null;
+        if (node.op === 'div' && divisor?.op === 'lit' && divisor.value === 0) return err(path + '.args[1]', '除数为零，请提供非零除数');
+      } else if (node.op === 'mul' || node.op === 'add') {
+        if (node.args.length < 2) return err(path + '.args', `${node.op} 需要至少两个操作数，实际收到 ${node.args.length} 个`);
+      } else if (node.args.length === 0) return err(path, `${node.op} 需要非空 args 数组`);
       for (let i = 0; i < node.args.length; i += 1) {
         const e = validateDslFormulaJson(node.args[i], numArgs, bound, `${path}.args[${i}]`, depth + 1, budget);
         if (e) return e;

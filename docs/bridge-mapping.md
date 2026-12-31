@@ -202,7 +202,10 @@
 | `implies` | `a`、`b` | K3 语义 `¬a ∨ b`（`triOr (triNot a) b`），返回三值字符串 |
 | `cmp` | `cmpOp`、`args`（长度 2 数组） | `cmpOp` 为 `==`/`!=` 时按 JSON 结构递归比较两值是否相等；`<`/`<=`/`>`/`>=` 用 `parseInt` 取整数比较。结果均返回三值 `"established"` 或 `"negated"` |
 | `if` | `cond`、`then`、`else` | `cond` 为 `established`（或 `true`）求 `then`；为 `negated`（或 `false`）求 `else`；为 `undetermined` 时分别求两支，若两值按结构相等则返回该值，否则返回 `"undetermined"`（K3 条件语义） |
-| `add`/`sub`/`mul`/`div` | `args`（取前两个操作数） | 各操作数经 `parseInt` 转 `Int` 做整数加减乘除，返回 `Val.num`（`div` 用 Lean `Int` 除法，除零不抛异常返回 0，由后续 `parseRet` 决定类型是否接受） |
+| `add`、`mul` | `args` 至少两项 | 按顺序累加或累乘全部整数。示例 `add(1000, 2000, 3000)` 得到 6000。 |
+| `sub`、`div` | `args` 恰好两项 | 整数减法或 Lean 整数除法。除数为零或不能保证非零时拒绝该公式，合法的零结果保留。 |
+
+重放历史多项公式前请核对全部操作数。旧版只使用前两项，省略的后续项现在也会参与计算。减法或除法需要多步时请显式嵌套。
 
 ---
 

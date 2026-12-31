@@ -106,6 +106,35 @@ export async function checkDslParity() {
       assert.equal(valid.status, 'ok', valid.message);
       assert.equal(valid.result, expected);
     }
+    const refund = 'CnLaw.Semantics.PropertyPrepayment.refundRunBinding';
+    const ctx = { ended: true, ownerClaim: true, terminationDay: 10 };
+    const segment = { startDay: 10, endDay: 20, advanceFen: 6000, provided: false, bar949: false, eligible950: false };
+    /** @param {string} op @param {...JsonValue} terms */
+    const calc = (op, ...terms) => ({ op, args: terms.map(t => typeof t === 'number' ? lit(t) : t) });
+    /** @type {[JsonValue, number][]} */
+    const arithmetic = [
+      [calc('add', 1000, 2000, 3000), 6000], [calc('add', 1000, 2000, 100), 3100],
+      [calc('add', calc('add', 1000, 2000), 3000), 6000], [calc('mul', 10, 20, 30), 6000],
+      [calc('mul', calc('mul', 10, 20), 30), 6000], [calc('div', 6000, 3), 2000],
+      [calc('sub', 100, 100), 0], [calc('div', 0, 10), 0], [calc('mul', 2, 3, 0), 0],
+      [calc('add', 100, 200, { op: 'field', arg: { op: 'arg', index: 1 }, field: 'startDay' }), 310],
+    ];
+    for (const [expr, expected] of arithmetic) {
+      const run = await deps.bridge.run(refund, [ctx, segment, expr]);
+      assert.equal(run.status, 'ok', run.message);
+      assert.equal(run.result, expected, JSON.stringify(expr));
+    }
+    for (const expr of [
+      calc('add', 100, 200, { op: 'field', arg: { op: 'arg', index: 1 }, field: 'advanceFen' }),
+      calc('div', 6000, { op: 'field', arg: { op: 'arg', index: 1 }, field: 'startDay' }),
+      calc('div', 6000, 0), calc('div', 6000, calc('sub', 100, 100)), calc('sub', 6000, 2000, 1000),
+      calc('div', 6000, 2, 3), calc('add'), calc('add', 1), calc('mul', 2), calc('sub', 2), calc('div', 2),
+    ]) {
+      const run = await deps.bridge.run(refund, [ctx, segment, expr]);
+      assert.equal(run.inputError, 'formula', JSON.stringify(expr));
+      assert.match(run.message || '', /\$\[2\]\.args/);
+      assert.equal(run.result, undefined);
+    }
     for (const order of ['012', '021', '102', '120', '201', '210']) {
       const day = Object.fromEntries([...order].map(i => Object.entries(date)[Number(i)]));
       const cond = cmp({ op: 'arg', index: 0 }, lit(day));

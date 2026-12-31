@@ -325,6 +325,7 @@ inductive DslTerm (σ α : Type) where
   | status (get : DslTruth σ)
   | source (get : σ → Val) (fields : List (String × DslTerm σ α)) (direct : Option (σ → α))
   | choose (cond : DslTruth σ) (yes no : DslTerm σ α)
+  | positive (get : σ → Nat)
 
 structure DslTarget (α : Type) where
   label : String
@@ -347,7 +348,7 @@ variable {σ α : Type}
 private partial def DslTerm.raw (t : DslTerm σ α) : σ → Val :=
   match t with
   | .literal v => fun _ => v
-  | .natural f => fun x => serNat (f x)
+  | .natural f | .positive f => fun x => serNat (f x)
   | .integer f => fun x => serInt (f x)
   | .flag f => fun x => .bool (f x)
   | .status c => fun x => serTri (c.run x)
@@ -363,7 +364,7 @@ private partial def DslTerm.raw (t : DslTerm σ α) : σ → Val :=
 private def DslTerm.kind (t : DslTerm σ α) : String :=
   match t with
   | .literal v => (RuleSandbox.BJson.toStr v).take 128 |>.toString
-  | .natural _ => "Nat"
+  | .natural _ | .positive _ => "Nat"
   | .integer _ => "Int"
   | .flag _ => "Bool"
   | .status _ => "FactStatus"
@@ -397,17 +398,19 @@ structure DslNumber (σ : Type) where
   run : σ → Int
   nonnegative : Bool
   fixed : Option Int
+  positive : Bool
 
 private partial def DslTerm.number (t : DslTerm σ α) (path : String) : Except String (DslNumber σ) := do
   match t with
-  | .literal (.num n) => return ⟨fun _ => n, decide (n ≥ 0), some n⟩
-  | .integer f => return ⟨f, false, none⟩
-  | .natural f => return ⟨fun x => Int.ofNat (f x), true, none⟩
+  | .literal (.num n) => return ⟨fun _ => n, decide (n ≥ 0), some n, decide (n > 0)⟩
+  | .integer f => return ⟨f, false, none, false⟩
+  | .natural f => return ⟨fun x => Int.ofNat (f x), true, none, false⟩
+  | .positive f => return ⟨fun x => Int.ofNat (f x), true, none, true⟩
   | .choose c a b =>
     let y ← a.number (path ++ ".then")
     let n ← b.number (path ++ ".else")
     if c.canUnknown then throw (dslError path "未确定条件的两个分支不能保证返回整数")
-    return ⟨selectBranch c y.run n.run, y.nonnegative && n.nonnegative, none⟩
+    return ⟨selectBranch c y.run n.run, y.nonnegative && n.nonnegative, none, y.positive && n.positive⟩
   | _ => throw (dslError path ("期望整数，实际为 " ++ t.kind))
 
 private partial def DslTerm.project (t : DslTerm σ α) (name path : String) : Except String (DslTerm σ α) := do
@@ -430,7 +433,7 @@ private partial def DslTerm.finish (t : DslTerm σ α) (target : DslTarget α) (
     match target.parse v with
     | .ok a => return fun _ => a
     | .error msg => throw (dslError (path ++ ".value") (mismatch ++ "。" ++ msg))
-  | .natural f =>
+  | .natural f | .positive f =>
     if let some k := target.natural then return fun x => k (f x)
     if let some k := target.integer then return fun x => k (Int.ofNat (f x))
   | .integer f =>
@@ -484,17 +487,32 @@ private def compileComparison (op path : String) (a b : DslTerm σ α) : Except 
   return .status ⟨fun s => yesNo (cmp (x.run s) (y.run s)), false⟩
 
 private def compileArithmetic (op path : String) (terms : List (DslTerm σ α)) : Except String (DslTerm σ α) := do
-  let nums ← (terms.zipIdx).mapM fun (v, i) => v.number (path ++ ".args[" ++ toString i ++ "]")
-  let a :: b :: _ := nums | throw (dslError path (op ++ " 至少需要两个操作数"))
-  let f : Int → Int → Int ← match op with
+  let count := terms.length
+  let variadic := op == "add" || op == "mul"
+  if count < 2 || (!variadic && count != 2) then
+    let needs := if variadic then "至少" else "恰好"
+    throw (dslError (path ++ ".args") (op ++ " 需要" ++ needs ++ "两个操作数，实际收到 " ++ toString count ++ " 个"))
+  let nums ← terms.zipIdx.mapM fun (v, i) => v.number (path ++ ".args[" ++ toString i ++ "]")
+  let a :: b :: _ := nums | throw (dslError path "缺少操作数")
+  if op == "div" then
+    if b.fixed == some 0 then throw (dslError (path ++ ".args[1]") "除数为零，请提供非零除数")
+    if b.fixed.isNone && !b.positive then
+      throw (dslError (path ++ ".args[1]") "无法保证除数非零，请明确给出非零除数")
+  let combine : Int → Int → Int ← match op with
     | "add" => pure (· + ·)
-    | "sub" => pure (· - ·)
     | "mul" => pure (· * ·)
+    | "sub" => pure (· - ·)
     | "div" => pure (· / ·)
     | _ => throw (dslError path ("不支持的算术运算 " ++ op))
-  if let (some x, some y) := (a.fixed, b.fixed) then return .literal (.num (f x y))
-  let run := fun s => f (a.run s) (b.run s)
-  if op != "sub" && a.nonnegative && b.nonnegative then return .natural (fun s => (run s).toNat)
+  if let some values := nums.mapM (·.fixed) then
+    let x :: xs := values | throw (dslError path "缺少操作数")
+    return .literal (.num (xs.foldl combine x))
+  let run := fun s => nums.tail.foldl (fun total item => combine total (item.run s)) (a.run s)
+  if op != "sub" && nums.all (·.nonnegative) then
+    let n := fun s => (run s).toNat
+    if (op == "add" && nums.any (·.positive)) || (op == "mul" && nums.all (·.positive)) then
+      return .positive n
+    return .natural n
   return .integer run
 
 private abbrev DslEnv (σ α : Type) := List (String × DslTerm σ α × Nat)
@@ -560,7 +578,7 @@ private partial def compileTerm (node : Val) (args : Array (DslTerm σ α)) (env
     return .choose c a b
   | "and" | "or" | "add" | "mul" | "sub" | "div" | "cmp" =>
     let nodes ← atPath (path ++ ".args") (RuleSandbox.BJson.asArr (← field "args"))
-    if nodes.isEmpty then throw (dslError (path ++ ".args") (op ++ " 需要非空数组"))
+    if nodes.isEmpty && (op == "and" || op == "or") then throw (dslError (path ++ ".args") (op ++ " 需要非空数组"))
     let mut terms := #[]
     for v in nodes do
       let key := path ++ ".args[" ++ toString terms.size ++ "]"
