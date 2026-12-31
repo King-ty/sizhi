@@ -33,6 +33,7 @@ run(process.execPath, ['--experimental-strip-types', 'scripts/prepare-vendor.mjs
 run(process.execPath, ['--experimental-strip-types', 'scripts/build-status.mjs', '--check']);
 run(process.execPath, ['scripts/check-source-privacy.mjs', '--history']);
 run('npm', ['run', 'check']);
+run('npm', ['run', 'audit:quantities']);
 run(path.join(BIN, 'oxlint'), ['--deny-warnings']);
 // Memory-intensive WASM and password tests may be run on a shared machine.
 const concurrency = process.env.SIZHI_TEST_CONCURRENCY;

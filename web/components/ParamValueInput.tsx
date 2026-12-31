@@ -23,6 +23,7 @@ const TRI_OPTIONS: { value: string; label: string }[] = [
 ];
 
 function unitSuffix(spec: ParamFieldSpec): string {
+  if (spec.unitStatus) return '（单位待核定）';
   const u = spec.unit && spec.unit !== 'none' ? unitToZh(spec.unit as UnitTag) : '';
   return u ? `（单位：${u}）` : '';
 }
@@ -368,6 +369,7 @@ function DraftEditor(props: Props) {
               inputMode="numeric"
               data-testid={baseTestId}
               value={curStr}
+              title={spec.unitSource?.condition || spec.unitSource?.basis}
               placeholder={`输入整数${spec.leanType === 'Int' ? '' : '（非负）'}${unitSuffix(spec)}`}
               disabled={disabled}
               onChange={(e) => {
@@ -379,6 +381,7 @@ function DraftEditor(props: Props) {
             />
           )}
           <span className="muted small">{unitSuffix(spec)}</span>
+          {spec.unitSource?.condition && <span className="muted small">{spec.unitSource.condition}</span>}
           {toggleBtn}
         </div>
       );
@@ -626,7 +629,7 @@ function DraftEditor(props: Props) {
             <div key={k} className="pvi-subfield">
               <div className="small mono">键 {k}</div>
               <DraftEditor trial={props.trial}
-                spec={retSpec}
+                spec={spec.returnsByKey?.[k] ?? retSpec}
                 value={Object.hasOwn(obj, k) ? obj[k] : initial(retSpec)}
                 onChange={(next) => {
                   const nextObj: Record<string, DraftValue> = Object.create(null);

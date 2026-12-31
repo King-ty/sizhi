@@ -1,3 +1,4 @@
+import { unitLabels } from '../ir/units.ts';
 import type { UnitTag } from '../ir/types.ts';
 
 const glyphs: Record<string, string> = {
@@ -86,7 +87,7 @@ function parseDecimal(token: string): Fraction | null {
   return { numerator: sign * factor * (integer * denominator + BigInt(decimal || '0')), denominator };
 }
 
-const labels = { none: '无量纲', yuan: '元', fen: '分', day: '日', workday: '工作日', month: '月', year: '年', hour: '小时' };
+const labels = { ...unitLabels, none: '无量纲', day: '日', workday: '工作日', month: '月' };
 type Unit = UnitTag | 'unknown';
 type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null };
 export type NumberMatch = {
@@ -94,10 +95,106 @@ export type NumberMatch = {
   value: number; conversion: string;
 };
 const unitMap: Record<string, Unit> = {
-  元: 'yuan', 分: 'fen', 分钱: 'fen', 工作日: 'workday', 计期工作日: 'workday', 月: 'month',
-  天: 'day', 日: 'day', 自然日: 'day', 小时: 'hour',
+  元: 'yuan', 分: 'fen', 百分之一分: 'centiFen', 分钱: 'fen', 工作日: 'workday', 计期工作日: 'workday', 月: 'month',
+  天: 'day', 日: 'day', 自然日: 'day', 小时: 'hour', 年: 'year', 分钟: 'minute', 秒: 'second',
+  人: 'person', 名: 'person', 家: 'organization', 个: 'count', 次: 'occurrence', 件: 'item',
+  份: 'copy', 页: 'page', 项: 'project', 票: 'vote', 席: 'seat', 股: 'share', 岁: 'age', 周岁: 'age',
+  届: 'termCount', 表决单位: 'votingUnit', 统一计价单位: 'priceUnit', 计价单位: 'priceUnit', 计分单位: 'scoreUnit', 基点: 'basisPoint', 百分比: 'percent', 千分比: 'permille', '%': 'percent', '％': 'percent', '‰': 'permille', 倍: 'multiple',
+  户: 'household', 代: 'generation', 交易日: 'tradingDay', 份基金份额: 'fundUnit', 发行单位: 'issuanceUnit',
+  交易量或金额单位: 'tradeUnit', 出资或股份单位: 'holdingUnit', 采伐限额单位: 'quotaUnit', '°': 'degree', 度: 'degree',
+  网目刻度: 'meshUnit', 统一时长单位: 'periodUnit',
+  统一能耗刻度: 'energyUnit', 计息期间单位: 'interestPeriodUnit',
+  公斤: 'kilogram', 千克: 'kilogram', 吨: 'tonne', 米: 'metre', 平方米: 'squareMetre', 时: 'clockHour',
+  '月份序号': 'monthIndex',
+  '年利率刻度': 'annualRateUnit',
+  '利息分子单位': 'interestNumerator',
+  '印刷业务量单位': 'businessVolume',
+  '同口径日序': 'calendarOrWorkdayIndex',
+  '同口径天数': 'calendarOrWorkday',
+  '受检指标单位': 'inspectionMetric',
+  '驾驶记分': 'drivingPoint',
+  '条文编号': 'articleNumber',
+  '毫米分子': 'heightNumerator',
+  '分母减一': 'denominatorPred',
+  '速度刻度': 'speedUnit',
+  '浓度刻度': 'concentrationUnit',
+  '浓度合计刻度': 'concentrationSum',
+  '总吨': 'grossTonnage',
+  '特别提款权': 'sdr',
+  '关税税率刻度': 'tariffRateUnit',
+  '区间计量单位': 'bandUnit',
+  '个国家': 'country',
+  '当日秒数': 'secondOfDay',
+  '毫米': 'millimetre',
+  '比活度刻度': 'specificActivity',
+  '放射性活度刻度': 'radioactivity',
+  '面积单位': 'areaUnit',
+  '每平方米分': 'fenPerSquareMetre',
+  '人均亩数分子': 'muPerPersonNumerator',
+  '平方米分子': 'squareMetreNumerator',
+  '烟草数量单位': 'tobaccoUnit',
+  '每日分': 'dailyFen',
+  分贝: 'unknown', 分数: 'unknown', 角: 'jiao', 美元: 'unknown', 港元: 'unknown',
+  欧元: 'unknown', 人民币: 'unknown', 成: 'unknown',
+  '工日': 'laborDay',
+  '名投资者': 'investor',
+  '食品数量单位': 'foodUnit',
+  '种语言文字': 'languageType',
+  '五分之一分': 'fifthFen',
+  '吨标准煤分子': 'standardCoalNumerator',
+  '蓄积量单位': 'volumeUnit',
+  '公顷分子': 'hectareNumerator',
+  '评审价百分之一单位': 'adjustedPrice100',
+  '净吨': 'netTonnage',
+  '摄氏度': 'celsius', '℃': 'celsius', '°C': 'celsius',
+  '十分之一摄氏度': 'deciCelsius',
+  '架': 'aircraft',
+  '克': 'gram',
+  '厘米': 'centimetre',
+  '储量单位': 'reserveUnit',
+  '毫克每立方米': 'milligramsPerCubicMetre',
+  '每小时分': 'hourlyFen',
+  '厘米分子': 'centimetreNumerator',
+  '米制分子': 'metreNumerator',
+  '用水量单位': 'waterUnit',
+  '评审价万分之一单位': 'adjustedPrice10000',
+  '质量单位': 'massUnit',
+  '运量单位': 'shipmentUnit',
+  '年内日序': 'dayOfYear',
+  '长度单位': 'lengthUnit',
+  '年数分子': 'yearNumerator',
+  '毫升分子': 'millilitreNumerator',
+  '化学品数量单位': 'chemicalQuantity',
+  '文物件套': 'relicUnit',
+  '个委员会': 'committee',
+  '剂量单位': 'doseUnit',
+  '奖励基数单位': 'rewardBasis',
+  '收益权份额': 'incomeShare',
+  '立方米分子': 'cubicMetreNumerator',
+  '超限差值单位': 'vehicleDelta',
+  '放射性指标单位': 'radiationMetric',
+  '毫升': 'millilitre',
+  '同一权重单位': 'weightUnit',
+  '载畜量单位': 'stockingUnit',
+  '质量标准限值单位': 'standardLimit',
+  '个岗位': 'staffPost',
+  '个运行时刻': 'slot',
+  '处工资来源': 'wageSource',
+  '所法院': 'court',
+  '个省份': 'province',
+  '个百分之一平方米': 'centiSquareMetre',
+  '个区域': 'region',
+  '个民族': 'ethnicity',
+  '个账户': 'accountCount',
+  '个审级': 'instanceCount',
+  '事件序号差': 'eventGap',
 };
-const unitPattern = /^(?:个)?(计期工作日|工作日|自然日|小时|分钟|分钱|分贝|分数|天|日|月|元|分|角|年|时|%|％|岁|美元|港元|欧元|人民币|公斤|千克|米|倍|成)/;
+
+// Longer suffixes must win before their prefixes, e.g. 毫米分子 before 毫米.
+// This vocabulary describes quoted text only. Model units come from the registry.
+const suffixes = Object.keys(unitMap).sort((a, b) => b.length - a.length)
+  .map(key => key === '代' ? '代(?!表|码|理|替|付)' : key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+const unitPattern = new RegExp('^(?:个)?(' + suffixes.join('|') + ')');
 
 // Consume a whole numeric run before validating it. Invalid grouping cannot yield a valid suffix.
 function* tokens(text: string): Generator<Token> {
@@ -108,14 +205,39 @@ function* tokens(text: string): Generator<Token> {
     let numericEnd = pattern.lastIndex;
     const tailScale = /^\s+(万亿|[亿万千百])(?=\s*(?:元|分|个|工作日|天|日|小时|月))/.exec(source.slice(numericEnd));
     if (tailScale) numericEnd += tailScale[0].length;
+    // The first glyph of these units is also a numeral. Keep the whole
+    // suffix, including 千 in 千克 and 十 in 十分之一摄氏度.
+    if (numericEnd > start + 1 && /^(?:百分之一分|五分之一分|十分之一摄氏度|百分比|千分比|千克)/.test(source.slice(numericEnd - 1))) numericEnd--;
     const after = source.slice(numericEnd).match(/^\s*/)?.[0].length ?? 0;
     const unitStart = numericEnd + after;
     const u = unitPattern.exec(source.slice(unitStart));
-    const prefix = source.slice(Math.max(0, start - 8), start).trimEnd();
+    const prefix = source.slice(Math.max(0, start - 14), start).trimEnd();
     const moneyPrefix = /(?:人民币|[¥￥])$/.test(prefix);
     let end = u ? unitStart + u[0].length : numericEnd;
     let unit: Unit = u ? unitMap[u[1]] ?? 'unknown' : moneyPrefix ? 'yuan' : 'none';
     let value = parseDecimal(source.slice(start, numericEnd).replace(/\s/g, ''));
+    // Distinguish date components from durations in quoted text. Only a
+    // calendar expression can supply a calendar field, even when values match.
+    if (unit === 'degree' && (!/(?:角度|坡度|倾角)(?:为|是|达|超过|不低于)?$/.test(prefix) ||
+        /^\s*(?:[cCfFＣＦｃｆ]|摄氏|华氏)/.test(source.slice(end)))) unit = 'unknown';
+    if (unit === 'minute' && /(?:当日第|距零点|零点后)$/.test(prefix)) unit = 'minuteOfDay';
+    if (unit === 'year' && /^\d{4}年/.test(source.slice(start))) unit = 'calendarYear';
+    if (unit === 'month' && !u?.[0].startsWith('个') && (prefix.endsWith('年') || /^\d+日/.test(source.slice(end)))) unit = 'calendarMonth';
+    if (unit === 'day' && u?.[1] === '日' && prefix.endsWith('月')) unit = 'calendarDay';
+    if (u?.[1] === '分' && prefix.endsWith('时')) unit = 'clockMinute';
+    if (unit === 'none' && /年折算日数减一(?:为|是)?$/.test(prefix)) unit = 'yearDaysMinusOne';
+    if (unit === 'none' && /年折算单位数减一(?:为|是)?$/.test(prefix)) unit = 'yearScaleMinusOne';
+    if (unit === 'none' && /级次(?:为|是)?$/.test(prefix)) unit = 'rank';
+    if (unit === 'none' && /每分单位数(?:为|是)?$/.test(prefix)) unit = 'pointsScale';
+    if (unit === 'none' && /(?:编号|标识号)(?:为|是)?$/.test(prefix)) unit = 'identifier';
+    if (unit === 'none' && /(?:状态码|审查代码)(?:为|是)?$/.test(prefix)) unit = 'statusCode';
+    if (unit === 'none' && /时刻序号(?:为|是)?$/.test(prefix)) unit = 'instant';
+    if (unit === 'none' && /工作日序号(?:为|是)?$/.test(prefix)) unit = 'workdayIndex';
+    if (unit === 'none' && /日期编码(?:为|是)?$/.test(prefix) && /^\d{8}$/.test(m[0])) unit = 'ymdKey';
+    if (unit === 'none' && /分子(?:为|是)?$/.test(prefix)) unit = 'numerator';
+    if (unit === 'none' && /分母(?:为|是)?$/.test(prefix)) unit = 'denominator';
+    if (unit === 'none' && /(?<!日期)序号(?:为|是)?$/.test(prefix)) unit = 'ordinal';
+    if (unit === 'none' && /日期序号(?:为|是)?$/.test(prefix)) unit = 'dayIndex';
     if (unit === 'fen' && u?.[1] === '分' && !moneyPrefix && !source.startsWith('人民币', end)) unit = 'unknown';
     if (/[0-9][.,]?$/.test(prefix)) value = null;
     if (/^(?:[.,]\s*|\s+|\s+[.,]\s*)\d/.test(source.slice(numericEnd))) value = null;
@@ -124,6 +246,18 @@ function* tokens(text: string): Generator<Token> {
     if (/^[.,点]/.test(source.slice(numericEnd)) && /^[.,点]+\s*(?:元|分|日|天|万|亿|工作日)/.test(source.slice(numericEnd))) value = null;
     if (/^(?:余|多|左右|上下|约|几|数|来)/.test(source.slice(numericEnd)) || /(?:约|大约|约为|近)$/.test(prefix)) value = null;
     if (unit === 'none' && (prefix.endsWith('第') || /^(?:个|份|页|条|号|项|次|章|款|人|件|笔|名|吨|公里|公顷|平方米|英镑|欧元|美元|港币|块|点|秒)/.test(source.slice(numericEnd)))) unit = 'unknown';
+    if (unit === 'person' && /^(?:次|日|年|工|民币)/.test(source.slice(end))) unit = 'unknown';
+    if (prefix.endsWith('第') && ['person', 'organization', 'count', 'item', 'project', 'occurrence', 'page'].includes(unit)) unit = 'unknown';
+    if (unit === 'jiao' && /^[0-9零一二三四五六七八九]+分/.test(source.slice(end))) {
+      // A composite amount is one token. Never accept its trailing component alone.
+      const part = /^([0-9零一二三四五六七八九]+)分/.exec(source.slice(end))!;
+      const digit = part[1].length === 1 ? chineseToInt(part[1]) : null;
+      if (value?.denominator === 1n && digit !== null) {
+        const sign = /^[-负]/.test(m[0]) ? -1n : 1n;
+        value = { numerator: value.numerator * 10n + sign * BigInt(digit), denominator: 10n };
+      } else value = null;
+      end += part[0].length;
+    }
     if (unit === 'yuan') {
       const cents = /^([0-9零一二三四五六七八九]角)?(零?[0-9零一二三四五六七八九]分)?/.exec(source.slice(end));
       if (cents?.[0]) {
@@ -143,14 +277,28 @@ function* tokens(text: string): Generator<Token> {
   }
 }
 
+// Exact ratios within a dimension. A calendar day, month or year has
+// no fixed number of elapsed hours. Tonnage and volume are not mass.
+const scales: Partial<Record<UnitTag, [string, bigint]>> = {
+  tenThousandYuan: ['money', 100000000n], yuan: ['money', 10000n], jiao: ['money', 1000n],
+  fifthFen: ['money', 20n], fen: ['money', 100n], centiFen: ['money', 1n],
+  celsius: ['temperature', 10n], deciCelsius: ['temperature', 1n],
+  gram: ['mass', 1n], kilogram: ['mass', 1000n], tonne: ['mass', 1000000n],
+  millimetre: ['length', 1n], centimetre: ['length', 10n], metre: ['length', 1000n],
+  squareMetre: ['area', 100n], centiSquareMetre: ['area', 1n],
+  second: ['time', 1n], minute: ['time', 60n], hour: ['time', 3600n],
+};
+
 function convert(token: Token, target?: UnitTag): number | string {
   if (!token.value) return '数字格式、分组或精度不明确';
   const source = token.unit;
   if (!target || source === 'unknown') return '单位不明确';
   let { numerator, denominator } = token.value;
-  if (source === 'yuan' && target === 'fen') numerator *= 100n;
-  else if (source === 'fen' && target === 'yuan') denominator *= 100n;
-  else if (source !== target) return `单位不符（${labels[source]}与${labels[target]}）`;
+  const from = scales[source], to = scales[target];
+  if (from && to && from[0] === to[0]) {
+    numerator *= from[1];
+    denominator *= to[1];
+  } else if (source !== target) return `单位不符（${labels[source]}与${labels[target]}）`;
   if (numerator % denominator !== 0n) return '换算结果不能精确表示成模型所需整数';
   const result = Number(numerator / denominator);
   return Number.isSafeInteger(result) ? result : '换算结果超出安全整数精度';

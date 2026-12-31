@@ -98,6 +98,8 @@ function validateInput(p: ParamFieldSpec, b: MappingBinding, rule: DraftRule): s
   if (!v) return '请绑定已有的草案变量';
   if (p.kind === 'tri') return v.type === 'tri' && (b.factor ?? 1) === 1 ? null : '三值参数只能映射三值变量';
   if (v.type !== 'int' || !['int', 'option-int'].includes(p.kind)) return '变量与参数类型不匹配';
+  if (p.unitSource?.selection) return '该参数的单位依赖其他输入，请按所选分支填写固定值。';
+  if (p.unitStatus) return '该模型参数的计量单位尚未核定，不能自动映射变量。';
   const from = v.unit ?? 'none', to = p.unit ?? 'none';
   const factor = b.factor ?? 1;
   if (!Number.isFinite(factor) || factor <= 0) return '换算系数必须为正数';

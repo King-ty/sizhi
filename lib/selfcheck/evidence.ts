@@ -1,3 +1,4 @@
+import { resolvedUnit } from '../bridge/quantity.ts';
 import type { JsonValue, ModelSpec, ParamSpec } from '../bridge/types.ts';
 import { matchNumber } from '../verify/numbers.ts';
 import { findNormalizedSpan, normWs } from '../verify/text.ts';
@@ -9,7 +10,7 @@ type Material = SelfCheckRequest['caseMaterials'][number];
 type Verification = { ok: true; hit: VerifiedEvidence } | { ok: false; reason: string; help: string };
 
 function verifyExcerpt(
-  ev: ClaimEvidenceInput, evidenceIndex: number, value: JsonValue, param: ParamSpec, candidates: Material[],
+  ev: ClaimEvidenceInput, evidenceIndex: number, value: JsonValue, param: ParamSpec, candidates: Material[], args: JsonValue[],
 ): Verification {
   const needle = normWs(ev.excerpt);
   if (Array.from(needle).length < MIN_LENGTH) return {
@@ -21,7 +22,7 @@ function verifyExcerpt(
     const range = findNormalizedSpan(material.text, needle);
     if (!range) continue;
     const result = typeof value === 'number'
-      ? matchNumber(material.text, value, param.unit ?? (param.kind === 'fin' ? 'none' : undefined), range.start, range.end)
+      ? matchNumber(material.text, value, resolvedUnit(param, args), range.start, range.end)
       : undefined;
     if (result && !result.ok) {
       mismatch ??= result.reason;
@@ -93,7 +94,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
         continue;
       }
       const value = claim.args[argIndex];
-      const result = verifyExcerpt(ev, i, value, params[argIndex], candidates);
+      const result = verifyExcerpt(ev, i, value, params[argIndex], candidates, claim.args);
       if (!result.ok) {
         record(target, { ...context, value }, false, result.reason, result.help);
         continue;

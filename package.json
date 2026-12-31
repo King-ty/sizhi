@@ -30,6 +30,7 @@
     "test:web-browsers": "node scripts/test-snapshot-browsers.mjs --web",
     "test:e2e": "playwright test --project=chromium",
     "privacy:check": "node scripts/check-source-privacy.mjs",
+    "audit:quantities": "node --experimental-strip-types scripts/audit-quantities.mjs",
     "build:models": "node --experimental-strip-types scripts/build-model-data.mjs",
     "build:proof": "node --experimental-strip-types scripts/build-proof.mjs",
     "snapshot:origin": "node --experimental-strip-types scripts/portable-build.mjs",
