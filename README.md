@@ -178,6 +178,8 @@ cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 ./sizhi search-engine remove sqlite --yes       # 卸载已安装 SQLite 索引（保留目录内其他文件）
 ```
 
+MCP 调用 `legal_selfcheck` 时，官方 Skill 用 `{ "request": { … }, "includeTextDiagnostic": false }` 只取结构化报告。开关位于论据包外，省略或传 `true` 时仍返回原有中文诊断。`POST /api/selfcheck` 包装请求也接受同一开关，直接提交原始论据包的行为保持不变。精简模式只省略 `textDiagnostic`，保留全部检查和 `reportHash`。可用 `lib/selfcheck/diagnostic.ts` 的 `formatDiagnosticText` 从同份结果恢复正文。
+
 `legal_list_models` 和本地 `/api/models` 都先在指定法名、法律 ID、版次、条款和模型 ID 范围内查目录。没有直接结果才补查上游结论。例如“联合办理”会命中说明文字，返回 `matchMode=conclusion`、`matchedFields` 和补查原因。直接结果翻到末尾时不会切换检索方式。要检索锁定条文与说明其他字段，请使用 `legal_search`。
 
 目录的 `models` 是直接查询结果，`relatedModels` 是同法、同版、同条的其他线索，优先同款。主列表使用 `nextCall`，关联列表使用 `relatedNextCall`，二者均应原样传回。若目录版本变化，重新从第一页开始。`edition` 为原始日期，`canonicalEdition` 为可核实的标准版次或原值。仅在有唯一、当日有效的明确状态依据时默认优先该版。没有此类依据时保留各版，检查 `editionPolicy`。指定 `edition=all` 查看全部，指定具体日期查匹配版。详见[目录与版次](docs/search-and-graph.md#目录与版次)。

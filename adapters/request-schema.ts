@@ -38,6 +38,7 @@ export const runSchema = exact({
 });
 
 export const selfcheckSchema = exact({
+  includeTextDiagnostic: z.boolean().optional().describe('省略时保留中文诊断。只需要结构化报告时传 false。'),
   request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?}] }], logic: {...}, quotes?: [主条自动定位，额外引文逐条核对], caseMaterials: [{id, text}] }'),
 });
 
