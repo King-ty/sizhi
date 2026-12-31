@@ -1,5 +1,5 @@
 import { engineChoice } from '../../lib/resources/extensions.ts';
-import { chooseEngine, defaultEngine, manageComponent } from '../web-components.ts';
+import { chooseEngine, defaultEngine } from '../web-components.ts';
 import { localHost } from '../local-host.ts';
 import { SearchPages } from './SearchPages.tsx';
 import { locationSummary } from '../../lib/search/locator.ts';
@@ -18,6 +18,7 @@ import {
 
 interface Props {
   initialQuery?: string;
+  onComponents?: () => void;
   bridge: ModelBridge;
   currentModelId: string;
   onLoadModel: (modelId: string, origin: HTMLButtonElement) => void;
@@ -29,7 +30,7 @@ const GAP_KIND_LABEL: Record<GapKind, string> = {
   'article-citation': '法条引用关联',
 };
 
-export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initialQuery }: Props) {
+export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initialQuery, onComponents }: Props) {
   const [ftQuery, setFtQuery] = useState(initialQuery ?? '');
   const [ftScope, setFtScope] = useState<'all' | 'models' | 'articles'>('all');
   const [ftEngine, setFtEngine] = useState<'scan' | 'sqlite-fts5' | ''>('');
@@ -70,14 +71,13 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
     setSqliteInstalling(true);
     setSqliteProgress('正在准备 SQLite FTS5 一键安装…');
     try {
-      if (localHost) await manageComponent('sqlite', 'install');
       setSqliteCached(await installOrGetWebSqliteEngine((stage) => setSqliteProgress(stage)));
       setAskDefault((await defaultEngine()) !== 'sqlite-fts5');
       setSqliteReady(true);
       return true;
     } catch (e) {
       setSqliteReady(false);
-      setSqliteError(`${e instanceof Error ? e.message : String(e)}（可切回默认原文精确扫描引擎）`);
+      setSqliteError(`${e instanceof Error ? e.message : String(e)}（可改用原文精确扫描）`);
       return false;
     } finally {
       setSqliteInstalling(false);
@@ -182,14 +182,14 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
       <section className="panel" data-testid="fulltext-search-card" style={{ marginBottom: 16 }}>
         <div className="row-between">
           <h2>全文检索（法条正文与模型说明）</h2>
-          <span className="tag">默认原文精确扫描 · 中文条号数字归一化</span>
+          <span className="tag">中文条号与数字条号可互查</span>
         </div>
         <p className="muted small" style={{ marginTop: 0 }}>
           按关键词检索锁定语料 2 万余条文正文与全库模型说明（支持「第42条」自动等价「第四十二条」）。找到目标后可一键载入下方中文表单试算，或用关联查漏看是否遗漏相关条文。
         </p>
         <div className="toolbar" style={{ flexWrap: 'wrap', gap: 8 }}>
           <input
-            type="search"
+            type="search" aria-label="输入关键词"
             data-testid="ft-search-input"
             placeholder="输入关键词（如 哺乳、第42条、不可抗力）"
             value={ftQuery}
@@ -200,12 +200,12 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
           <input type="search" data-testid="ft-law-title" aria-label="精确法名（可选）" placeholder="精确法名（可选）"
             value={ftLawFilter} style={{ flex: '1 1 190px', minWidth: 0 }} onChange={e => setFtLawFilter(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') void runSearch(); }} />
-          <select data-testid="ft-search-scope" value={ftScope} onChange={(e) => setFtScope(e.target.value as 'all' | 'models' | 'articles')}>
+          <select aria-label="检索范围" data-testid="ft-search-scope" value={ftScope} onChange={(e) => setFtScope(e.target.value as 'all' | 'models' | 'articles')}>
             <option value="all">范围：法条+模型</option>
             <option value="articles">范围：仅法条正文</option>
             <option value="models">范围：仅模型说明</option>
           </select>
-          <select data-testid="ft-search-engine" value={ftEngine} onChange={(e) => {
+          <select aria-label="检索引擎" data-testid="ft-search-engine" value={ftEngine} onChange={(e) => {
             const v = e.target.value as typeof ftEngine;
             searchRun.current++;
             setFtLoading(false);
@@ -227,7 +227,10 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
             {ftLoading ? '检索中…' : '搜索'}
           </button>
         </div>
-        <details className="small" style={{ marginTop: 8 }}>
+        {localHost ? <div className="row-between small muted" data-testid="local-search" style={{ marginTop: 8 }}>
+          <span>使用本机检索服务，共用组件、语料和检索偏好。</span>
+          {onComponents && <button className="text-action" type="button" onClick={onComponents}>管理本机组件</button>}
+        </div> : <details className="small" style={{ marginTop: 8 }}>
           <summary>检索内存设置</summary>
           <label>连续空闲后释放检索内存
             <select data-testid="ft-idle-ms" value={idleMs} onChange={e => {
@@ -240,7 +243,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
             </select>
           </label>
           <span className="muted">保留已下载文件，下次查询时重新载入。</span>
-        </details>
+        </details>}
         {ftLawFilter && (
           <div className="row-between" data-testid="ft-law-filter-chip" style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="tag">精确限定法名：《{ftLawFilter}》（不含实施条例等子串）</span>
@@ -248,7 +251,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
           </div>
         )}
 
-        {ftEngine === 'sqlite-fts5' && (
+        {!localHost && ftEngine === 'sqlite-fts5' && (
           <div className="preset-panel" data-testid="sqlite-install-panel" style={{ marginTop: 8 }}>
             {sqliteReady || getWebSqliteReadyFlag() ? null : (
               <div className="small" style={{ marginBottom: 6 }}>

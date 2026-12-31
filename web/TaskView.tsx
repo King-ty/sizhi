@@ -6,6 +6,7 @@ export type TaskName = 'workbench' | 'selfcheck' | 'library' | 'builder' | 'tria
 export interface TaskProps {
   active: boolean;
   query?: string;
+  onComponents?: () => void;
   review?: ReviewSession;
   builder?: BuilderSession;
   onUseModel: (id: string) => void;
@@ -16,8 +17,8 @@ async function loadLibrary(trial: boolean) {
   const [{ ModelCorpusPage }, { getWebWasmBridge }] = await Promise.all([
     import('./components/ModelCorpusPage.tsx'), import('./wasm-loader.ts'),
   ]);
-  return { default: ({ onUseModel, query }: TaskProps) =>
-    <ModelCorpusPage bridge={getWebWasmBridge()} onUseModel={onUseModel} trial={trial} initialQuery={query} /> };
+  return { default: ({ onUseModel, query, onComponents }: TaskProps) =>
+    <ModelCorpusPage bridge={getWebWasmBridge()} onUseModel={onUseModel} trial={trial} initialQuery={query} onComponents={onComponents} /> };
 }
 
 const loaders = {

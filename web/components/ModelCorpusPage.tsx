@@ -18,6 +18,7 @@ import { SearchAndGapsPanel } from './SearchAndGapsPanel.tsx';
 
 interface Props {
   initialQuery?: string;
+  onComponents?: () => void;
   trial?: boolean;
   bridge: ModelBridge;
   onUseModel: (modelId: string) => void;
@@ -60,7 +61,7 @@ function ArgsJsonPanel({ args, params, onApply, onInvalid }: {
   );
 }
 
-export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Props) {
+export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial, onComponents }: Props) {
   const picker = useModelPicker(bridge, true, trial ? initialQuery : undefined);
   const models = picker.page?.models ?? [];
   const [selected, setSelected] = useState<ModelSpec | null>(null);
@@ -333,6 +334,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
         <button className="btn" type="button" data-testid="retry-corpus" onClick={retryCorpus}>重新读取语料</button>
       </div>}
       {!trial && <SearchAndGapsPanel
+        onComponents={onComponents}
         initialQuery={initialQuery}
         bridge={bridge}
         currentModelId={selected?.id || ''}

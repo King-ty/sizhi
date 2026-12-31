@@ -36,8 +36,8 @@ export function createSearchGraphRuntime(opts = {}) {
       const info = getInstalledSqliteInfo(explicitDir);
       if (info.broken) return installedSource(info);
       if (!info.installed) {
-        const cmd = `sizhi search-engine install sqlite --install-dir "${info.installDir}"`;
-        throw new Error(`指定目录尚未安装完整的 SQLite FTS5 检索引擎（${info.installDir}）。请先一键安装：${cmd}（非交互环境加 --yes），或改用 --engine scan`);
+        // The same diagnostic can travel to a browser, an MCP client or a saved report.
+        throw new Error('指定目录尚未安装完整的 SQLite FTS5 检索引擎。请在组件管理中安装，或使用 sizhi search-engine install sqlite 并指定相同的 --install-dir 参数，也可以改用 --engine scan。');
       }
       return installedSource(info);
     }

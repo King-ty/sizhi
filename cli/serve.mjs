@@ -292,7 +292,7 @@ export async function startSizhiServe(opts = {}) {
       if (filePath && path.basename(filePath) === 'index.html') {
         const html = await fs.promises.readFile(filePath, 'utf8');
         res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
-        res.end(html.replace('<head>', '<head><meta name="sizhi-host" content="local-v1">'));
+        res.end(html.replace('<head>', '<head><meta name="sizhi-host" content="local-v1"><meta name="sizhi-search" content="api-v1">'));
         return;
       }
       if (filePath) {
