@@ -48,7 +48,7 @@ export function describe(cwd: string) {
     fixture.update(fs.readFileSync(new URL('../../skills/legal-verifier/examples/' + name, import.meta.url)));
   }
   return {
-    code: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain', '--', ...program, 'config') !== '',
+    code: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain', '--', ...program, 'config', 'tests/perf') !== '',
     program: createHash('sha256').update(source).digest('hex'), staticAssets: dist.digest('hex'),
     machine: environment(),
     upstream: inventory.upstreamCommit, resources: inventory.identity, size: inventory.stats,
