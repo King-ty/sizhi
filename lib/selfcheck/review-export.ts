@@ -159,6 +159,7 @@ export function buildModelReviewMarkdown(input: ModelReviewInput): string {
   lines.push('');
   lines.push('## 四、原版 Lean 模型实算结论');
   if (input.runStatus === 'ok') {
+    if (input.runMessage) lines.push(`- 输入警告：${input.runMessage}`);
     lines.push(`- 运行状态：成功（原版 Lean 模型 WASM 实算）`);
     lines.push(`- 实算输出：\`${JSON.stringify(input.modelResult)}\``);
     if (typeof input.modelResult === 'string') lines.push(`- 三值含义：${triToZhLabel(input.modelResult)}（${input.modelResult}）`);

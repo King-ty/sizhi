@@ -1,4 +1,4 @@
-import type { UnitSelection } from '../lib/bridge/quantity.ts';
+import type { InputRule, UnitSelection } from '../lib/bridge/quantity.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UnitRegistry } from './quantity-coverage.ts';
@@ -10,14 +10,17 @@ export function loadUnitRegistry(root: string): UnitRegistry {
   if (!/^[a-f0-9]{40}$/.test(reviewedAt)) throw new Error('缺少单位表核对版本');
   const rows = (file: string) => readFileSync(join(dir, file), 'utf8').split(/\r?\n/)
     .filter(line => line !== '' && !line.startsWith('#')).map(line => line.split('\t'));
-  const sources = new Map<string, { unit: UnitTag; basis: string; condition?: string; selection?: UnitSelection }>();
-  for (const [id, unit, basis, condition, selector, extra] of rows('sources.tsv')) {
+  const sources = new Map<string, { unit: UnitTag; basis: string; condition?: string; selection?: UnitSelection; inputRule?: InputRule }>();
+  for (const [id, unit, basis, condition, selector, inputRule, extra] of rows('sources.tsv')) {
     if (!id || !basis?.trim() || !Object.hasOwn(unitLabels, unit) || sources.has(id) || extra !== undefined) {
       throw new Error('无效或重复的单位来源 ' + id);
     }
+    if (inputRule !== undefined && (unit !== 'ymdKey' || (inputRule !== 'validYmd' && inputRule !== 'validYmd8'))) {
+      throw new Error('无效的参数约束 ' + id);
+    }
     const selection: UnitSelection | undefined = selector ? JSON.parse(selector) : undefined;
     if (selector && !selection) throw new Error('缺少单位选择条件 ' + id);
-    sources.set(id, { unit: unit as UnitTag, basis, ...(condition ? { condition } : {}), ...(selection ? { selection } : {}) });
+    sources.set(id, { unit: unit as UnitTag, basis, ...(condition ? { condition } : {}), ...(selection ? { selection } : {}), ...(inputRule ? { inputRule } : {}) });
   }
   const unused = new Set(sources.keys());
   const entries: UnitRegistry['entries'] = [];

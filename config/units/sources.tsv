@@ -3377,36 +3377,36 @@ ua2ee6a010a	yearNumerator	CnLaw.Semantics.Economic.TollRoad.Operation#extension
 uf4463551be	yearNumerator	CnLaw.Semantics.Economic.TollRoad.Operation#withinTerm
 u7c1b76048c	yearScaleMinusOne	CnLaw.Semantics.CivilCommercial.Contracts.PrivateLendingSettlement#renewal
 ubc131e3394	yearScaleMinusOne	CnLaw.Semantics.CivilCommercial.Contracts.PrivateLendingSettlement#settlement
-u9270b7cbd8	ymdKey	CnLaw.Kernel.Edition#Day	经确认的 YYYYMMDD 日期编码
-u61cff398a0	ymdKey	CnLaw.Kernel.OfficeHolding#Day	经确认的 YYYYMMDD 日期编码
-u4054ab1da7	ymdKey	CnLaw.Kernel.OfficeHolding#Holding
-u87953faa99	ymdKey	CnLaw.Kernel.Organization#AuthorityGrant + CnLaw.Kernel.TemporalValidity#Day
-u83662b598d	ymdKey	CnLaw.Kernel.Organization#AuthorityRequest + CnLaw.Kernel.TemporalValidity#Day
-u6c493e0336	ymdKey	CnLaw.Kernel.Organization#OrgRecord + CnLaw.Kernel.TemporalValidity#Day
-u5bb2587817	ymdKey	CnLaw.Kernel.Organization#PostExpiryDisposition + CnLaw.Kernel.TemporalValidity#Day
-ua626193434	ymdKey	CnLaw.Kernel.Organization#TempAdjustment + CnLaw.Kernel.TemporalValidity#Day
-ucca6552c87	ymdKey	CnLaw.Kernel.Organization#TerritoryRecord + CnLaw.Kernel.TemporalValidity#Day
-u6981b0832b	ymdKey	CnLaw.Kernel.TemporalValidity#Day	经确认的 YYYYMMDD 日期编码
-u21bd491a84	ymdKey	CnLaw.Semantics.Administrative.ArmedPolice.ArmedPolice#effectiveDateBinding
-u40b2f20bf1	ymdKey	CnLaw.Semantics.Administrative.MilitaryFacilities.ProtectionAndApprovals#effectiveDateBinding
-u7c0245eb59	ymdKey	CnLaw.Semantics.Administrative.NationalIntelligence.GovernanceAndDuties#art32CalendarPhases
-u12d543d6f9	ymdKey	CnLaw.Semantics.Administrative.NationalIntelligence.NationalIntelligence#effectiveTimelineBinding
-u548d104996	ymdKey	CnLaw.Semantics.Administrative.PeoplePolice.SupervisionAndLiability#art52EffectiveTimeline
-u6bdfb9824d	ymdKey	CnLaw.Semantics.Administrative.PoliceRank.GovernanceAndApproval#art26EffectiveTimeline
-ud4fd0740ec	ymdKey	CnLaw.Semantics.Administrative.ServicememberStatus.ServicememberStatus#effectiveDateBinding
-ud24130b509	ymdKey	CnLaw.Semantics.Administrative.SoldierRank.System#applicabilityModel
-ub104dc8b0a	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PrivateLendingSettlement#Timeline	已核实的受理、起诉、成立、返还日，年月日编码
-u144e3e9853	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PrivateLendingSettlement#dailyRule
-u4e63a89eea	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#DayEvidence + textPeriodAt	经验证的八位 YYYYMMDD 日期编码
-u9aa1250d74	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#routeConditionsModel
-u917dc541b1	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#strictAfterReadingModel
-ub157476524	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#textPeriodModel
-u3e36e0ad0e	ymdKey	CnLaw.Semantics.Constitution.StateInstitutions.LocalOrgans.Personnel#judicialInstitutionBinding
+u9270b7cbd8	ymdKey	CnLaw.Kernel.Edition#Day	经确认的 YYYYMMDD 日期编码		validYmd
+u61cff398a0	ymdKey	CnLaw.Kernel.OfficeHolding#Day	经确认的 YYYYMMDD 日期编码		validYmd
+u4054ab1da7	ymdKey	CnLaw.Kernel.OfficeHolding#Holding			validYmd
+u87953faa99	ymdKey	CnLaw.Kernel.Organization#AuthorityGrant + CnLaw.Kernel.TemporalValidity#Day			validYmd
+u83662b598d	ymdKey	CnLaw.Kernel.Organization#AuthorityRequest + CnLaw.Kernel.TemporalValidity#Day			validYmd
+u6c493e0336	ymdKey	CnLaw.Kernel.Organization#OrgRecord + CnLaw.Kernel.TemporalValidity#Day			validYmd
+u5bb2587817	ymdKey	CnLaw.Kernel.Organization#PostExpiryDisposition + CnLaw.Kernel.TemporalValidity#Day			validYmd
+ua626193434	ymdKey	CnLaw.Kernel.Organization#TempAdjustment + CnLaw.Kernel.TemporalValidity#Day			validYmd
+ucca6552c87	ymdKey	CnLaw.Kernel.Organization#TerritoryRecord + CnLaw.Kernel.TemporalValidity#Day			validYmd
+u6981b0832b	ymdKey	CnLaw.Kernel.TemporalValidity#Day	经确认的 YYYYMMDD 日期编码		validYmd
+u21bd491a84	ymdKey	CnLaw.Semantics.Administrative.ArmedPolice.ArmedPolice#effectiveDateBinding			validYmd
+u40b2f20bf1	ymdKey	CnLaw.Semantics.Administrative.MilitaryFacilities.ProtectionAndApprovals#effectiveDateBinding			validYmd
+u7c0245eb59	ymdKey	CnLaw.Semantics.Administrative.NationalIntelligence.GovernanceAndDuties#art32CalendarPhases			validYmd
+u12d543d6f9	ymdKey	CnLaw.Semantics.Administrative.NationalIntelligence.NationalIntelligence#effectiveTimelineBinding			validYmd
+u548d104996	ymdKey	CnLaw.Semantics.Administrative.PeoplePolice.SupervisionAndLiability#art52EffectiveTimeline			validYmd
+u6bdfb9824d	ymdKey	CnLaw.Semantics.Administrative.PoliceRank.GovernanceAndApproval#art26EffectiveTimeline			validYmd
+ud4fd0740ec	ymdKey	CnLaw.Semantics.Administrative.ServicememberStatus.ServicememberStatus#effectiveDateBinding			validYmd
+ud24130b509	ymdKey	CnLaw.Semantics.Administrative.SoldierRank.System#applicabilityModel			validYmd
+ub104dc8b0a	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PrivateLendingSettlement#Timeline	已核实的受理、起诉、成立、返还日，年月日编码		validYmd
+u144e3e9853	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PrivateLendingSettlement#dailyRule			validYmd
+u4e63a89eea	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#DayEvidence + textPeriodAt	经验证的八位 YYYYMMDD 日期编码		validYmd8
+u9aa1250d74	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#routeConditionsModel			validYmd8
+u917dc541b1	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#strictAfterReadingModel			validYmd8
+ub157476524	ymdKey	CnLaw.Semantics.CivilCommercial.Contracts.PropertyTemporal#textPeriodModel			validYmd8
+u3e36e0ad0e	ymdKey	CnLaw.Semantics.Constitution.StateInstitutions.LocalOrgans.Personnel#judicialInstitutionBinding			validYmd
 u1e3ec69f66	ymdKey	CnLaw.Semantics.Constitutional.ForeignRelations.TreatiesCountermeasuresSanctions#effectiveDateModelBinding
-uae027773e0	ymdKey	CnLaw.Semantics.Constitutional.HongKongNationalSecurity.JurisdictionAndProcedure#ScopeFacts
-ue4db6a6641	ymdKey	CnLaw.Semantics.Constitutional.HongKongNationalSecurity.JurisdictionAndProcedure#temporalScopeModel
-u0235a44e42	ymdKey	CnLaw.Semantics.Constitutional.MeritMedal.Regulation#EligibilityInput
-ue2246bb7dd	ymdKey	CnLaw.Semantics.Criminal.AntiTelecomFraud.AntiTelecomFraud#effectiveDateBinding
+uae027773e0	ymdKey	CnLaw.Semantics.Constitutional.HongKongNationalSecurity.JurisdictionAndProcedure#ScopeFacts			validYmd
+ue4db6a6641	ymdKey	CnLaw.Semantics.Constitutional.HongKongNationalSecurity.JurisdictionAndProcedure#temporalScopeModel			validYmd
+u0235a44e42	ymdKey	CnLaw.Semantics.Constitutional.MeritMedal.Regulation#EligibilityInput			validYmd
+ue2246bb7dd	ymdKey	CnLaw.Semantics.Criminal.AntiTelecomFraud.AntiTelecomFraud#effectiveDateBinding			validYmd
 u70c70cd40e	ymdKey	CnLaw.Semantics.Economic.CentralBankAndBankingSupervision.BankingSupervisionOrg#art52EffectiveDateContrast
 u0f98df0814	ymdKey	CnLaw.Semantics.Economic.CentralBankAndBankingSupervision.PBOCGovernance#art53EffectiveDateContrast
 u4e32e98d80	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Contest#CaseFile
@@ -3426,17 +3426,17 @@ u44b9338c25	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Experts
 u1aee36de82	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Experts#ruleCK198006
 uba7f9cbede	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Experts#ruleCK198011
 u5f6cbdc622	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Experts#ruleCK198016
-udddf3b96e3	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#Ck27Award + ck27LotAmounts	成交日期的 YYYYMMDD 整数编码
-u1e3d3a3747	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#Ck27Engagement
-ufcc0c58a50	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#Ck27PriorityFacts
-u50c327e740	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#StaffSpell
-ud0c42e8c84	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ck2MayDispose	处置日期的有效 YYYYMMDD 整数编码
-u054ee3e1c2	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ck2MayDispose	采购结束日期的有效 YYYYMMDD 整数编码
-u5d506ab8b3	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK2022
-u6a0ffe1093	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27007
-ud9858f1005	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27009
-u1f85263502	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27010
-ue0a7a0019c	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27030
+udddf3b96e3	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#Ck27Award + ck27LotAmounts	成交日期的 YYYYMMDD 整数编码		validYmd
+u1e3d3a3747	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#Ck27Engagement			validYmd
+ufcc0c58a50	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#Ck27PriorityFacts			validYmd
+u50c327e740	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#StaffSpell			validYmd
+ud0c42e8c84	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ck2MayDispose	处置日期的有效 YYYYMMDD 整数编码		validYmd
+u054ee3e1c2	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ck2MayDispose	采购结束日期的有效 YYYYMMDD 整数编码		validYmd
+u5d506ab8b3	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK2022			validYmd
+u6a0ffe1093	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27007			validYmd
+ud9858f1005	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27009			validYmd
+u1f85263502	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27010			validYmd
+ue0a7a0019c	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Inspection#ruleCK27030			validYmd
 u33544d4790	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Policy#GreenCert
 u60292ba63f	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Policy#ProductRule	生效要求的发布日、规定比例的百分数及过渡年数
 ud220e75cbe	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Deepen.Policy#ruleCK1909002
@@ -3459,7 +3459,7 @@ u96fce5bb8a	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Extern.Route#r
 uedf617f134	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Extern.Route#ruleGPL010
 ua47cbdfef8	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Extern.Route#ruleGPR025
 ub5b1b8e3b3	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Extern.Route#ruleMOF101007
-u61742fcee5	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.Basics#ruleMOF101002
+u61742fcee5	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.Basics#ruleMOF101002			validYmd
 uf1f8145eff	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.ContestCore#Tie	三年窗口内的劳动关系、任职或控制关系结束年月日
 u7fd6c09be4	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.ContestCore#ruleGPL076
 u027598af45	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Formal.ContestCore#ruleGPR070
@@ -3482,11 +3482,11 @@ uf165e12e4b	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.SME#rul
 uaa26f0b59c	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.SME#ruleCK2219003
 ue70a577e0b	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Fulfil.Settlement#rulePA003
 u865dd15b18	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Joint#ruleGPL024
-u09f9d8e69d	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#Record + inWindow	处罚决定日的 YYYYMMDD 编码
-u2934cd222e	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPL022
-ue605a7d183	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPL023
-u25f376e941	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPR019
-u3f98f5e88a	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPR021
+u09f9d8e69d	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#Record + inWindow	处罚决定日的 YYYYMMDD 编码		validYmd
+u2934cd222e	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPL022			validYmd
+ue605a7d183	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPL023			validYmd
+u25f376e941	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPR019			validYmd
+u3f98f5e88a	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Party.Qualification#ruleGPR021			validYmd
 ud72a0f54d4	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rate#ruleCK2046012
 u96220cea2a	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Policy.Rate#ruleCK2046025
 ubac5da1c8d	ymdKey	CnLaw.Semantics.Economic.GovernmentProcurement.Publication#ruleMOF101002

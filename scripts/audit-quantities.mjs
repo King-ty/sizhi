@@ -50,7 +50,7 @@ if (previous) {
     prior.delete(current.key);
     if (!old) added.push(current);
     else if (old.signature !== current.signature || old.status !== current.status || old.unit !== current.unit
-      || old.basis !== current.basis || old.condition !== current.condition
+      || old.inputRule !== current.inputRule || old.basis !== current.basis || old.condition !== current.condition
       || JSON.stringify(old.selection) !== JSON.stringify(current.selection)) changed.push({ old, current });
   }
   const diff = { from: previous.upstreamCommit, to: commit, added, changed, removed: [...prior.values()] };

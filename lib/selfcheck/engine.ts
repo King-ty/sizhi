@@ -1,3 +1,4 @@
+import { calendarWarnings } from '../bridge/calendar.ts';
 import { positionalArgs, type ModelArguments } from '../bridge/model-arguments.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import { UnknownModelError } from '../bridge/index-model-bridge.ts';
@@ -181,6 +182,16 @@ export async function runSelfCheck(
         const issue = inspectArgument(p, args[index], `${argPath}[${index}]`);
         if (issue instanceof FormulaInputError) throw issue;
         if (issue) throw new SelfCheckFailure('input', argPath, checks, new Error(issue));
+      }
+      const warnings = calendarWarnings(c.modelId, spec.params, args, argPath);
+      if (warnings.length) {
+        blocked.add(c.id);
+        for (const warning of warnings) checks.push({
+          code: 'model-truth', title: '论据模型真值核对', modelSource, target: label, ok: false,
+          actual: warning, expected: expectedBox, reason: warning.reason,
+          help: '请更正原始日期后重算。该项未产生模型结论，引用它的计算将等待修正。',
+        });
+        continue;
       }
       result = await runs.model(c.modelId, c.args, `claims[${i}].model`, 'model');
     } catch (error) {
