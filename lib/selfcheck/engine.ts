@@ -1,3 +1,4 @@
+import { resolveFilingClocks, type ClockConversion } from '../bridge/filing-clock.ts';
 import { calendarWarnings } from '../bridge/calendar.ts';
 import { positionalArgs, type ModelArguments } from '../bridge/model-arguments.ts';
 import { checkFields } from '../bridge/field-names.ts';
@@ -151,6 +152,7 @@ export async function runSelfCheck(
 
   // ① 原版模型真值核对：所有论据用真实 Lean 模型重算，logic 代入也只使用真算输出。
   const blocked = new Set<string>();
+  const clocks: (ClockConversion & { claimId: string; modelId: string })[] = [];
   const actualResults: Record<string, JsonValue> = Object.create(null);
   for (const [i, submitted] of input.claims.entries()) {
     const spec = specs.get(submitted.modelId) ?? await checkedStep('spec', 'spec-packs', checks, async () => {
@@ -163,7 +165,9 @@ export async function runSelfCheck(
         throw err;
       }
     });
-    const args = await checkedStep('input', `claims[${i}].args`, checks, () => positionalArgs(spec.params, submitted.args));
+    const { args, conversions } = await checkedStep('input', `claims[${i}].args`, checks, () =>
+      resolveFilingClocks(spec.params, positionalArgs(spec.params, submitted.args)));
+    for (const trace of conversions) clocks.push({ claimId: submitted.id, modelId: submitted.modelId, ...trace });
     const c = { ...submitted, args };
     req.claims.push(c);
     specs.set(c.modelId, spec);
@@ -330,7 +334,8 @@ export async function runSelfCheck(
 
   const upstreamCommit = deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown';
   const corpusContentHash = computeCorpusContentHash(deps.corpus);
-  const reproducibility = { upstreamCommit, corpusContentHash, modelOutputs: { ...actualResults } };
+  const clockInfo = clocks.length ? { clockConversions: clocks } : {};
+  const reproducibility = { upstreamCommit, corpusContentHash, modelOutputs: { ...actualResults }, ...clockInfo };
   const hashPayload = {
     upstreamCommit,
     corpusContentHash,
@@ -344,6 +349,7 @@ export async function runSelfCheck(
     sourceChecks: sourceChecks.map(({ origin, quoteIndex, modelIds, actual }) => ({ origin, quoteIndex, modelIds, actual })),
     jointElimination: keyFacts.joint,
     modelOutputs: reproducibility.modelOutputs,
+    ...clockInfo,
     overall,
     computedConclusion,
   };

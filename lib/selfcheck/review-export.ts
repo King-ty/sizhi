@@ -1,3 +1,4 @@
+import type { ClockConversion } from '../bridge/filing-clock.ts';
 import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue, ModelSource } from '../bridge/types.ts';
 import { unitToZh } from '../ir/print.ts';
@@ -36,6 +37,7 @@ export interface ModelReviewInput extends ModelSource {
   params: ReviewParamRow[];
   runStatus: string;
   runMessage?: string;
+  clockConversions?: ClockConversion[];
   modelResult?: JsonValue;
   upstreamCommit?: string;
 }
@@ -58,6 +60,7 @@ export function buildModelReviewPayload(input: ModelReviewInput) {
     : (input.externalFacts ? input.externalFacts.split('；').filter(Boolean) : []);
   return {
     kind: 'sizhi-model-review',
+    ...(input.clockConversions?.length ? { clockConversions: input.clockConversions } : {}),
     version: 1,
     modelId: input.modelId,
     law: {
@@ -157,6 +160,7 @@ export function buildModelReviewMarkdown(input: ModelReviewInput): string {
     }
   }
   lines.push('');
+  for (const c of input.clockConversions ?? []) lines.push('- 钟点换算 ' + c.calculation + '，实际传入 ' + JSON.stringify(c.minutes));
   lines.push('## 四、原版 Lean 模型实算结论');
   if (input.runStatus === 'ok') {
     if (input.runMessage) lines.push(`- 输入警告：${input.runMessage}`);

@@ -1,4 +1,4 @@
-import type { InputRule, UnitSelection } from '../lib/bridge/quantity.ts';
+import { inputRuleMatches, type InputRule, type UnitSelection } from '../lib/bridge/quantity.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UnitRegistry } from './quantity-coverage.ts';
@@ -15,7 +15,7 @@ export function loadUnitRegistry(root: string): UnitRegistry {
     if (!id || !basis?.trim() || !Object.hasOwn(unitLabels, unit) || sources.has(id) || extra !== undefined) {
       throw new Error('无效或重复的单位来源 ' + id);
     }
-    if (inputRule !== undefined && (unit !== 'ymdKey' || (inputRule !== 'validYmd' && inputRule !== 'validYmd8'))) {
+    if (inputRule !== undefined && !inputRuleMatches(inputRule, unit)) {
       throw new Error('无效的参数约束 ' + id);
     }
     const selection: UnitSelection | undefined = selector ? JSON.parse(selector) : undefined;

@@ -34,7 +34,7 @@ export const specSchema = exact({ modelId: nonempty.describe('模型完整 ID，
 export const runSchema = exact({
   modelId: nonempty,
   args: z.union([z.array(z.unknown()), z.record(z.string(), z.unknown())])
-    .describe('按 params 顺序的位置数组，或仅在全部 nameStatus 为 original 时按 originalName 填写的对象'),
+    .describe('按 params 顺序的位置数组，或仅在全部 nameStatus 为 original 时按 originalName 填写的对象。标有 filingClock 的提交与截止二元组也可使用 {format:"sizhi-clock-v1",submittedAt:"11:00",deadlineAt:"24:00"}。'),
 });
 
 export const selfcheckSchema = exact({
