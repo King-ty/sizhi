@@ -6,7 +6,8 @@ import { defaultArgForParam, sampleArgsForParams } from '../../lib/bridge/param-
 import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
 import { buildModelReviewMarkdown, computeModelReviewHash, triToZhLabel } from '../../lib/selfcheck/review-export.ts';
 import { ParamValueInput } from './ParamValueInput.tsx';
-import { articleMatchesFile, parseArticleNumber, resolveLawInRegistry } from '../../lib/verify/citation.ts';
+import { articleSections } from '../../lib/verify/citation.ts';
+import { declaredArticle, locateModelSource, sourceDescription } from '../../lib/verify/model-source.ts';
 import { runQuoteChecks } from '../../lib/verify/quote-check.ts';
 import { useWebCorpus } from '../corpus-loader.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
@@ -62,6 +63,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
   const [totalMatch, setTotalMatch] = useState(0);
   const [selected, setSelected] = useState<ModelSpec | null>(null);
   const [lockedArticle, setLockedArticle] = useState<LockedFileInfo | null>(null);
+  const [otherSource, setOtherSource] = useState<LockedFileInfo | null>(null);
   const [lockedError, setLockedError] = useState('');
   const [paramValues, setParamValues] = useState<JsonValue[]>([]);
   const [draftErrorMap, setDraftErrorMap] = useState<Record<number, boolean>>({});
@@ -130,28 +132,29 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
 
   const loadLockedArticle = useCallback(async (spec: ModelSpec, current: () => boolean) => {
     setLockedArticle(null);
+    setOtherSource(null);
     setLockedError('');
     if (!resolver) return;
-    const reg = resolver.registry;
-    let law = reg.laws.find((l) => l.lawIds.includes(spec.lawId) || l.key === spec.lawId);
-    if (!law && spec.lawTitle) {
-      const r = resolveLawInRegistry(reg, { lawTitle: spec.lawTitle });
-      if (r.status === 'matched') law = r.laws[0];
-    }
-    if (!law) {
-      setLockedError(`未在锁定语料注册表中定位到 lawId=${spec.lawId} 的法律目录（lawTitle=${spec.lawTitle}）。`);
-      return;
-    }
+    const hit = await declaredArticle(spec, resolver);
+    if (!current()) return;
+    if (hit) {
+      const { law, file, section } = hit;
+      setLockedArticle({ file: file.file, text: file.text.slice(section.start, section.end),
+        sha256: file.sha256, canonicalTitle: law.canonicalTitle });
+    } else setLockedError('该版该条原文尚未核实。');
+    if (spec.sourceStatus !== 'different-source' || !spec.quoteLocation) return;
+    const law = resolver.registry.laws.find(l => l.key === spec.quoteLocation?.lawKey);
+    if (!law) return;
     const files = await resolver.loadPackFiles(law.pack);
     if (!current()) return;
-    const art = parseArticleNumber(spec.article);
-    const candidates = files.filter((f) => articleMatchesFile(art, f));
-    const strict = candidates.find((f) => new RegExp(`^第0*${String(art).replace(/[^0-9].*$/, '')}条\\.md$`).test(f.file.split('/').pop() || '')) || candidates[0];
-    if (!strict) {
-      setLockedError(`已在《${law.canonicalTitle}》语料包中检索，但未找到第 ${spec.article} 条对应文件。`);
-      return;
-    }
-    setLockedArticle({ file: strict.file, text: strict.text, sha256: strict.sha256, canonicalTitle: law.canonicalTitle });
+    const file = files.find(f => f.file === spec.quoteSourceFile);
+    if (!file) return;
+    const actual = locateModelSource(spec, { law, file });
+    if (actual.sourceStatus !== 'different-source' || actual.quoteLocation?.edition !== spec.quoteLocation.edition
+      || actual.quoteLocation?.article !== spec.quoteLocation.article) return;
+    const section = articleSections(file.text, file).find(s => s.article === spec.quoteLocation?.article);
+    if (section) setOtherSource({ file: file.file, text: file.text.slice(section.start, section.end),
+      sha256: file.sha256, canonicalTitle: law.canonicalTitle });
   }, [resolver]);
 
   useEffect(() => {
@@ -175,6 +178,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     if (!requestedId) return;
     let active = true;
     setSelected(null);
+    setOtherSource(null);
     setLockedArticle(null);
     setLockedError('');
     setSelectionError('');
@@ -221,6 +225,8 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
       lockedArticleSha256: lockedArticle ? lockedArticle.sha256 : null,
       modelQuote: selected.quote,
       quoteVerbatim: Boolean(selected.quoteVerbatim),
+      sourceStatus: selected.sourceStatus,
+      quoteLocation: selected.quoteLocation,
       quoteSourceFile: selected.quoteSourceFile,
       quoteFileSha256: selected.quoteFileSha256,
       conclusion: selected.conclusion,
@@ -373,9 +379,10 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                   <strong>{m.lawTitle || m.lawId} · 第 {m.article} 条</strong>
                   <span className="row-inline">
                     <span className={`tag ${m.supported ? 'tag-ok' : 'tag-warn'}`}>{m.supported ? '可算' : '暂不可算'}</span>
-                    <span className={`tag ${m.quoteVerbatim ? 'tag-ok' : ''}`}>{m.quoteVerbatim ? '引文逐字' : '引文非逐字'}</span>
+                    <span className={`tag ${m.sourceStatus === 'verified' ? 'tag-ok' : ''}`}>{m.quoteVerbatim ? '引文逐字' : '引文非逐字'}</span>
                   </span>
                 </div>
+                {m.quoteVerbatim && <div className="small">{sourceDescription(m)}</div>}
                 <div className="mono small">{m.id}</div>
                 <div className="muted small quote-clamp">版次 {m.edition || '—'} · 参数 {m.paramCount} 个</div>
               </div>
@@ -393,7 +400,8 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 </span>
               </div>
               <div className="mono small muted" data-testid="lib-model-id">{selected.id}</div>
-              <h4>锁定语料中的真实条文原文（哈希核验）</h4>
+              <h4>模型声明条文 · 版次 {selected.edition || '未登记'}</h4>
+              {selected.quoteVerbatim && <p className="small" data-testid="lib-source-status">{sourceDescription(selected)}</p>}
               {lockedArticle ? (
                 <div data-testid="locked-article-box">
                   <div className="muted small">来源文件：<code data-testid="locked-article-file">{lockedArticle.file}</code> ｜ SHA-256 前 16 位：<code>{lockedArticle.sha256.slice(0, 16)}</code></div>
@@ -403,7 +411,12 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 <p className="muted small" data-testid="locked-article-missing">{lockedError || (corpusError ? '锁定原文未加载' : '正在读取锁定条文原文…')}</p>
               )}
 
-              <h4>模型自带 quote（仅作参考，不冒充锁定原文）</h4>
+              {otherSource && <details data-testid="lib-other-source">
+                <summary>查阅相同文字所在的第 {selected.quoteLocation?.article} 条</summary>
+                <div className="small muted"><code>{otherSource.file}</code> · SHA-256 <code>{otherSource.sha256}</code></div>
+                <pre className="law-quote pre-wrap">{otherSource.text.trim()}</pre>
+              </details>}
+              <h4>模型自带引文（仅供参考）</h4>
               <div className="small muted">
                 逐字核对标记：<code data-testid="quote-verbatim-flag">{String(Boolean(selected.quoteVerbatim))}</code>
                 {selected.quoteVerbatim ? '（已逐字命中语料）' : '（模型自带摘要或非逐字引文，请以以上锁定语料原文为准）'}

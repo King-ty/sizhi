@@ -1,4 +1,5 @@
-import type { JsonValue } from '../bridge/types.ts';
+import { sourceDescription } from '../verify/model-source.ts';
+import type { JsonValue, ModelSource } from '../bridge/types.ts';
 import { unitToZh } from '../ir/print.ts';
 import type { UnitTag } from '../ir/types.ts';
 import { canonicalJson, sha256Hex } from './sha256.ts';
@@ -13,7 +14,7 @@ export interface ReviewParamRow {
   value: JsonValue;
 }
 
-export interface ModelReviewInput {
+export interface ModelReviewInput extends ModelSource {
   modelId: string;
   lawId?: string;
   lawTitle?: string;
@@ -74,6 +75,8 @@ export function buildModelReviewPayload(input: ModelReviewInput) {
     },
     modelQuoteMeta: {
       quoteVerbatim: Boolean(input.quoteVerbatim),
+      sourceStatus: input.sourceStatus,
+      quoteLocation: input.quoteLocation,
       quoteSourceFile: input.quoteSourceFile || '',
       quoteFileSha256: input.quoteFileSha256 || '',
     },
@@ -120,6 +123,8 @@ export function buildModelReviewMarkdown(input: ModelReviewInput): string {
   }
   lines.push('');
   lines.push(`模型自带 quote 逐字标记：\`${String(Boolean(input.quoteVerbatim))}\`${input.quoteVerbatim ? '（模型自带引文与锁定语料逐字一致）' : '（非逐字摘要或表述，仅供参考，不作为法条原文展示）'}`);
+  if (input.quoteVerbatim) lines.push(sourceDescription(input));
+  if (input.quoteFileSha256) lines.push(`逐字命中文件 SHA-256 \`${input.quoteFileSha256}\``);
   if (input.quoteSourceFile) lines.push(`模型逐字来源文件：\`${input.quoteSourceFile}\``);
   lines.push('');
   lines.push('## 二、上游模型说明原文（参数理解依据）');

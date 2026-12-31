@@ -1,3 +1,4 @@
+import { sourceDescription } from '../../lib/verify/model-source.ts';
 import { displayCheckValue } from '../../lib/selfcheck/diagnostic.ts';
 import { useState } from 'react';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
@@ -53,6 +54,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
               <div className="small mono loc-line">↳ 实得：{displayCheckValue(c)}</div>
               <div className="small mono loc-line">↳ 期望：{typeof c.expected === 'string' ? c.expected : JSON.stringify(c.expected)}</div>
               <div className="small reason-line">↳ {c.reason}</div>
+              {c.modelSource?.quoteVerbatim && <div className="small">模型引文（{c.modelSource.edition}） {sourceDescription(c.modelSource)}</div>}
               {!c.ok && (
                 <>
                   <div className="caret-line mono">^</div>

@@ -157,3 +157,7 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 | `evidence-anchor`：「非未知参数未附任何 evidence」 | 参数填了实值却漏了 `evidence` | 有卷宗原话就补 `{ argIndex, materialId, excerpt }`；确实没有原话依据的事实参数改填 `undetermined`/`null`（别硬编证据） |
 
 **通过后如实说明的底线**：`pass` 只说明「在你提交的模型参数、公式、引文与卷宗文本下四关全过」。其中第④关卷宗原话核对**仅确认该文字在卷宗材料中出现，不等于该事实已在法律上被证明为真**；回复用户时必须如实说明 `keyFacts.critical` 关键前提与原话出处，不得用「系统已证明事实为真」这类话术过度承诺。
+
+### 区分文字与出处
+
+`quoteVerbatim` 和兼容字段 `quoteVerified` 只说明文字逐字命中。另看 `sourceStatus`，`verified` 表示引文所在法律、版次和条号均与模型声明一致。`different-source` 时须提示“该版该条原文尚未核实”，保留原声明，另列 `quoteLocation`、`quoteSourceFile`、`quoteFileSha256` 供查阅。不得用同文异条替换原依据或推定法律效果相同。`unverified` 或缺字段时需另核出处。

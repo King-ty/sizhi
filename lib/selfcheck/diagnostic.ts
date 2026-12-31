@@ -1,3 +1,4 @@
+import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue } from '../bridge/types.ts';
 import type { KeyFactItem, SelfCheckReport } from './types.ts';
 
@@ -41,6 +42,7 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
     lines.push(`  ↳ 实得：${displayCheckValue(c)}`);
     lines.push(`  ↳ 期望：${fmtVal(c.expected)}`);
     lines.push(`  ↳ ${c.reason}`);
+    if (c.modelSource?.quoteVerbatim) lines.push(`  模型引文（${c.modelSource.edition}） ${sourceDescription(c.modelSource)}`);
     if (!c.ok) {
       lines.push('  ^');
       lines.push(`  help: ${c.help}`);

@@ -1,9 +1,11 @@
 import { triToZh } from '../ir/print.ts';
 import type { Tri } from '../ir/types.ts';
 import type { CollisionCase, CollisionSummary } from './engine.ts';
-import type { JsonValue } from '../bridge/types.ts';
+import { sourceDescription } from '../verify/model-source.ts';
+import type { JsonValue, ModelSource } from '../bridge/types.ts';
 
-export interface CollisionReportInput {
+export interface CollisionReportInput extends ModelSource {
+  quoteVerbatim?: boolean;
   generatedAt: string;
   upstreamCommit: string;
   draftTitle: string;
@@ -22,7 +24,8 @@ export interface CollisionReportInput {
   notes?: string[];
 }
 
-export interface CollisionReport {
+export interface CollisionReport extends ModelSource {
+  quoteVerbatim?: boolean;
   format: 'rule-sandbox-report';
   generatedAt: string;
   upstreamCommit: string;
@@ -61,6 +64,9 @@ export function buildReport(input: CollisionReportInput): CollisionReport {
     modelTitle: input.modelTitle,
     modelQuote: input.modelQuote,
     quoteSourceFile: input.quoteSourceFile,
+    sourceStatus: input.sourceStatus,
+    quoteLocation: input.quoteLocation,
+    quoteVerbatim: input.quoteVerbatim,
     quoteFileSha256: input.quoteFileSha256,
     modelParamLines: input.modelParamLines ?? [],
     evidenceLevel: input.summary.evidenceLevel,
@@ -89,7 +95,8 @@ export function renderMarkdownReport(r: CollisionReport): string {
   lines.push(`- 证据等级：**${LEVEL_ZH[r.evidenceLevel]}**`);
   lines.push(`- 测试输入数：${r.testedCount}；确认冲突数：${r.conflictCount}；超出覆盖未计入数：${r.uncoveredCount}`);
   lines.push('');
-  lines.push('## 上位法模型原文（已逐字核对）');
+  lines.push('## 上游模型自带引文');
+  lines.push(r.quoteVerbatim ? `文字逐字命中。${sourceDescription(r)}` : '未确认逐字命中，仅供参考。');
   lines.push('');
   lines.push(`> ${r.modelQuote}`);
   lines.push('');
