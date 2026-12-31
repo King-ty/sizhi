@@ -13,6 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { linkModelEditions } from '../lib/verify/edition.ts';
 import { locateModelSource } from '../lib/verify/model-source.ts';
 import { buildCorpusRegistry } from './build-corpus-packs.mjs';
 import { loadUpstreamLawRegistries, resolveLawTitlesOrThrow, quoteVerbatimCorpusCandidates } from './law-source-titles.mjs';
@@ -787,6 +788,7 @@ export async function buildModelData(opts = {}) {
     const source = sourceFiles.get(model.quoteSourceFile);
     Object.assign(model, locateModelSource(model, source));
   }
+  linkModelEditions(catalogModels, sourceFiles);
   sourceFiles.clear();
 
   const manifestPayload = {

@@ -21,6 +21,7 @@ export function modelIndexEntryToSummary(e: ModelsIndexEntry): ModelSummary {
     article: e.article || '',
     paragraph: e.paragraph ?? '',
     edition: e.edition || '',
+    ...(e.editionLink ? { editionLink: e.editionLink } : {}),
     supported: e.supported !== false,
     ...(e.conclusion !== undefined ? { conclusion: e.conclusion } : {}),
     ...(e.precomputeMode ? { precomputeMode: e.precomputeMode } : {}),
@@ -90,6 +91,8 @@ export class IndexModelBridge implements ModelBridge {
     }
     return out;
   }
+
+  async getCatalogVersion() { return (await this.ensureIndex()).versionId; }
 
   async getUpstreamCommit(): Promise<string> {
     const idx = await this.ensureIndex();

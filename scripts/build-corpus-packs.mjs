@@ -84,6 +84,9 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
         titles: makeAliases(titleZh),
         edition: typeof meta.edition === 'string' ? meta.edition : undefined,
         effective: typeof meta.effective === 'string' ? meta.effective : undefined,
+        // Optional explicit evidence only. A consolidated text does not establish present-day validity.
+        currentEdition: meta.current_edition?.edition === meta.edition && meta.current_edition?.status === 'current'
+          ? { edition: meta.edition, asOf: meta.current_edition.as_of, source: meta.current_edition.source } : undefined,
         pack: `corpus-packs/${key}.json`,
         files,
       });
@@ -229,6 +232,7 @@ export function buildCorpusRegistry(subRoot, cfg, outDir) {
       canonicalTitle: e.canonicalTitle,
       edition: e.edition,
       effective: e.effective,
+      currentEdition: e.currentEdition,
       pack: e.pack,
       fileCount: e.files.length,
     };

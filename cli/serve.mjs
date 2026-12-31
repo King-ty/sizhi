@@ -6,6 +6,8 @@ import {
   runSchema, searchInput, selfcheckSchema, specSchema,
 } from '../adapters/request-schema.ts';
 import { accessFailure, withAccess } from '../adapters/node-network.ts';
+import { catalogDate } from '../adapters/catalog-date.ts';
+import { CatalogChanged } from '../lib/bridge/catalog.ts';
 import { modelPage } from '../lib/app/model-list.ts';
 import { installedRuntime } from './runtime-binding.mjs';
 import { pendingDownload } from '../lib/resources/network.ts';
@@ -209,7 +211,7 @@ export async function startSizhiServe(opts = {}) {
         if (pathname === '/api/models' && method === 'GET') {
           const { text, ...params } = parseInput(httpListSchema, query);
           const { bridge } = await getModels();
-          sendJson(res, 200, await modelPage(bridge, { ...params, query: params.query ?? text }));
+          sendJson(res, 200, await modelPage(bridge, { ...params, query: params.query ?? text }, catalogDate()));
           return;
         }
         if (pathname === '/api/spec' && method === 'GET') {
@@ -302,6 +304,7 @@ export async function startSizhiServe(opts = {}) {
       if (!res.headersSent) {
         const pending = pendingDownload(e) ?? accessFailure();
         if (pending) return sendJson(res, 428, pending.toJSON(), { 'Cache-Control': 'no-store' });
+        if (e instanceof CatalogChanged) return sendJson(res, 409, { ok: false, code: 'catalog_changed', error: e.message });
         sendJson(res, e instanceof RequestInputError || e instanceof ModelInputError || e instanceof UnknownModelError ? 400 : 500, { ok: false, error: e instanceof Error ? e.message : String(e) });
       } else {
         try { res.end(); } catch { /* ignore */ }

@@ -1,3 +1,4 @@
+import { acceptsEdition } from './catalog-editions.ts';
 import { normalizeSearchText } from '../search/normalize.ts';
 import { lawNameAliases, normalizeLawName, parseArticleNumber, parseParagraph } from '../verify/citation.ts';
 import type { ModelSummary } from './types.ts';
@@ -40,7 +41,7 @@ export function byFields(m: ModelSummary, q: CatalogFilters) {
   return (q.includeUnsupported || m.supported)
     && (!q.lawId || q.lawId === m.lawId) && (!q.modelId || q.modelId === m.id)
     && byTitle(m, q.lawTitle)
-    && (!q.edition || q.edition === 'all' || q.edition === m.edition)
+    && acceptsEdition(m, q.edition)
     && (q.article === undefined || !!parseArticleNumber(q.article) && parseArticleNumber(q.article) === parseArticleNumber(m.article))
     && (q.paragraph === undefined || !!parseParagraph(q.paragraph) && parseParagraph(q.paragraph) === parseParagraph(m.paragraph));
 }

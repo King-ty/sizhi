@@ -23,7 +23,7 @@
 模型覆盖口径：
 - 桥接扫描上游全库 `CnLaw` 与 `CnLawNational` 源码模块（非白名单、按 100 模块分片提取、支持断点续跑），用 Lean 元程序读取真实类型并自动生成 JSON 编解码与调用 wrapper：支持 `FactStatus`/`Bool`/`Nat`/`Int`/`String`/`Option`/`List`/元组/结构体、无参枚举（`enum` 字符串）、多分支带字段类型（`adt` `{tag,fields}`）、带类型参数结构体/归纳类型实例化、`Fin n`（`fin`）、`Sum`（`sum`）、`Subtype`（筛出合法枚举/数值子集，运行时 `parseSub` 仍把关）、`optParam`/`autoParam` 默认参数剥离、证明字段自动生成（`checkPropWith` 携带提取期合成的显式 `Decidable` 实例）与依赖字段/顶层依赖分支打包；支持有限可枚举定义域函数真值表（`fun-table`）与无限定义域函数公式 DSL（`fn-expr`，纯 Lean `evalDsl` 求值还原真实 Lean 闭包）、返回值函数参数外提与字段点求值、`Prop` 命题输出判定为三值（`kind:"tri"`, `fromProp:true`）；参数总数上限 64（含外提参数），隐式参数由 Lean 推断，0 参常量模型支持。全部映射类别、DSL 算子语义、Prop 判定与样本合法域规则详见 [`docs/bridge-mapping.md`](docs/bridge-mapping.md)；同类规则即代码、法律形式化语言与 Agent 核验工具横向对比见 [`docs/competitive-analysis.md`](docs/competitive-analysis.md)。
 - 模型自带 `quote` 是否逐字不再作为能否接入的条件，统一标 `quoteVerbatim`；给用户看的原文一律由全语料核验器查锁定语料。所有类型可转换模型必须通过通用 schema 样本与预计算组合的原生真跑才标 `supported: true`；wrapper 编译失败子批会自动二分隔离重生成兜底，隔离仍失败或样本运行报错的模型会如实标 `supported: false` 并写明具体原因，不靠跳过失败对拍样本凑数。
-- 运行目录与开发验收数据严格分离：`public/model-data/` 只放运行时资源——精简检索索引 `models-index.json`（v2 按法名、版次及模块建字典，含上游结论约 4.09 MiB，gzip 约 1.32 MiB，上限 8 MiB）与 123 个 `spec-packs/spec-pack-*.json`（含完整 `params`/`result` 与上游说明原文 `conclusion`/`scopeNote`/`externalFacts`/`externalFactsArr`/`assumptions`），外加锁定语料注册表与分包。参数 `name` 为位置名 `p0/p1`，网页表单上方与 `legal_get_model_spec` 完整展示模型说明原文（不做逐参数位置硬贴）。全量 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json` 统一放在根目录独立 `qa-data/`（gitignore，仅供开发者显式 `precompute` 调试与 CI/验收脚本读取）；`dist-web` 与用户运行包**不含任何 `qa-data` 或胖清单文件**（由 `npm run verify` 反向断言把关）。
+- 运行目录与开发验收数据严格分离：`public/model-data/` 只放运行时资源——精简检索索引 `models-index.json`（v2 按法名、版次及模块建字典，含上游结论和日期依据约 4.16 MiB，gzip 约 1.33 MiB，上限 8 MiB）与 123 个 `spec-packs/spec-pack-*.json`（含完整 `params`/`result` 与上游说明原文 `conclusion`/`scopeNote`/`externalFacts`/`externalFactsArr`/`assumptions`），外加锁定语料注册表与分包。参数 `name` 为位置名 `p0/p1`，网页表单上方与 `legal_get_model_spec` 完整展示模型说明原文（不做逐参数位置硬贴）。全量 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json` 统一放在根目录独立 `qa-data/`（gitignore，仅供开发者显式 `precompute` 调试与 CI/验收脚本读取）；`dist-web` 与用户运行包**不含任何 `qa-data` 或胖清单文件**（由 `npm run verify` 反向断言把关）。
 - 当前构建实测（上游锁定 `c1f95ab18…`，本轮原生 `build:models` 与映射提取实测）可算模型为 **24,503 个**、占全库扫描到的 24,503 个公开 `LegalModel` 常量的 **100%**（`catalog.json` 中 `supported:false` 数量为 **0**，wrapper 首轮编译失败批 0、隔离剔除 0，样本/预计算原生真跑排除 0；每模型 8 组 schema 样本共 196,024 条向量连同预计算组合在 `bridge_native` 上全部 `ok:true`），覆盖 **444** 个法律 ID。法条逐字核对语料覆盖上游 428 个法律/规范实体、21,082 个语料 `.md` 文件。
 
 ### 2. 草案对撞（立法预检演示）
@@ -179,6 +179,8 @@ cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 ```
 
 `legal_list_models` 和本地 `/api/models` 都先在指定法名、法律 ID、版次、条款和模型 ID 范围内查目录。没有直接结果才补查上游结论。例如“联合办理”会命中说明文字，返回 `matchMode=conclusion`、`matchedFields` 和补查原因。直接结果翻到末尾时不会切换检索方式。要检索锁定条文与说明其他字段，请使用 `legal_search`。
+
+目录的 `models` 是直接查询结果，`relatedModels` 是同法、同版、同条的其他线索，优先同款。主列表使用 `nextCall`，关联列表使用 `relatedNextCall`，二者均应原样传回。若目录版本变化，重新从第一页开始。`edition` 为原始日期，`canonicalEdition` 为可核实的标准版次或原值。仅在有唯一、当日有效的明确状态依据时默认优先该版。没有此类依据时保留各版，检查 `editionPolicy`。指定 `edition=all` 查看全部，指定具体日期查匹配版。详见[目录与版次](docs/search-and-graph.md#目录与版次)。
 
 `legal_list_models` 的 `detail` 有三档。只找模型位置用 `basic`，默认 `summary` 附上游结论原文。两档均仅读紧凑索引。`full` 按需取本页引文与来源，分包缺失会报告失败。旧版 v1 索引仍可用 `basic` 或 `full`，要读取默认摘要请重建或更新匹配的资源。查到模型后再用 `legal_get_model_spec` 看原始参数与完整说明。
 

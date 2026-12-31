@@ -7,6 +7,7 @@ import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
 import { buildModelReviewMarkdown, computeModelReviewHash, triToZhLabel } from '../../lib/selfcheck/review-export.ts';
 import { ParamValueInput } from './ParamValueInput.tsx';
 import { articleSections } from '../../lib/verify/citation.ts';
+import { editionLabel } from '../../lib/verify/edition.ts';
 import { declaredArticle, locateModelSource, sourceDescription } from '../../lib/verify/model-source.ts';
 import { runQuoteChecks } from '../../lib/verify/quote-check.ts';
 import { useWebCorpus } from '../corpus-loader.ts';
@@ -387,7 +388,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 {m.matchedFields?.includes('conclusion') && <div className="small">{m.conclusion}</div>}
                 {m.quoteVerbatim && <div className="small">{sourceDescription(m)}</div>}
                 <div className="mono small">{m.id}</div>
-                <div className="muted small quote-clamp">版次 {m.edition || '—'} · 参数 {m.paramCount} 个</div>
+                <div className="muted small quote-clamp">版次 {editionLabel(m)} · 参数 {m.paramCount} 个</div>
               </div>
             ))}
           </div>
@@ -403,7 +404,7 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
                 </span>
               </div>
               <div className="mono small muted" data-testid="lib-model-id">{selected.id}</div>
-              <h4>模型声明条文 · 版次 {selected.edition || '未登记'}</h4>
+              <h4>模型声明条文 · 版次 {editionLabel(selected)}</h4>
               {selected.quoteVerbatim && <p className="small" data-testid="lib-source-status">{sourceDescription(selected)}</p>}
               {lockedArticle ? (
                 <div data-testid="locked-article-box">

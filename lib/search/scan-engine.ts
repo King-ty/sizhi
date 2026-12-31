@@ -128,6 +128,7 @@ export class ScanSearchEngine implements SearchEngine {
         matchedRecords += 1;
         modelHits.push({
           modelId: item.ref,
+          edition: item.raw.edition, canonicalEdition: item.raw.canonicalEdition,
           lawTitle: item.lawTitle,
           article: item.article,
           snippet: extractSnippetFromRaw(item.raw.text, item.ntext, terms, fullNormQuery),

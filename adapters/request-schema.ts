@@ -20,6 +20,9 @@ export const listSchema = exact({
   paragraph: locationLabel.refine(value => !!parseParagraph(value), '款号无效').optional(),
   edition: z.union([z.iso.date(), z.literal('all')]).optional(),
   offset: z.number().int().nonnegative().optional().describe('从第几项开始，首项为 0'),
+  relatedLimit: z.number().int().min(1).max(200).optional().describe('同条关联结果数量上限，默认 20'),
+  relatedOffset: z.number().int().nonnegative().optional().describe('仅改变本页关联列表的起点'),
+  catalogVersion: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('请随 nextCall 或 relatedNextCall 原样传回'),
   detail: z.enum(['basic', 'summary', 'full']).optional().describe('basic 只读基础定位，默认 summary 附上游结论，full 再查引文和来源'),
   query: z.string().optional().describe('可选搜索词（法名、条号或模型名）'),
   limit: z.number().int().min(1).max(200).optional().describe('最多返回条数，默认 50'),
@@ -98,7 +101,7 @@ export function queryInput(params: URLSearchParams, search = false): Record<stri
     const name = search && key === 'q' ? 'query' : key;
     if (Object.hasOwn(result, name)) throw new RequestInputError(`重复参数 ${name}`);
     if (['includeGuidance', 'exactLawTitle', 'includeUnsupported', 'all'].includes(name)) result[name] = readBoolean(key, value);
-    else if (['offset', 'limit'].includes(name)) result[name] = readInteger(key, value);
+    else if (['offset', 'limit', 'relatedOffset', 'relatedLimit'].includes(name)) result[name] = readInteger(key, value);
     else result[name] = value;
   }
   return result;

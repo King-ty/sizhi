@@ -1,3 +1,4 @@
+import { canonicalEdition } from '../bridge/catalog-editions.ts';
 import { catalogFor, type CatalogQuery } from '../bridge/catalog.ts';
 import type { ModelBridge, ModelSummary } from '../bridge/types.ts';
 
@@ -8,7 +9,7 @@ export async function describeModels(bridge: ModelBridge, rows: readonly ModelSu
   const describe = async (m: ModelSummary) => {
     const { id, lawId, lawTitle, article, paragraph, edition, supported, skipReason, paramCount,
       quoteVerbatim, sourceStatus = 'unverified', quoteLocation, precomputeMode } = m;
-    const basic = { id, matchedFields: m.matchedFields, lawId, lawTitle, article, paragraph, edition, supported, skipReason, paramCount,
+    const basic = { id, canonicalEdition: canonicalEdition(m), editionDates: m.editionLink?.dates, matchedFields: m.matchedFields, lawId, lawTitle, article, paragraph, edition, supported, skipReason, paramCount,
       quoteVerbatim, sourceStatus, quoteLocation, precomputeMode };
     if (detail === 'basic') return basic;
     if (detail === 'summary') {
@@ -30,10 +31,14 @@ export async function describeModels(bridge: ModelBridge, rows: readonly ModelSu
   return out;
 }
 
-export async function modelPage(bridge: ModelBridge, args: CatalogQuery & { detail?: ModelDetail }) {
+export async function modelPage(bridge: ModelBridge, args: CatalogQuery & { detail?: ModelDetail }, asOf?: string) {
   const { detail = 'summary', ...query } = args;
   const catalog = await catalogFor(bridge);
-  const { models, ...info } = catalog.page(query);
-  return { ...info, detail, nextCall: info.hasMore ? { ...args, detail, offset: info.nextOffset } : null,
+  const { models, ...info } = catalog.page(query, asOf);
+  const context = { ...args, detail, catalogVersion: info.catalogVersion };
+  return { ...info, detail,
+    nextCall: info.hasMore ? { ...context, offset: info.nextOffset, relatedOffset: 0 } : null,
+    relatedNextCall: info.relatedHasMore ? { ...context, relatedOffset: info.relatedNextOffset } : null,
+    allEditionsCall: info.editionPolicy.hidden ? { ...context, edition: 'all', offset: query.all ? undefined : 0, relatedOffset: 0 } : null,
     models: await describeModels(bridge, models, detail) };
 }

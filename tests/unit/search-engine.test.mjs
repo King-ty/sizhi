@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chineseNumeralToInt, normalizeArticleNumbers, normalizeSearchText, splitQueryTerms } from '../../lib/search/normalize.ts';
 import { ScanSearchEngine } from '../../lib/search/scan-engine.ts';
-import { bigramTokens, ftsMatchExpressionFromQuery, SqliteFts5Engine } from '../../lib/search/sqlite-fts5-engine.ts';
+import { bigramTokens, ftsMatchExpressionFromQuery, FTS5_DDL_VERSION, SqliteFts5Engine } from '../../lib/search/sqlite-fts5-engine.ts';
 
 test('中文条号数字解析与检索归一化（十百千两/阿拉伯数字互转一致、空白忽略）', () => {
   assert.equal(chineseNumeralToInt('四十二'), 42);
@@ -72,14 +72,14 @@ test('SqliteFts5Engine：参数化 ? 绑定 MATCH、lawTitle 绑定转义、字�
   const articlesExec = async (sql, params) => {
     calls.push({ sql, params });
     if (sql.includes('pack_info')) {
-      if (params[0] === 'schemaVersion') return [{ v: '1' }];
+      if (params[0] === 'schemaVersion') return [{ v: String(FTS5_DDL_VERSION) }];
       if (params[0] === 'upstreamCommit') return [{ v: 'commit-expected' }];
     }
     return [{ ref: 'f1.md', lawTitle: '虚构劳动法', article: '5', edition: '2024', content: '第五条 哺乳假每天一小时', rank: -2.5 }];
   };
   const modelsExec = async (sql, params) => {
     if (sql.includes('pack_info')) {
-      if (params[0] === 'schemaVersion') return [{ v: '1' }];
+      if (params[0] === 'schemaVersion') return [{ v: String(FTS5_DDL_VERSION) }];
       return [{ v: 'commit-expected' }];
     }
     return [{ ref: 'M1', lawTitle: '虚构劳动法', article: '5', edition: '', content: '哺乳假模型结论', rank: -1.2 }];
@@ -105,7 +105,7 @@ test('SqliteFts5Engine：参数化 ? 绑定 MATCH、lawTitle 绑定转义、字�
 
   const badExec = async (sql, params) => {
     if (sql.includes('pack_info')) {
-      return params[0] === 'schemaVersion' ? [{ v: '1' }] : [{ v: 'commit-OTHER' }];
+      return params[0] === 'schemaVersion' ? [{ v: String(FTS5_DDL_VERSION) }] : [{ v: 'commit-OTHER' }];
     }
     return [];
   };

@@ -88,6 +88,12 @@ test('构建产物：原文压缩检索包与图分片齐全、哈希登记一�
     assert.equal(r.engine, 'sqlite-fts5');
     assert.ok(r.articleHits.length + r.modelHits.length > 0, `sqlite-fts5 搜「${q}」命中应非空`);
   }
+  for (const engine of [scan, rt.engine]) {
+    const r = await engine.search({ query: '两类协助', lawTitle: '反家庭暴力法', scope: 'models' });
+    const match = r.modelHits.find(m => m.modelId.endsWith('.policeResponse'));
+    assert.equal(match.edition, '2016-03-01');
+    assert.equal(match.canonicalEdition, '2015-12-27');
+  }
   await rt.close();
 
   const graph = await createShardedLawGraphEngine({ resources, sha256HexFn: sha256 });

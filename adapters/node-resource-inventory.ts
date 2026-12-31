@@ -1,3 +1,4 @@
+import { SEARCH_INDEX_SQL_VERSION } from '../lib/search/types.ts';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -65,7 +66,12 @@ export function buildInventory(root: string, options: Options, profile?: Profile
   };
   for (const c of selected) for (const file of anchors[c]) add(c, file);
   if (selected.has('models')) {
-    const data = parseModelsIndex(index('models', 'sizhi-models-index'));
+    const encoded = index('models', 'sizhi-models-index');
+    const data = parseModelsIndex(encoded);
+    if (data.versionId) {
+      const { versionId, ...payload } = encoded;
+      if (createHash('sha256').update(JSON.stringify(payload)).digest('hex') !== versionId) throw new Error('目录版本摘要不符。');
+    }
     if (!data.models?.length || !data.specPacks?.length
       || data.models.some((row: { specPackIndex: number }) => !Number.isInteger(row.specPackIndex) || !data.specPacks[row.specPackIndex])) {
       throw new Error('参数分包引用不完整。');
@@ -110,7 +116,7 @@ export function buildInventory(root: string, options: Options, profile?: Profile
   }
   if (selected.has('sqlite')) {
     const data = index('sqlite', 'sizhi-sqlite-search-index');
-    if (data.schemaVersion !== 1 || (m.stats.models && data.models.count !== m.stats.models)
+    if (data.schemaVersion !== SEARCH_INDEX_SQL_VERSION || (m.stats.models && data.models.count !== m.stats.models)
       || (m.stats.corpusFiles && data.articles.count !== m.stats.corpusFiles)) throw new Error('SQLite 索引格式或数据集不同。');
     for (const row of [data.sqliteWasm, data.articles, data.models]) add('sqlite', `model-data/${row.file}`, row);
   }
