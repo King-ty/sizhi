@@ -1,3 +1,6 @@
+import { modelTarget, targetIssue, type ModelTarget } from '../../lib/collide/model-target.ts';
+import { UnknownModelError } from '../../lib/bridge/index-model-bridge.ts';
+import { TargetReview } from './TargetReview.tsx';
 import { articleForReport } from '../report-article.ts';
 import { reportSources } from '../../lib/collide/report-sources.ts';
 import { useRunGuard } from '../useRunGuard.ts';
@@ -25,12 +28,14 @@ import { downloadTextFile } from './ReportPage.tsx';
 
 interface Props {
   draftId: string;
+  target?: ModelTarget;
+  onMigrate: (target: ModelTarget, mapping: ModelInputMapping) => void;
   bridge: ModelBridge;
   engine: 'precompute' | 'wasm';
   selectedModelId: string;
   switchingTo: string;
   onSelectModel: (id: string) => void;
-  onImportSnapshot: (snap: WorkspaceSnapshot) => void;
+  onImportSnapshot: (snap: WorkspaceSnapshot) => string;
   draft: DraftRule;
   setDraft: (d: DraftRule) => void;
   mapping: ModelInputMapping | null;
@@ -52,9 +57,12 @@ const LEVEL_TEXT: Record<string, string> = {
 export function WorkbenchPage(props: Props) {
   const { bridge, engine, selectedModelId, draft, setDraft, mapping, setMapping, z3ClientRef, z3InitRef } = props;
   const { switchingTo, onReport } = props;
-  const [loadedSpec, setSpec] = useState<ModelSpec | null>(null);
-  const spec = !switchingTo && loadedSpec?.id === selectedModelId ? loadedSpec : null;
-  const issue = spec && mapping ? mappingIssue(draft, mapping, spec) : '请先选择模型并完成映射。';
+  const [attempt, setAttempt] = useState(0);
+  const [check, setCheck] = useState<{ id: string; attempt: number; loaded?: ModelSpec; actual?: ModelTarget; problem?: string }>();
+  const checked = !switchingTo && check?.id === selectedModelId && check.attempt === attempt ? check : undefined;
+  const review = checked?.problem ?? (checked?.actual ? targetIssue(props.target, checked.actual, mapping) : null);
+  const spec = review ? null : checked?.loaded ?? null;
+  const issue = spec && mapping ? mappingIssue(draft, mapping, spec) : '请先核对模型并完成映射。';
   const [runMode, setRunMode] = useState<'exhaustive' | 'sample' | 'z3'>('exhaustive');
   const [conflictMode, setConflictMode] = useState<ConflictMode>('both-opposite');
   const [z3Target, setZ3Target] = useState<Z3Target>('draft-any');
@@ -67,7 +75,7 @@ export function WorkbenchPage(props: Props) {
   const [runError, setRunError] = useState('');
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState('');
-  const [importOk, setImportOk] = useState(false);
+  const [importId, setImportId] = useState('');
   const cancelRef = useRef<AbortController | null>(null);
   const beginRun = useRunGuard();
   useLayoutEffect(() => {
@@ -80,16 +88,22 @@ export function WorkbenchPage(props: Props) {
     setProgress('尚未运行');
     setZ3UsedLast(false);
     return () => cancelRef.current?.abort();
-  }, [props.draftId, beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
+  }, [props.draftId, checked, beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
 
   useEffect(() => {
     let cancelled = false;
     if (!selectedModelId) return;
-    bridge.getModelSpec(selectedModelId)
-      .then((s) => { if (!cancelled) setSpec(s); })
-      .catch(() => { if (!cancelled) setSpec(null); });
+    const id = selectedModelId;
+    Promise.all([bridge.getModelSpec(id), bridge.getUpstreamCommit?.()])
+      .then(([loaded, commit]) => {
+        if (!cancelled) setCheck({ id, attempt, loaded, actual: modelTarget(loaded, commit ?? 'unknown') });
+      })
+      .catch(error => {
+        if (!cancelled) setCheck({ id, attempt, problem: error instanceof UnknownModelError
+          ? '原目标不在当前目录中。' : '当前模型的规格或版本无法读取，请重试。' });
+      });
     return () => { cancelled = true; };
-  }, [bridge, selectedModelId]);
+  }, [bridge, selectedModelId, attempt]);
 
   const updateMappingBinding = (argIndex: number, next: MappingBinding) => {
     if (!mapping) return;
@@ -100,7 +114,7 @@ export function WorkbenchPage(props: Props) {
 
   const updateParamBindingFor = (argIndex: number): MappingBinding => {
     const found = mapping?.bindings.find((b) => b.argIndex === argIndex);
-    return found || { argIndex, source: 'const', constValue: 'negated' };
+    return found || { argIndex, source: 'const' };
   };
 
   const setExprList = (key: 'when' | 'unless', list: Expr[]) => setDraft({ ...draft, [key]: list });
@@ -244,6 +258,7 @@ export function WorkbenchPage(props: Props) {
 
   const currentSnapshot: WorkspaceSnapshot = makeBackup({
     selectedModelId,
+    target: props.target,
     engine,
     rule: draft,
     mapping,
@@ -252,12 +267,11 @@ export function WorkbenchPage(props: Props) {
 
   const applyImportedText = (text: string) => {
     setImportError('');
-    setImportOk(false);
+    setImportId('');
     try {
       const snap = parseBackupJson(text);
-      props.onImportSnapshot(snap);
+      setImportId(props.onImportSnapshot(snap));
       setImportText(text);
-      setImportOk(true);
     } catch (e) {
       setImportError(e instanceof Error ? e.message : String(e));
     }
@@ -279,6 +293,8 @@ export function WorkbenchPage(props: Props) {
               </button>
             )}
           </div>
+          {review && <TargetReview key={props.draftId} bridge={bridge} selectedId={selectedModelId}
+            saved={props.target} mapping={mapping} reason={review} onConfirm={props.onMigrate} retry={() => setAttempt(n => n + 1)} />}
           {spec && (
             <>
               <div className="row-between">
@@ -303,7 +319,7 @@ export function WorkbenchPage(props: Props) {
           <div data-testid="mapping-list">
             {spec && mapping && spec.params.map((p) => (
               <div key={p.index}>
-                <ParamMappingRow param={p} binding={updateParamBindingFor(p.index)} draftVars={draft.vars} onChange={(next) => updateMappingBinding(p.index, next)} />
+                <ParamMappingRow param={p} pending={!mapping.bindings.some(b => b.argIndex === p.index)} binding={updateParamBindingFor(p.index)} draftVars={draft.vars} onChange={(next) => updateMappingBinding(p.index, next)} />
                 <div className="muted small param-hint">提示：{spec.conclusion.slice(0, 90)}…</div>
               </div>
             ))}
@@ -494,7 +510,7 @@ export function WorkbenchPage(props: Props) {
           }} />
         </div>
         {importError && <div className="error-text" data-testid="import-error">{importError}</div>}
-        {importOk && <div className="ok-text" data-testid="import-success">已作为独立草案读入。保存状态请看工作区，目标和映射请在运行前核对。</div>}
+        {importId === props.draftId && spec && <div className="ok-text" data-testid="import-success">已作为独立草案读入。保存状态请看工作区，目标和映射请在运行前核对。</div>}
       </section>
     </div>
   );
