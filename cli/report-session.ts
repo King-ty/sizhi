@@ -1,6 +1,8 @@
 import { z } from 'zod';
-import { reportCategories, reportReader, reportViews } from '../lib/selfcheck/report-reader.ts';
-import type { SelfCheckReport } from '../lib/selfcheck/types.ts';
+import { reportCategories, reportViews } from '../lib/selfcheck/report-reader.ts';
+import { createReportStore } from '../lib/app/report-store.ts';
+import { readPreferences } from '../adapters/node-network.ts';
+import { reportFiles } from '../adapters/node-report-files.ts';
 
 export const readReportSchema = z.strictObject({
   reportId: z.string().regex(/^[a-f0-9]{32}$/).describe('本次 MCP 会话内的报告 ID，不能用 reportHash 替代。'),
@@ -13,28 +15,15 @@ export const readReportSchema = z.strictObject({
 });
 
 /** Created once per actual client session. Retain only results, never requests. */
-export function reportSession() {
-  const readers = new Map<string, ReturnType<typeof reportReader>>();
+export function reportSession(prefs = readPreferences()) {
+  const store = createReportStore(prefs.reportLimit, prefs.saveReports === true ? reportFiles() : undefined);
   return {
-    remember(report: SelfCheckReport, resume?: string) {
-      if (resume && report.keyFacts.dependence?.proofBatch?.status !== 'invalid-resume') {
-        for (const [id, prior] of readers) {
-          if (prior.summary.proofBatch?.continuation === resume) readers.delete(id);
-        }
-      }
-      const reader = reportReader(report);
-      if (readers.size >= 4) readers.delete(readers.keys().next().value!);
-      readers.set(reader.summary.reportId, reader);
-      return reader.summary;
-    },
+    ...store,
     read(input: z.infer<typeof readReportSchema>) {
       const { reportId, view, itemId, category, status, start, limit } = input;
-      const reader = readers.get(reportId);
-      if (!reader) throw new Error('报告已失效或不属于本会话，请使用最新报告 ID。');
       if ((view === 'detail' || view === 'proof') !== !!itemId) throw new Error('仅 detail 和 proof 需要 itemId。');
       if (view !== 'items' && [category, status, start, limit].some(v => v !== undefined)) throw new Error('仅 items 可使用分页和筛选。');
-      return reader.read(input);
+      return store.read(reportId, input);
     },
-    clear() { readers.clear(); },
   };
 }

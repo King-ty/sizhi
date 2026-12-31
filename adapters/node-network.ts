@@ -11,6 +11,8 @@ import { type Extension, extensions } from '../lib/resources/manifest.ts';
 import type { SearchEngineKind } from '../lib/search/types.ts';
 
 export interface Preferences {
+  saveReports?: boolean;
+  reportLimit?: number;
   network: NetworkMode;
   searchEngine?: SearchEngineKind;
 }
@@ -41,6 +43,17 @@ export function setNetworkMode(network: NetworkMode) {
 export function setSearchEngine(searchEngine: SearchEngineKind) {
   if (!['scan', 'sqlite-fts5'].includes(searchEngine)) throw new Error('searchEngine 只支持 scan 和 sqlite-fts5。');
   return savePreferences({ ...readPreferences(), searchEngine });
+}
+
+export function setReportPolicy(key: string, value: string) {
+  const prefs = readPreferences();
+  if (key === 'save-reports' && ['on', 'off'].includes(value)) {
+    return savePreferences({ ...prefs, saveReports: value === 'on' });
+  }
+  if (key === 'report-limit' && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) {
+    return savePreferences({ ...prefs, reportLimit: Number(value) });
+  }
+  throw new Error('save-reports 使用 on 或 off，report-limit 使用正整数。');
 }
 
 function savePreferences(next: Preferences) {
