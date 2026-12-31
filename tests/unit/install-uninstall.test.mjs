@@ -279,7 +279,7 @@ test('CLI 契约：--dry-run 零落盘；非交互无 --yes 拒绝写入；带 -
   const sk = path.join(dir, 'cli-sk');
 
   const dry = collectIo();
-  const dryRc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe, '--dry-run', '--json'], 'install', dry.io);
+  const dryRc = await runInstallCli(['--with-mcp', '--config', cfg, '--skill-dir', sk, '--executable', fakeExe, '--dry-run', '--json'], 'install', dry.io);
   assert.equal(dryRc, 0);
   const dryJson = JSON.parse(dry.getOut());
   assert.equal(dryJson.plan, true);
@@ -287,13 +287,13 @@ test('CLI 契约：--dry-run 零落盘；非交互无 --yes 拒绝写入；带 -
   assert.equal(fs.existsSync(sk), false, '--dry-run 不得创建 Skill 目录');
 
   const noYes = collectIo();
-  const noYesRc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe], 'install', noYes.io);
+  const noYesRc = await runInstallCli(['--with-mcp', '--config', cfg, '--skill-dir', sk, '--executable', fakeExe], 'install', noYes.io);
   assert.equal(noYesRc, 1);
   assert.ok(noYes.getOut().includes('--yes'));
   assert.equal(fs.existsSync(cfg), false, '非交互缺 --yes 零写入');
 
   const yes = collectIo();
-  const yesRc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe, '--yes', '--json'], 'install', yes.io);
+  const yesRc = await runInstallCli(['--with-mcp', '--config', cfg, '--skill-dir', sk, '--executable', fakeExe, '--yes', '--json'], 'install', yes.io);
   assert.equal(yesRc, 0);
   const yesJson = JSON.parse(yes.getOut());
   assert.equal(yesJson.ok, true);
@@ -344,13 +344,13 @@ test('CLI 交互确认：缺 scope 先问范围、同名冲突询问是否覆盖
   fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
   fs.writeFileSync(cfgPath, JSON.stringify({ mcpServers: { sizhi: { command: '/old/other' } } }));
 
-  const rc1 = await runInstallCli(['--scope', 'project', '--project-dir', proj, '--agent', 'cursor', '--executable', fakeExe], 'install', ttyInstall.io);
+  const rc1 = await runInstallCli(['--with-mcp', '--scope', 'project', '--project-dir', proj, '--agent', 'cursor', '--executable', fakeExe], 'install', ttyInstall.io);
   assert.equal(rc1, 1, '冲突覆盖问题答非 y 应取消');
   assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi.command, '/old/other');
 
   const ans2 = ['y', 'y'];
   const tty2 = collectIo({ isTTY: true, ask: async () => ans2.shift() });
-  const rc2 = await runInstallCli(['--config', cfgPath, '--executable', fakeExe], 'install', tty2.io);
+  const rc2 = await runInstallCli(['--with-mcp', '--config', cfgPath, '--executable', fakeExe], 'install', tty2.io);
   assert.equal(rc2, 0, '交互确认覆盖并确认执行应成功');
   assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi.command, fakeExe);
 
@@ -391,10 +391,10 @@ test('CLI 参数非法与非法 JSON 配置：退出码 2 且不写文件', asyn
   const badJsonFile = path.join(dir, 'bad.json');
   fs.writeFileSync(badJsonFile, '{ invalid json', 'utf8');
   const badJson = collectIo();
-  assert.equal(await runInstallCli(['--config', badJsonFile, '--executable', fakeExe, '--yes'], 'install', badJson.io), 2);
+  assert.equal(await runInstallCli(['--with-mcp', '--config', badJsonFile, '--executable', fakeExe, '--yes'], 'install', badJson.io), 2);
   assert.equal(fs.readFileSync(badJsonFile, 'utf8'), '{ invalid json');
   const cdProj = collectIo();
-  assert.equal(await runInstallCli(['--scope', 'project', '--project-dir', dir, '--agent', 'claude-desktop', '--executable', fakeExe, '--yes'], 'install', cdProj.io), 2);
+  assert.equal(await runInstallCli(['--with-mcp', '--scope', 'project', '--project-dir', dir, '--agent', 'claude-desktop', '--executable', fakeExe, '--yes'], 'install', cdProj.io), 2);
   assert.equal(fs.existsSync(path.join(dir, '.claude.json')), false);
 });
 
@@ -402,7 +402,7 @@ test('安装路径为空、配置组格式不合法或安装记录缺项时不�
   const { dir, fakeExe } = setupTemp(t);
   const configPath = path.join(dir, 'target.json');
   const { io } = collectIo();
-  assert.equal(await runInstallCli(['--config', ' ', '--executable', fakeExe, '--yes'], 'install', io), 2);
+  assert.equal(await runInstallCli(['--with-mcp', '--config', ' ', '--executable', fakeExe, '--yes'], 'install', io), 2);
   const opts = { configPath, executablePath: fakeExe, skipSkill: true };
   const prior = JSON.stringify({ mcpServers: null });
   fs.writeFileSync(configPath, prior);
@@ -419,4 +419,38 @@ test('安装路径为空、配置组格式不合法或安装记录缺项时不�
   assert.ok(planUninstall(opts).receiptWarning);
   assert.equal(uninstallAgentIntegration(opts).removedEntry, false);
   assert.equal(fs.readFileSync(configPath, 'utf8'), unchanged);
+});
+
+test('首次 CLI 安装只放 Skill，不读写已有 MCP 文件，升级可加装', async t => {
+  const { dir, fakeExe } = setupTemp(t);
+  const cfg = path.join(dir, 'standalone.json');
+  fs.writeFileSync(cfg, '{"other":true}');
+  const args = ['--config', cfg, '--skill-dir', path.join(dir, 'only'), '--executable', fakeExe, '--yes'];
+  const run = (action, extra = []) => runInstallCli([...args, ...extra], action, collectIo().io);
+  assert.equal(await run('install'), 0);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), '{"other":true}');
+  assert.ok(fs.existsSync(path.join(dir, 'only', 'legal-verifier', 'SKILL.md')));
+  assert.equal(await run('install', ['--with-mcp']), 0);
+  assert.equal(await run('install'), 0);
+  assert.equal(JSON.parse(fs.readFileSync(cfg)).mcpServers.sizhi.command, fakeExe);
+  assert.equal(await run('uninstall'), 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(cfg)), { other: true });
+});
+
+test('首次交互默认只装 Skill，写盘另询，取消不写入，卸载不动其他 MCP', async t => {
+  const { dir, fakeExe } = setupTemp(t);
+  const cfg = path.join(dir, 'prior.json'), prev = process.env.SIZHI_CONFIG_DIR;
+  process.env.SIZHI_CONFIG_DIR = path.join(dir, 'preferences');
+  t.after(() => { if (prev === undefined) delete process.env.SIZHI_CONFIG_DIR; else process.env.SIZHI_CONFIG_DIR = prev; });
+  const prior = '{"mcpServers":{"sizhi":{"command":"external"}}}';
+  fs.writeFileSync(cfg, prior);
+  const args = ['--config', cfg, '--skill-dir', path.join(dir, 'skills'), '--executable', fakeExe];
+  const answers = ['', '', 'n', '', 'y', 'y'];
+  const io = collectIo({ isTTY: true, ask: async () => answers.shift() }).io;
+  assert.equal(await runInstallCli(args, 'install', io), 1);
+  assert.equal(fs.existsSync(process.env.SIZHI_CONFIG_DIR), false);
+  assert.equal(await runInstallCli(args, 'install', io), 0);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.SIZHI_CONFIG_DIR, 'preferences.json'))).saveReports, true);
+  assert.equal(await runInstallCli([...args, '--yes', '--force'], 'uninstall', collectIo().io), 0);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), prior);
 });

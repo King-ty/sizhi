@@ -473,7 +473,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
     const skillDir = path.join(cfgDir, 'skills');
     const origCfg = { mcpServers: { other: { command: '/usr/bin/true', args: [] } } };
     fs.writeFileSync(cfgPath, JSON.stringify(origCfg, null, 2) + '\n');
-    const inst = await runBin(smallBin, ['install', '--config', cfgPath, '--skill-dir', skillDir, '--executable', smallBin, '--agent', 'auto', '--yes'], { env: baseEnv, cwd: cleanCwd });
+    const inst = await runBin(smallBin, ['install', '--with-mcp', '--config', cfgPath, '--skill-dir', skillDir, '--executable', smallBin, '--agent', 'auto', '--yes'], { env: baseEnv, cwd: cleanCwd });
     assertTrue(inst.code === 0, `二进制 install 失败：${inst.stderr}\n${inst.stdout}`);
     const writtenCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     assertTrue(writtenCfg.mcpServers.sizhi.command === smallBin && path.isAbsolute(writtenCfg.mcpServers.sizhi.command), 'install 写入 command 非可执行绝对路径');

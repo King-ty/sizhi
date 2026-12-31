@@ -50,6 +50,8 @@ export interface IntegrationOptions {
   skillContent?: string;
   skillExamples?: Record<string, string | Buffer>;
   skipSkill?: boolean;
+  optionalMcp?: boolean;
+  withMcp?: boolean;
   overwriteApproved?: boolean;
   force?: boolean;
   removeModified?: boolean;
@@ -365,14 +367,15 @@ function readReceipt(configPath: string): { receipt: Receipt | null; warning: st
 
 export function planInstall(opts: IntegrationOptions = {}) {
   const target = resolveSingleTarget(opts, 'install');
-  const executable = resolveDefaultExecutable(opts);
+  const { receipt, warning: receiptWarning } = readReceipt(target.configPath);
+  const register = !opts.optionalMcp || !!opts.withMcp || !!opts.skipSkill || !!receipt?.serverEntrySha256;
+  const executable = register ? resolveDefaultExecutable(opts) : '';
   const args = Array.isArray(opts.args) ? opts.args.slice() : ['mcp'];
-  const skipSkill = Boolean(opts.skipSkill);
+  const skipSkill = Boolean(opts.skipSkill || (opts.optionalMcp && receipt?.serverEntrySha256 && !receipt.skillDir && !opts.withMcp));
   const serverEntry = opts.env ? { command: executable, args, env: opts.env } : { command: executable, args };
   const serverEntrySha256 = sha256Hex(canonical(serverEntry));
 
-  const { existed, raw, obj } = readConfigFileSafe(target.configPath);
-  const { receipt, warning: receiptWarning } = readReceipt(target.configPath);
+  const { existed, raw, obj } = register ? readConfigFileSafe(target.configPath) : { existed: false, raw: '', obj: {} as Config };
 
   const configKey = resolveConfigKey(opts, target, obj, receipt);
   const prev = obj[configKey];
@@ -382,7 +385,7 @@ export function planInstall(opts: IntegrationOptions = {}) {
   const curGroup = prev ?? {};
   const existingEntry = curGroup[MCP_ENTRY_KEY];
 
-  let entryAction = 'add';
+  let entryAction = register ? 'add' : 'skip';
   let entryConflictReason = '';
   if (existingEntry !== undefined) {
     if (canonical(existingEntry) === canonical(serverEntry)) {
@@ -404,7 +407,7 @@ export function planInstall(opts: IntegrationOptions = {}) {
 
   const next = { ...obj, [configKey]: { ...curGroup, [MCP_ENTRY_KEY]: serverEntry } };
   const nextRaw = existed ? formatJsonLike(raw, next) : JSON.stringify(next, null, 2) + '\n';
-  const configChanged = !existed || nextRaw !== raw;
+  const configChanged = register && (!existed || nextRaw !== raw);
 
   const skillDir = path.join(target.skillBase, SKILL_DIR_NAME);
   const skillItems = [];
@@ -438,7 +441,7 @@ export function planInstall(opts: IntegrationOptions = {}) {
     if (s.action === 'overwrite-conflict') conflicts.push(`Skill 文件已存在且与安装记录不符或未被本工具登记：${s.path}`);
   }
 
-  const createdConfigFile = receipt ? Boolean(receipt.createdConfigFile) : !existed;
+  const createdConfigFile = register && (receipt?.serverEntrySha256 ? Boolean(receipt.createdConfigFile) : !existed);
   return {
     ok: true,
     action: 'install' as const,
@@ -463,6 +466,8 @@ export function planInstall(opts: IntegrationOptions = {}) {
     serverEntrySha256,
     receiptPath: receiptPathFor(target.configPath),
     receiptFound: Boolean(receipt),
+    previousSkillDir: receipt?.skillDir ?? null,
+    previousSkillFiles: receipt?.skillFiles ?? {},
     receiptWarning,
     hasExistingConfig: existed,
     createdConfigFile,
@@ -513,10 +518,10 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
     tool: 'sizhi',
     configPath: p.configPath,
     configKey: p.configKey,
-    serverEntry: p.serverEntry,
-    serverEntrySha256: p.serverEntrySha256,
-    skillDir: p.skillDir,
-    skillFiles: p.skipSkill ? {} : installedSkillHashes,
+    serverEntry: p.entryAction === 'skip' ? null : p.serverEntry,
+    serverEntrySha256: p.entryAction === 'skip' ? '' : p.serverEntrySha256,
+    skillDir: p.skipSkill ? p.previousSkillDir : p.skillDir,
+    skillFiles: p.skipSkill ? p.previousSkillFiles : installedSkillHashes,
     createdConfigFile: p.createdConfigFile,
     installedAt: new Date().toISOString(),
   };
@@ -550,8 +555,9 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
 
 export function planUninstall(opts: IntegrationOptions = {}) {
   const target = resolveSingleTarget(opts, 'uninstall');
-  const { existed, raw, obj } = readConfigFileSafe(target.configPath);
   const { receipt, warning: receiptWarning } = readReceipt(target.configPath);
+  const { existed, raw, obj } = receipt?.serverEntry === null && !receipt.serverEntrySha256
+    ? { existed: false, raw: '', obj: {} as Config } : readConfigFileSafe(target.configPath);
   const configKey = opts.configKey || (receipt && receipt.configKey) || target.presetKey || (isPlainObject(obj.servers) && !isPlainObject(obj.mcpServers) ? 'servers' : 'mcpServers');
   const group = isPlainObject(obj[configKey]) ? obj[configKey] : {};
   const currentEntry = group[MCP_ENTRY_KEY];
@@ -705,7 +711,7 @@ export function uninstallAgentIntegration(opts: IntegrationOptions = {}) {
         if (fs.existsSync(absP)) remainingSkillFiles[rel] = h;
       }
     }
-    if (!entryRemoved || Object.keys(remainingSkillFiles).length > 0) {
+    if ((!entryRemoved && p.receipt.serverEntry !== null) || Object.keys(remainingSkillFiles).length > 0) {
       const updatedReceipt = {
         ...p.receipt,
         serverEntry: entryRemoved ? null : p.receipt.serverEntry,

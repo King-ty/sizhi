@@ -115,9 +115,13 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 源码仓库开发调试时可在仓库根目录运行 `npm run fetch:artifacts`（默认只拉运行时资源到 `public/`；加 `-- --include-qa` 额外拉取开发/CI 验收资源到独立 `qa-data/`）或自行 `npm run build:models` / `npm run build:wasm`。给终端用户/Agent 使用推荐下面三条路径：
 
-### 方式一：本地已装 MCP（本地 Agent 首选，最省事）
+### 接入优先级
 
-- 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。
+本机能执行命令时优先用下文 CLI 方式。首次 sizhi install 默认安装 Skill，--with-mcp 加装 MCP。单次 CLI 关闭报告保存时退出即无法按 ID 回查。优先读取已有报告，只有原输入与授权齐备时才重算。不得擅自写入卷宗、开启持久化或追加全量证明。
+
+### 方式一：本地已装 MCP（可选接入）
+
+- 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install --with-mcp` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。
 - 手动配置 stdio MCP 时命令就是 `<sizhi可执行绝对路径>`，参数 `["mcp"]`（在源码仓库内也可 `npm run mcp` 或 `node --experimental-strip-types cli/mcp-server.mjs`）。
 - 7 个只读工具：
   1. `legal_search` `{ query, scope?, engine?, lawTitle?, exactLawTitle?, includeGuidance?, limit?, offset? }`：全文检索找法条正文与候选模型（案情口语/概念第一步线索来源，不判结论对错）。`engine` 默认 `"scan"`（原文内存精确子串扫描、中文条号数字归一化如「第四十二条」↔「第42条」、空格分词 AND、透明打分与 `matchReason`，零安装开箱即用）；`scope` 默认 `"all"`（可 `"articles"` 仅法条或 `"models"` 仅模型说明）。`lawTitle` 默认子串匹配（传 `"档案法"` 会同时匹配「档案法实施条例」）；要只查母法本身须同时传 `lawTitle: "中华人民共和国档案法"` 和 `exactLawTitle: true`（规范化后全称精确匹配）。`engine: "sqlite-fts5"` 为可选 BM25 索引，须先用 `sizhi search-engine install sqlite` 一键安装（或网页一键安装按钮）；若报未安装错误，按错误提示运行安装命令或改用 `scan`，不要反复盲试。默认返回 `guidance` 上位法核对提示数组（传 `includeGuidance: false` 关闭，关闭时响应不含 `guidance` 键）：`kind: "statutory-basis"` 为上游行政法规库锁表登记的本法第一条明文制定依据（附 `clause` 原句与 `sourceLawTitle`），`kind: "scenario"` 为处罚/许可/强制场景通用建议，`kind: "non-law-level"` 为来源规范层级非法律提醒；带 `suggestedCall` 的项可直接 `legal_search({ ...item.suggestedCall })` 再查一次目标母法范围内的候选条文与模型。

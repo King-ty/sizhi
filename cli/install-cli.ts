@@ -1,3 +1,4 @@
+import { readPreferences, setReportPolicy } from '../adapters/node-network.ts';
 import readline from 'node:readline/promises';
 import {
   type Action, type IntegrationOptions, IntegrationError, messageOf, usageError, resolveSingleTarget,
@@ -18,7 +19,8 @@ function formatPlanText(p: ReturnType<typeof planInstall | typeof planUninstall>
   lines.push(`  配置文件：${p.configPath}`);
   lines.push(`  配置分组键：${p.configKey}`);
   if (p.action === 'install') {
-    lines.push(`  注册程序：${p.command} ${p.args.join(' ')}`);
+    if (!p.command) lines.push("  仅安装 Skill，使用本地 CLI。加装 MCP 可传 --with-mcp。");
+    else lines.push(`  注册程序：${p.command} ${p.args.join(' ')}`);
     lines.push(`  Skill 目录：${p.skillDir || '（--no-skill 跳过）'}`);
     lines.push(`  配置动作：${p.entryAction}${p.configChanged ? '' : '（无内容变化，不重写）'}`);
     if (p.entryAction === 'update-owned') {
@@ -41,7 +43,7 @@ function formatPlanText(p: ReturnType<typeof planInstall | typeof planUninstall>
     lines.push('  提示：备份文件不会被删除；卸载后请重启 Agent 生效');
   }
   if (p.receiptPath) lines.push(`  安装记录文件：${p.receiptPath}`);
-  lines.push('  注意：操作完成后需重启对应 Agent（或重开会话）使 MCP 配置生效');
+  if (p.action !== 'install' || p.command) lines.push('  注意：操作完成后需重启对应 Agent（或重开会话）使 MCP 配置生效');
   return lines.join('\n');
 }
 
@@ -50,7 +52,8 @@ function formatResultText(r: ReturnType<typeof installAgentIntegration | typeof 
   if (r.action === 'install') {
     lines.push(`[安装完成] ${r.agentLabel} · ${r.scopeLabel}`);
     lines.push(`  配置文件：${r.configPath}（${r.configChanged ? '已写入' : '无变化'}，键 ${r.configKey}.sizhi）`);
-    lines.push(`  程序路径：${r.command} ${r.args.join(' ')}`);
+    if (!r.command) lines.push("  CLI + Skill 已就绪。未注册 MCP。");
+    else lines.push(`  程序路径：${r.command} ${r.args.join(' ')}`);
     if (r.skillDir) lines.push(`  Skill 已安装到：${r.skillDir}（SKILL.md 与 3 个示例文件）`);
     for (const b of r.backupPaths || []) lines.push(`  已创建备份：${b}`);
     lines.push(`  安装记录：${r.receiptPath}`);
@@ -67,7 +70,7 @@ function formatResultText(r: ReturnType<typeof installAgentIntegration | typeof 
     if (r.deletedConfigFile === false && r.configChanged) lines.push('  原配置文件已保留（仅移除未改动的 sizhi 键，未删除整个原有文件）');
   }
   for (const n of r.notes || []) lines.push(`  说明：${n}`);
-  lines.push('  提醒：请重启对应 Agent（或重开会话）使 MCP 配置变更生效');
+  if (r.action !== 'install' || r.command) lines.push('  提醒：请重启对应 Agent（或重开会话）使 MCP 配置变更生效');
   return lines.join('\n');
 }
 
@@ -75,7 +78,7 @@ function isYesAnswer(s: string) {
   return /^(y|yes)$/i.test(String(s || '').trim());
 }
 
-const CLI_USAGE_TEXT = '用法：sizhi install|uninstall [--scope user|project [--project-dir <目录>]] [--agent claude-code|cursor|claude-desktop|vscode|auto] [--config <文件> [--skill-dir <目录>]] [--config-key <键>] [--executable <路径>] [--no-skill] [--dry-run] [-y|--yes] [--force] [--json]';
+const CLI_USAGE_TEXT = '用法：sizhi install|uninstall [--scope user|project [--project-dir <目录>]] [--agent claude-code|cursor|claude-desktop|vscode|auto] [--config <文件> [--skill-dir <目录>]] [--config-key <键>] [--executable <路径>] [--with-mcp | --no-skill] [--dry-run] [-y|--yes] [--force] [--json]';
 
 function parseCliArgs(argv: string[]) {
   const opts: IntegrationOptions = { agent: 'auto', args: ['mcp'] };
@@ -94,6 +97,7 @@ function parseCliArgs(argv: string[]) {
       if (!argv[i + 1]?.trim() || argv[i + 1].startsWith('--')) throw usageError(`参数 ${a} 缺少值\n${CLI_USAGE_TEXT}`);
       opts[valueFlags[a as keyof typeof valueFlags]] = argv[++i];
     } else if (a === '--no-skill') opts.skipSkill = true;
+    else if (a === '--with-mcp') opts.withMcp = true;
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--force') opts.force = true;
     else if (a === '--yes' || a === '-y') opts.yes = true;
@@ -180,6 +184,17 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
     const targetCheck = await resolveTargetInteractive();
     if (!targetCheck.ok) return fail(targetCheck.code, targetCheck.msg);
 
+    let saveReports: string | undefined;
+    if (action === 'install') {
+      opts.optionalMcp = true;
+      if (isTTY && !opts.yes && !opts.dryRun && askFn && !opts.skipSkill && !opts.withMcp && !planInstall(opts).receiptFound) {
+        opts.withMcp = isYesAnswer(String(await askFn('默认使用 CLI 和 Skill。需要额外注册 MCP 吗？[y/N] ')).trim());
+        if (readPreferences().saveReports === undefined) {
+          const answer = String(await askFn('本地保存的完整报告可能含卷宗原话。关闭后单次 CLI 退出无法按编号回查，可用原输入重算。允许本机保存吗？[y/N] ')).trim();
+          saveReports = isYesAnswer(answer) ? 'on' : 'off';
+        }
+      }
+    }
     if (opts.dryRun) {
       if (action === 'uninstall') {
         const p = planUninstall(opts);
@@ -222,6 +237,7 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
         if (!isYesAnswer(ans)) return fail(1, '已取消安装，未做任何改动。');
       }
       const res = installAgentIntegration({ ...opts, overwriteApproved: allowOverwrite });
+      if (saveReports) setReportPolicy('save-reports', saveReports);
       writeOut(opts.json ? JSON.stringify(res, null, 2) : formatResultText(res));
       return 0;
     }
