@@ -1,5 +1,5 @@
-import type { LogicBuilderGraph } from '../lib/logic-builder/graph.ts';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { BuilderSession } from './useBuilderGraph.ts';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { JsonValue } from '../lib/bridge/types.ts';
 import type { ReviewDraft } from './components/ManualSelfCheck.tsx';
 import { ThemeSwitcher } from './components/ThemeSwitcher.tsx';
@@ -23,7 +23,7 @@ export function App() {
   }));
   const [opened, setOpened] = useState(tab === 'workbench');
   const [requested, setRequested] = useState<{ id: string } | null>(null);
-  const builder = useRef<LogicBuilderGraph | null>(null);
+  const [builder] = useState<BuilderSession>(() => ({ current: null, mode: { current: false } }));
   const [review, setReview] = useState<ReviewDraft>({ text: '' });
 
   const setTab = (next: PageName, text?: string) => {

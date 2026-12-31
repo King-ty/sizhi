@@ -5,7 +5,7 @@ import { LOGIC_PRESETS } from '../lib/logic-builder/presets.ts';
 import type { ScopePrompt } from './components/ReferenceDialog.tsx';
 
 type Graph = LogicBuilderGraph;
-export type BuilderSession = { current: Graph | null };
+export type BuilderSession = { current: Graph | null; mode?: { current: boolean } };
 type Transform = (graph: Graph, nodeId: string, edgeId: (id: string) => string) => Graph;
 
 export function useBuilderGraph(sessionRef?: BuilderSession) {
