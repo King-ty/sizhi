@@ -102,8 +102,12 @@ function formatSearchHuman(res) {
     '司直全文检索结果',
     `  引擎：${engineLabel}`,
     `  查询：「${res.query}」  范围：${scopeLabel}`,
-    `  本次返回：法条 ${res.articleHits.length} 条、模型 ${res.modelHits.length} 条（匹配统计见 stats：扫描候选 ${res.stats?.scannedRecords ?? 0}，匹配 ${res.stats?.matchedRecords ?? 0}）`,
+    `  本次返回：法条 ${res.articleHits.length} 条、模型 ${res.modelHits.length} 条（匹配统计见 stats：扫描候选 ${res.stats?.scannedRecords ?? 0}，匹配${res.stats.exact ? '共' : '至少'} ${res.stats.matchedRecords}）`,
   ];
+  for (const [name, page] of [['法条', res.page.articles], ['模型', res.page.models]]) {
+    if (!page) continue;
+    lines.push(`  ${name}${page.total !== undefined ? `共 ${page.total} 条` : `至少 ${page.lowerBound} 条`}${page.hasMore ? `，下一页 --offset ${page.nextOffset}` : ''}`);
+  }
   if (res.location) {
     lines.push(locationSummary(res.location));
     for (const title of res.location.candidates ?? []) lines.push(`  《${title}》`);
@@ -201,14 +205,15 @@ export async function runSearchCli(argv = [], io = {}) {
   let jsonMode = argv.includes('--json');
   try {
     const { flags, positional } = parseFlags(argv, {
-      bools: new Set(['offline', 'json', 'exact-law-title', 'no-guidance']),
-      vals: new Set(['query', 'engine', 'scope', 'law-title', 'limit', 'offset', 'install-dir', 'cache-dir', 'base-url', 'resources-dir']),
+      bools: new Set(['offline', 'json', 'exact-law-title', 'no-guidance', 'exact-total']),
+      vals: new Set(['query', 'engine', 'scope', 'law-title', 'edition', 'limit', 'offset', 'install-dir', 'cache-dir', 'base-url', 'resources-dir']),
     });
     jsonMode = Boolean(flags.json);
     const query = flags.query !== undefined ? [flags.query, ...positional].join(' ') : positional.join(' ');
     if (!query || !query.trim()) throw new Error('搜索关键词不能为空。用法：sizhi search <关键词...> [--engine scan|sqlite-fts5] [--scope all|models|articles] [--json]');
     const { request, engine } = searchInput({
       query, scope: flags.scope, engine: flags.engine, lawTitle: flags['law-title'],
+      edition: flags.edition, exactTotal: flags['exact-total'],
       exactLawTitle: flags['exact-law-title'], includeGuidance: !flags['no-guidance'],
       limit: readInteger('--limit', flags.limit), offset: readInteger('--offset', flags.offset),
     });

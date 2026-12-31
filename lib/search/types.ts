@@ -6,6 +6,8 @@ export interface SearchRequest {
   scope?: SearchScope;
   lawTitle?: string;
   exactLawTitle?: boolean;
+  edition?: string;
+  exactTotal?: boolean;
   includeGuidance?: boolean;
   limit?: number;
   offset?: number;
@@ -105,13 +107,21 @@ export interface ModelHit {
   matchReason: string;
 }
 
+export interface SearchPage {
+  hasMore: boolean;
+  nextOffset: number | null;
+  total?: number;
+  lowerBound?: number;
+}
+
 export interface SearchResponse {
   engine: SearchEngineKind;
   query: string;
   scope: SearchScope;
   articleHits: ArticleHit[];
   modelHits: ModelHit[];
-  stats: { scannedRecords: number; matchedRecords: number };
+  stats: { scannedRecords: number; matchedRecords: number; exact: boolean };
+  page: { offset: number; limit: number; articles?: SearchPage; models?: SearchPage };
   guidance?: SearchGuidanceItem[];
   crossArticleHints?: CrossArticleHint[];
   location?: {
@@ -162,7 +172,7 @@ export interface ScanTextPack {
   records: unknown[];
 }
 
-export const SEARCH_INDEX_SQL_VERSION = 4;
+export const SEARCH_INDEX_SQL_VERSION = 5;
 export const SEARCH_TEXT_PACK_VERSION = 3;
 export const LAW_BASIS_PACK_FORMAT = 'sizhi-law-basis-pack' as const;
 export const LAW_BASIS_PACK_VERSION = 1;

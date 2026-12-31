@@ -48,6 +48,8 @@ export const searchSchema = exact({
   engine: z.enum(['scan', 'sqlite-fts5']).optional().describe('检索引擎：scan 默认原文精确扫描；sqlite-fts5 可选 BM25 索引（需先一键安装）'),
   lawTitle: nonempty.optional().describe('可选限定法律名称子串（如“劳动合同法”）'),
   exactLawTitle: z.boolean().optional().describe('为 true 时 lawTitle 按规范化全称精确匹配（不混入实施条例等子串，须同时传非空 lawTitle）；默认 false 子串匹配'),
+  edition: z.union([z.iso.date(), z.literal('all')]).optional().describe('限定原始版次或有来源证据的规范版次，省略时查全部版次'),
+  exactTotal: z.boolean().optional().describe('为 true 时查到底并分别返回完整匹配总数，默认只确认还有没有下一页'),
   includeGuidance: z.boolean().optional().describe('是否返回上位法核对提示 guidance（默认 true；传 false 时响应不含 guidance 字段，不影响检索命中与统计）'),
   limit: z.number().int().min(1).max(200).optional().describe('每类最多返回条数，默认 20，最大 200'),
   offset: z.number().int().min(0).max(1000000).optional().describe('跳过前 N 条结果用于翻页，默认 0'),
@@ -101,7 +103,7 @@ export function queryInput(params: URLSearchParams, search = false): Record<stri
     if (key === 'token') continue;
     const name = search && key === 'q' ? 'query' : key;
     if (Object.hasOwn(result, name)) throw new RequestInputError(`重复参数 ${name}`);
-    if (['includeGuidance', 'exactLawTitle', 'includeUnsupported', 'all'].includes(name)) result[name] = readBoolean(key, value);
+    if (['includeGuidance', 'exactTotal', 'exactLawTitle', 'includeUnsupported', 'all'].includes(name)) result[name] = readBoolean(key, value);
     else if (['offset', 'limit', 'relatedOffset', 'relatedLimit'].includes(name)) result[name] = readInteger(key, value);
     else result[name] = value;
   }

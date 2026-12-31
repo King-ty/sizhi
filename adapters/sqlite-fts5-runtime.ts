@@ -6,7 +6,7 @@ import { FTS5_DDL_VERSION, SqliteFts5Engine, type FtsQueryExecutor, type FtsRow 
 
 interface SqliteDbHandle {
   pointer: number;
-  exec(opts: { sql: string; bind?: (string | number)[]; resultRows?: FtsRow[]; rowMode?: string }): unknown;
+  exec(opts: { sql: string; bind?: (string | number)[]; resultRows?: FtsRow[]; rowMode?: string; callback?: (row: FtsRow) => boolean }): unknown;
   close(): void;
 }
 
@@ -176,8 +176,12 @@ export function createSqliteFts5Runtime(opts: SqliteFts5RuntimeOptions): SqliteF
     return p;
   };
 
-  const makeExecutor = (kind: 'articles' | 'models'): FtsQueryExecutor => async (sql, params) => {
+  const makeExecutor = (kind: 'articles' | 'models'): FtsQueryExecutor => async (sql, params, visit) => {
     const db = await getDb(kind);
+    if (visit) {
+      db.exec({ sql, bind: params, rowMode: 'object', callback: visit });
+      return [];
+    }
     const resultRows: FtsRow[] = [];
     db.exec({ sql, bind: params, resultRows, rowMode: 'object' });
     return resultRows;

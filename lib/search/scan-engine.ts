@@ -1,3 +1,4 @@
+import { acceptsSearchEdition, fullStats, pageWindow } from './page.ts';
 import { inMemoryLocator, locateArticle, type LocatorSource } from './locator.ts';
 import { CrossArticleCollector } from './cross-article.ts';
 import type {
@@ -94,8 +95,7 @@ export class ScanSearchEngine implements SearchEngine {
       models: () => this.modelIndex ??= inMemoryLocator(this.models.map(m => m.raw)),
     });
     if (direct) return direct;
-    const limit = Math.min(Math.max(1, Math.floor(req.limit ?? 20)), 200);
-    const offset = Math.max(0, Math.floor(req.offset ?? 0));
+    const { limit, offset } = pageWindow(req);
     const fullNormQuery = normalizeSearchText(terms.join(''));
     const lawFilter = req.lawTitle ? normalizeSearchText(req.lawTitle) : '';
     if (req.exactLawTitle && !lawFilter) throw new Error('exactLawTitle=true 时必须同时提供非空 lawTitle');
@@ -107,15 +107,13 @@ export class ScanSearchEngine implements SearchEngine {
     const articleHits: ArticleHit[] = [];
     const modelHits: ModelHit[] = [];
     let scannedRecords = 0;
-    let matchedRecords = 0;
 
     if (scope !== 'models') {
       for (const item of this.articles) {
         scannedRecords += 1;
-        if (!lawMatches(item.ntitle)) continue;
+        if (!lawMatches(item.ntitle) || !acceptsSearchEdition(req, item.raw)) continue;
         if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
         const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
-        matchedRecords += 1;
         articleHits.push({
           ref: item.ref, source: item.raw.source,
           lawTitle: item.lawTitle,
@@ -131,17 +129,16 @@ export class ScanSearchEngine implements SearchEngine {
     const cross = new CrossArticleCollector(terms);
     if (scope !== 'models' && terms.length > 1 && !articleHits.some(h => h.article)) {
       for (const item of this.articles) {
-        if (lawMatches(item.ntitle)) cross.add(item.raw, item.ntext, item.ntitle);
+        if (lawMatches(item.ntitle) && acceptsSearchEdition(req, item.raw)) cross.add(item.raw, item.ntext, item.ntitle);
       }
     }
     const hints = cross.finish();
     if (scope !== 'articles') {
       for (const item of this.models) {
         scannedRecords += 1;
-        if (!lawMatches(item.ntitle)) continue;
+        if (!lawMatches(item.ntitle) || !acceptsSearchEdition(req, item.raw)) continue;
         if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
         const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
-        matchedRecords += 1;
         modelHits.push({
           modelId: item.ref, paragraph: item.raw.paragraph, supported: item.raw.supported,
           edition: item.raw.edition, canonicalEdition: item.raw.canonicalEdition,
@@ -165,7 +162,7 @@ export class ScanSearchEngine implements SearchEngine {
       scope,
       articleHits: articleHits.slice(offset, offset + limit),
       modelHits: modelHits.slice(offset, offset + limit),
-      stats: { scannedRecords, matchedRecords },
+      ...fullStats(req, scannedRecords, articleHits.length, modelHits.length),
     };
   }
 }

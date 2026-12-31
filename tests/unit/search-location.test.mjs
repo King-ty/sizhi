@@ -57,6 +57,18 @@ test('CLI、HTTP 与 MCP 三种第 32 条写法的直接与相关结果一致，
         check(JSON.parse(mcp.content[0].text), engine);
       }
       const search = async query => (await fetch(server.url + '/api/search?' + new URLSearchParams({ query, engine }), { headers })).json();
+      const exact = { engine, query: '赔偿 车', exactTotal: true, scope: 'articles', limit: 3, offset: 6 };
+      const httpExact = await fetch(server.url + '/api/search?' + new URLSearchParams(exact), { headers });
+      const tool = await client.callTool({ name: 'legal_search', arguments: exact });
+      const cliExact = spawnSync(process.execPath, ['cli/sizhi.mjs', 'search', exact.query, '--exact-total',
+        '--scope', 'articles', '--limit', '3', '--offset', '6', '--engine', engine, '--offline', '--json'],
+        { cwd: root, encoding: 'utf8', env: { ...process.env, SIZHI_CONFIG_DIR: dir, SIZHI_CACHE_DIR: path.join(dir, 'cache') } });
+      assert.equal(cliExact.status, 0, cliExact.stderr);
+      for (const response of [await httpExact.json(), JSON.parse(tool.content[0].text), JSON.parse(cliExact.stdout)]) {
+        assert.equal(response.stats.exact, true);
+        assert.deepEqual(response.page.articles, { total: 50, hasMore: true, nextOffset: 9 });
+        assert.equal(response.articleHits.length, 3);
+      }
       const byParagraph = await search('行政处罚法 第三十三条 第二款');
       assert.equal(byParagraph.location.paragraph, '2');
       assert.ok(byParagraph.modelHits.length && byParagraph.modelHits.every(x => x.paragraph === '2'));
