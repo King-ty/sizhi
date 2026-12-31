@@ -25,7 +25,8 @@ const unitFiles = fs.readdirSync(path.join(ROOT, 'tests/unit'))
   .map((f) => path.join('tests/unit', f))
   .sort();
 
-run(process.execPath, ['scripts/prepare-vendor.mjs', '--include-qa']);
+run(process.execPath, ['--experimental-strip-types', 'scripts/prepare-vendor.mjs', '--include-qa']);
+run(process.execPath, ['--experimental-strip-types', 'scripts/build-status.mjs', '--check']);
 run(process.execPath, ['scripts/check-source-privacy.mjs', '--history']);
 run(path.join(BIN, 'tsc'), ['--noEmit']);
 run(path.join(BIN, 'oxlint'), ['--deny-warnings']);

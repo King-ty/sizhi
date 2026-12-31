@@ -97,6 +97,10 @@ test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正�
     const names = tools.tools.map((t) => t.name).sort();
     assert.deepEqual(names, ['legal_check_gaps', 'legal_get_model_spec', 'legal_list_models', 'legal_run_model', 'legal_search', 'legal_selfcheck']);
 
+    const info = JSON.parse((await client.readResource({ uri: 'sizhi://build/info' })).contents[0].text);
+    assert.equal(client.getServerVersion().version, info.applicationVersion);
+    assert.equal(info.inventoryVersion, 2);
+    assert.ok(info.stats.models > 0);
     const listRes = await client.callTool({ name: 'legal_list_models', arguments: { query: '行政许可法', limit: 5 } });
     const listData = JSON.parse(listRes.content[0].text);
     assert.ok(listData.total >= 5);

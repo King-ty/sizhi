@@ -102,7 +102,7 @@ jobs:
           restore-keys: |
             wasm-objs-${{ runner.os }}-
       - name: Fetch pinned prebuilt Release artifacts
-        run: npm run fetch:artifacts
+        run: npm run fetch:artifacts -- --profile z3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Build full-library native bridge & model data on Linux

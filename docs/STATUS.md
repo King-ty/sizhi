@@ -4,22 +4,28 @@
 
 ## 1. 上游锁定与全库可算桥接
 
-- **上游版本锁定**：submodule `third_party/lean-cn-law` 固定在 `config/upstream.json` 记录的 commit（`c1f95ab18e9775a6a189ddd62268ea2aa8125e98`），源文件保持干净，只手动升级并生成差异报告。
-- **全库扫描与模型规模**：桥接扫描 `CnLaw`（含子目录）与 `CnLawNational` 共 3,647 个源码模块，不按白名单裁剪；提取到 **24,503** 个公开 `LegalModel` 常量，覆盖 **444** 个法律 ID。
-- **100% 可算桥接覆盖**：静态 `typeSupported` 为 **24,503/24,503**；wrapper 首轮编译失败批为 0、二分隔离剔除为 0。每个模型生成 8 组 schema 样本，共 **196,024** 条向量，连同预计算组合共 **709,411** 个任务在原生 `bridge_native` 上真跑全部 `ok:true`；`catalog.json` 中 `supported:true` 为 **24,503/24,503（100%）**，`supported:false` 为 0。完整类型映射类别、函数参数 DSL 与 `Prop` 命题处理规则见 [`bridge-mapping.md`](bridge-mapping.md)。
-- **WASM 执行底座**：全库可算模型编入 **84 个懒加载 `.wasm` 分包**（全部 ≤15MB，最大约 7.21MB，配 `wasm-packs.json` 索引），每包导出 `bridge_call_c`（调用原版模型）与 `logic_eval_c`（纯 Lean 三值公式求值）。网页、CLI、MCP、`serve` 与单文件二进制默认全部走这套 WASM 分包，运行不需要安装 Lean；原生 `bridge_native` 只用于 CI/开发对拍与显式开发选项。
+<!-- begin resource stats -->
+程序版本 0.4.1，清单格式 v2，上游提交 c1f95ab18e9775a6a189ddd62268ea2aa8125e98。
+
+| 标准离线版 | 构建统计 |
+| --- | ---: |
+| 模型 | 24503 |
+| 语料分包 | 434 |
+| 锁定语料文件 | 21088 |
+| Lean 模型 WASM 分包 | 84 |
+| 关系图中连接到主法条的模型 | 23291 |
+| 必需资源文件 | 861 |
+<!-- end resource stats -->
+
+以上数据由 `npm run status:build` 读取本次构建清单生成。命令行 `sizhi --version --json` 与 MCP 只读资源 `sizhi://build/info` 使用同一版本和统计。构建统计描述生成时的输入，组件当前是否已安装、是否已加载另行判断。
+
+- 全量扫描锁定的 `CnLaw` 和 `CnLawNational` 源码模块。模型执行与连接公式使用同一批原生和 WASM 产物，逐模型交叉验证。每个分包导出 `bridge_call_c` 与 `logic_eval_c`。
+- `npm run verify` 对拍原生及 WASM，`npm run verify:resources` 在独立空目录核验交付物依赖、缺件和回退。测试向量覆盖的范围见当次验收记录。
 
 ## 2. 运行资源与开发验收数据分离
 
-- **运行时资源目录 `public/model-data/`**（gitignore，随构建生成或从 Release 产物包安装）：
-  - `models-index.json`：精简检索索引，实测约 **6.52MB**（≤8MB 硬门禁，24,503 条记录）；
-  - `spec-packs/`：**123 个**参数说明分包，按需懒加载，含完整 `params`/`result` 与模型级上游说明原文（`conclusion`、`scopeNote`、`externalFacts`/`externalFactsArr`、`assumptions`）；
-  - 锁定全语料注册表 `corpus-registry.json` 与 **428 个语料分包**（覆盖上游 428 个法律/规范实体、21,082 个 `.md` 文件，构建期 SHA-256 锁定核对）；
-  - `resource-hashes.json`：运行时资源哈希清单，供 HTTP/CDN 客户端下载后做 fail-closed 校验；
-  - `search-packs/`：默认 `scan` 原文内存扫描包 `articles-text.json.gz`（约 2.79MB gzip，21,082 条）与 `models-text.json.gz`（约 3.04MB gzip，24,503 条）；
-  - `law-basis.json`：上位法制定依据与规范层级映射包（约 42KB；上游 `admin_regulations_lock.json` `statutory_basis` 全量提取、零硬编码名单，精确对齐 39 个模型法名，其中 28 个法规法名含明文制定依据、覆盖 321 个模型、37 条依据均带经真语料验证非空的补查参数；供 `legal_search` 可选提示 `guidance` 使用，`includeGuidance=false` 可关且不改 `selfcheck`）；
-  - `graph-pack-index.json` 与 `graph-packs/`：64+64 桶紧凑二进制关系图分包（codec v2，合计约 7.46MB，按需拉取分片并做 SHA-256 校验；主法条精确连接 22,179/24,503 模型（90.5%）；supporting 映射语料边 6,520 条、外部提示边 1,109 条、多角色合并保留 27 边；法条引用精确到条号共 1,894 边，其中跨法律引用 435 边（含官方简称裸法名引用补充）、同文件跨条引用 328 边）；
-  - `search-sqlite/`：可选 `sqlite-fts5` 引擎资源（`sqlite3.wasm` 约 0.87MB 与两个 FTS5 `contentless` 索引库 `.sqlite.gz` 分别约 10.86MB / 11.05MB，默认不自动下载，经 CLI/网页一键安装）。
+- `model-data/resource-hashes.json` 记录相对路径、组件、依赖、文件大小、SHA-256、格式与上游提交。标准版包含模型索引、参数分包、原文、Scan、图分片、上位法依据和模型运行时。
+- SQLite FTS5、Z3、Lean 证明为单独扩展。完整离线版必须包含全部扩展。详见[交付物校验](resources.md)。
 - **独立验收目录 `qa-data/`**（gitignore）：只存放 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json`，仅供 CI/验收脚本与开发者显式 `precompute` 调试使用。`dist-web/`、小首包与全量离线包均反向断言**不包含任何 `qa-data` 或胖清单文件**。
 - **参数与模型说明展示口径**：参数 `name` 保持 `p0`/`p1` 位置名；上游说明作为模型级原文在参数表单上方、`ModelSpec` 与 `legal_get_model_spec` 完整返回，旧逐参数位置硬贴字段已从桥接、类型、网页、MCP 描述与文档中移除。
 - **引文标记诚实**：上游模型自带 `quote` 逐字（去空白）命中锁定语料的标 `quoteVerbatim: true` 并记录来源文件与 SHA-256；非逐字 `quote` 标 `quoteVerbatim: false` 仅作摘要参考。给用户展示的法条原文与引文核验统一走锁定全语料核验器。

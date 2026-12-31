@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Unified `sizhi` entry: --version | mcp | install | uninstall | search | gaps | search-engine | serve | selfcheck(list/spec/run...).
 
+import { buildInfo, currentRelease } from './build-info.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startStdioMcp } from './mcp-server.mjs';
@@ -13,7 +14,7 @@ import { runGapsCli, runSearchCli, runSearchEngineManageCli } from './search-cli
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
 
 function versionText() {
-  return globalThis.__SIZHI_VERSION__ || '0.3.0';
+  return globalThis.__SIZHI_VERSION__ || currentRelease.applicationVersion;
 }
 
 function extractBridgeOpts(argv) {
@@ -31,7 +32,7 @@ function extractBridgeOpts(argv) {
 
 export async function runSizhiMain(argv = process.argv.slice(2)) {
   if (argv.includes('--version') || argv.includes('-v') || argv[0] === 'version') {
-    process.stdout.write(`${versionText()}\n`);
+    process.stdout.write(`${argv.includes('--json') ? JSON.stringify(buildInfo()) : versionText()}\n`);
     return 0;
   }
 

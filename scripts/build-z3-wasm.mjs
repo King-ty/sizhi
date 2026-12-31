@@ -6,10 +6,11 @@
 // default "build-wasm"), PYTHON (Python executable for Z3's mk_make.py).
 
 import fs from 'node:fs';
+import { writeResourceHashes } from './runtime-hashes.mjs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { defaultConcurrency, resolveEmscriptenEnv, run } from './wasm-env.mjs';
+import { defaultConcurrency, portableSourceFlags, resolveEmscriptenEnv, run } from './wasm-env.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = resolveEmscriptenEnv(process.env);
@@ -65,7 +66,7 @@ async function main() {
   const outMjs = path.join(outDir, 'z3_bridge.mjs');
   console.log('[build:z3-wasm] 链接 z3_bridge.wasm…');
   await run(env.EMXX, [
-    '-Os', '-std=c++20', '-fexceptions', '-DSINGLE_THREAD', '-Wl,--gc-sections',
+    ...portableSourceFlags(ROOT, z3Src, env.EMSDK_ROOT), '-Os', '-std=c++20', '-fexceptions', '-DSINGLE_THREAD', '-Wl,--gc-sections',
     `-I${path.join(z3Src, 'src/api/c++')}`,
     `-I${path.join(z3Src, 'src/api')}`,
     `-I${path.join(z3Src, 'src')}`,
@@ -80,6 +81,7 @@ async function main() {
     '-sENVIRONMENT=web,worker,node',
   ], { env });
 
+  writeResourceHashes(path.join(ROOT, 'public'));
   console.log(`[build:z3-wasm] 完成：public/wasm-z3/z3_bridge.wasm (${fs.statSync(path.join(outDir, 'z3_bridge.wasm')).size} bytes)`);
 }
 

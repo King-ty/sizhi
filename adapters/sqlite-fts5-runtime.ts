@@ -1,4 +1,3 @@
-import sqlite3Init from '@sqlite.org/sqlite-wasm';
 import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import { joinRelPath } from '../lib/bridge/resource-source.ts';
 import { sha256Hex } from '../lib/selfcheck/sha256.ts';
@@ -124,6 +123,7 @@ export function createSqliteFts5Runtime(opts: SqliteFts5RuntimeOptions): SqliteF
           successCallback(instance);
           return instance.exports;
         };
+        const { default: sqlite3Init } = await import('@sqlite.org/sqlite-wasm');
         const initFn = sqlite3Init as unknown as (m: Record<string, unknown>) => Promise<SqliteRuntimeModule>;
         return initFn({ wasmBinary: wasmCopy, instantiateWasm, locateFile: () => 'sqlite3.wasm' });
       })();

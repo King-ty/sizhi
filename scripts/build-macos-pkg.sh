@@ -4,6 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="${1:-${ROOT}/release-dist/pkg-stage}"
+VERSION="$(cd "$ROOT" && node -p "require('./package.json').version")"
 
 mkdir -p "${STAGE}/payload/usr/local/bin" "${STAGE}/out"
 if [[ -f "${ROOT}/release-dist/sizhi" ]]; then
@@ -15,8 +16,8 @@ else
 fi
 
 if command -v pkgbuild >/dev/null 2>&1; then
-  pkgbuild --root "${STAGE}/payload" --identifier com.kingty.sizhi --version "0.3.0" --install-location / "${STAGE}/out/sizhi-0.3.0.pkg"
-  echo "已生成：${STAGE}/out/sizhi-0.3.0.pkg"
+  pkgbuild --root "${STAGE}/payload" --identifier com.kingty.sizhi --version "${VERSION}" --install-location / "${STAGE}/out/sizhi-${VERSION}.pkg"
+  echo "已生成：${STAGE}/out/sizhi-${VERSION}.pkg"
 else
   echo "当前环境无 pkgbuild，仅完成 stage 目录准备。"
 fi

@@ -5,6 +5,9 @@
 // server shutdown offline cache reuse, full offline --offline, and real binary install -> MCP stdio loop.
 
 import fs from 'node:fs';
+import { localInventory, checkResources } from '../adapters/node-resource-inventory.ts';
+import { inventoryPath } from '../lib/resources/manifest.ts';
+import { currentRelease } from './runtime-hashes.mjs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,19 +37,8 @@ export function startRuntimeOnlyStaticServer(opts = {}) {
   const requestedPaths = [];
   const tamperWasmFor = opts.tamperWasmFor || '';
 
-  const isRuntimeAllowed = (rel) => {
-    if (rel === 'model-data/models-index.json' || rel === 'model-data/resource-hashes.json'
-      || rel === 'model-data/corpus-bundle.json' || rel === 'model-data/corpus-registry.json') return true;
-    if (rel.startsWith('model-data/spec-packs/') && rel.endsWith('.json')) return true;
-    if (rel.startsWith('model-data/corpus-packs/') && rel.endsWith('.json')) return true;
-    if (rel === 'model-data/graph-pack-index.json') return true;
-    if (rel.startsWith('model-data/search-packs/') && rel.endsWith('.json.gz')) return true;
-    if (rel.startsWith('model-data/graph-packs/') && rel.endsWith('.bin')) return true;
-    if (rel.startsWith('model-data/search-sqlite/')) return true;
-    if (rel === 'wasm/wasm-packs.json') return true;
-    if (rel.startsWith('wasm/') && (rel.endsWith('.wasm') || rel.endsWith('.mjs'))) return true;
-    return false;
-  };
+  const inventory = localInventory(publicDir, currentRelease);
+  const isRuntimeAllowed = (rel) => rel === inventoryPath || Object.hasOwn(inventory.files, rel);
 
   const server = http.createServer((req, res) => {
     const rel = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\/+/, '');
@@ -163,11 +155,26 @@ async function withMcpClient({ command, args, env, cwd }, fn) {
 export async function verifyPackagedExecutables(opts = {}) {
   const summaryPath = opts.packagesSummary || path.join(ROOT, 'release-dist/packages/packages-summary.json');
   const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+  for (const field of ['smallStageDir', 'offlineStageDir']) summary[field] = path.resolve(ROOT, summary[field]);
   const binName = summary.binName || 'sizhi';
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-verify-exe-'));
   const report = { checks: {}, timestampsNote: 'all values measured live' };
 
+  const selected = opts.profile;
+  if (selected && selected !== 'small' && selected !== summary.profile) throw new Error('所选规格与打包产物不同。');
+  const context = { tmp, summary, binName, report };
   try {
+    if (!selected || selected === 'small') await verifySmall(context);
+    if (!selected || selected === summary.profile) await verifyOffline(context);
+    report.ok = true;
+    report.summaryMeta = { seaBytes: summary.seaBytes, smallTarBytes: summary.smallTarBytes, offlineTarBytes: summary.offlineTarBytes };
+    return report;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+async function verifySmall({ tmp, summary, binName, report }) {
     // ---------------- 小首包：二进制拷到完全无 resources/ 的独立干净目录 ----------------
     const smallIsoDir = path.join(tmp, 'small-iso');
     fs.mkdirSync(smallIsoDir, { recursive: true });
@@ -191,7 +198,8 @@ export async function verifyPackagedExecutables(opts = {}) {
     assertTrue(v.code === 0 && v.stdout.trim() === PKG.version && v.stderr.trim() === '', `--version 失败或 stderr 非空：${JSON.stringify({ code: v.code, stdout: v.stdout.slice(0, 200), stderr: v.stderr.slice(0, 200) })}`);
 
     // 静态源仅含运行时资源
-    const httpSrv = await startRuntimeOnlyStaticServer();
+    const publicDir = summary.sqliteSearchPackTar ? path.join(ROOT, 'public') : path.join(summary.offlineStageDir, 'resources');
+    const httpSrv = await startRuntimeOnlyStaticServer({ publicDir });
     try {
       const commonArgs = ['--base-url', httpSrv.url, '--cache-dir', cacheDir];
       const pRun = await runBin(smallBin, ['selfcheck', PASS_EX, '--compact', ...commonArgs], { env: baseEnv, cwd: cleanCwd });
@@ -239,25 +247,27 @@ export async function verifyPackagedExecutables(opts = {}) {
       assertTrue((sGapsStrict.code === 0 || sGapsStrict.code === 1) && sGapsStrictJ.strictEnabled === true && typeof sGapsStrictJ.strictOk === 'boolean', 'gaps --strict 退出码与 strictOk 不对应');
       report.checks.smallSearchAndGaps = { scanArticles: sSearchJ.articleHits.length, gapsTotal: sGaps.totalGaps, strictGapCount: sGaps.strictGapCount, strictExitCode: sGapsStrict.code };
 
-      // SQLite one-click install closure
-      const uninstSearch = await runBin(smallBin, ['search', '哺乳', '--engine', 'sqlite-fts5', '--install-dir', sqliteInstallDir, '--offline', '--json'], { env: baseEnv, cwd: cleanCwd });
-      assertTrue(uninstSearch.code !== 0 && uninstSearch.stdout.includes('search-engine install sqlite'), `未安装 sqlite 引擎却查询应非零并提示安装命令：${uninstSearch.stdout}`);
+      if (summary.sqliteSearchPackTar) {
+        // SQLite one-click install closure
+        const uninstSearch = await runBin(smallBin, ['search', '哺乳', '--engine', 'sqlite-fts5', '--install-dir', sqliteInstallDir, '--offline', '--json'], { env: baseEnv, cwd: cleanCwd });
+        assertTrue(uninstSearch.code !== 0 && uninstSearch.stdout.includes('search-engine install sqlite'), `未安装 sqlite 引擎却查询应非零并提示安装命令：${uninstSearch.stdout}`);
 
-      const noYesInstall = await runBin(smallBin, ['search-engine', 'install', 'sqlite', '--install-dir', sqliteInstallDir, '--base-url', httpSrv.url, '--cache-dir', sqliteCacheDir], { env: baseEnv, cwd: cleanCwd });
-      assertTrue(noYesInstall.code === 1 && !fs.existsSync(sqliteInstallDir), `非交互不带 --yes 安装必须退出码 1 且零写入：code=${noYesInstall.code}`);
+        const noYesInstall = await runBin(smallBin, ['search-engine', 'install', 'sqlite', '--install-dir', sqliteInstallDir, '--base-url', httpSrv.url, '--cache-dir', sqliteCacheDir], { env: baseEnv, cwd: cleanCwd });
+        assertTrue(noYesInstall.code === 1 && !fs.existsSync(sqliteInstallDir), `非交互不带 --yes 安装必须退出码 1 且零写入：code=${noYesInstall.code}`);
 
-      const yesInstall = await runBin(smallBin, ['search-engine', 'install', 'sqlite', '--install-dir', sqliteInstallDir, '--base-url', httpSrv.url, '--cache-dir', sqliteCacheDir, '--yes', '--json'], { env: baseEnv, cwd: cleanCwd });
-      assertTrue(yesInstall.code === 0 && JSON.parse(yesInstall.stdout).ok === true, `在线一键安装失败：${yesInstall.stderr}\n${yesInstall.stdout.slice(0, 300)}`);
-      const stAfterInst = parseJsonOut(await runBin(smallBin, ['search-engine', 'status', '--install-dir', sqliteInstallDir, '--json'], { env: baseEnv, cwd: cleanCwd }), 'sqlite status after install');
-      assertTrue(stAfterInst.sqliteInstalled === true && stAfterInst.sizeBytes > 0, '安装后 status 应显示已安装');
+        const yesInstall = await runBin(smallBin, ['search-engine', 'install', 'sqlite', '--install-dir', sqliteInstallDir, '--base-url', httpSrv.url, '--cache-dir', sqliteCacheDir, '--yes', '--json'], { env: baseEnv, cwd: cleanCwd });
+        assertTrue(yesInstall.code === 0 && JSON.parse(yesInstall.stdout).ok === true, `在线一键安装失败：${yesInstall.stderr}\n${yesInstall.stdout.slice(0, 300)}`);
+        const stAfterInst = parseJsonOut(await runBin(smallBin, ['search-engine', 'status', '--install-dir', sqliteInstallDir, '--json'], { env: baseEnv, cwd: cleanCwd }), 'sqlite status after install');
+        assertTrue(stAfterInst.sqliteInstalled === true && stAfterInst.sizeBytes > 0, '安装后 status 应显示已安装');
 
-      const rmNoYes = await runBin(smallBin, ['search-engine', 'remove', 'sqlite', '--install-dir', sqliteInstallDir], { env: baseEnv, cwd: cleanCwd });
-      assertTrue(rmNoYes.code === 1 && fs.existsSync(path.join(sqliteInstallDir, 'model-data/search-sqlite/sqlite3.wasm')), '非交互 remove 无 --yes 不得删除文件');
-      report.checks.sqliteOnlineInstallFlow = { installedBytes: stAfterInst.sizeBytes, noYesExitCode: noYesInstall.code };
+        const rmNoYes = await runBin(smallBin, ['search-engine', 'remove', 'sqlite', '--install-dir', sqliteInstallDir], { env: baseEnv, cwd: cleanCwd });
+        assertTrue(rmNoYes.code === 1 && fs.existsSync(path.join(sqliteInstallDir, 'model-data/search-sqlite/sqlite3.wasm')), '非交互 remove 无 --yes 不得删除文件');
+        report.checks.sqliteOnlineInstallFlow = { installedBytes: stAfterInst.sizeBytes, noYesExitCode: noYesInstall.code };
+      }
 
       // SHA-256 篡改拒绝验证（独立干净缓存目录，服务器篡改某个被请求的 .wasm 字节）
       const targetWasm = httpSrv.requestedPaths.find((p) => p.endsWith('.wasm')) || 'wasm/bridge_models.wasm';
-      const tamperSrv = await startRuntimeOnlyStaticServer({ tamperWasmFor: targetWasm });
+      const tamperSrv = await startRuntimeOnlyStaticServer({ publicDir, tamperWasmFor: targetWasm });
       try {
         const tamperCache = path.join(tmp, 'tamper-cache');
         const tamperedRun = await runBin(smallBin, ['run', ART42, '[35,"negated"]', '--base-url', tamperSrv.url, '--cache-dir', tamperCache], { env: baseEnv, cwd: cleanCwd });
@@ -328,22 +338,24 @@ export async function verifyPackagedExecutables(opts = {}) {
     assertTrue(!httpSrv.server.listening, 'HTTP 源必须已关闭后再做 --offline 离线复跑');
     const offScanSearch = parseJsonOut(await runBin(smallBin, ['search', '哺乳', '--offline', '--cache-dir', cacheDir, '--json'], { env: baseEnv, cwd: cleanCwd }), '离线缓存 scan search');
     assertTrue(offScanSearch.engine === 'scan' && offScanSearch.articleHits.length > 0, 'HTTP 源关闭后 --offline 缓存 scan 搜索仍应命中');
-    const offSqliteSearch = parseJsonOut(await runBin(smallBin, ['search', '哺乳', '--engine', 'sqlite-fts5', '--install-dir', sqliteInstallDir, '--offline', '--json'], { env: baseEnv, cwd: cleanCwd }), '已安装 sqlite --offline 搜索');
-    assertTrue(offSqliteSearch.engine === 'sqlite-fts5' && (offSqliteSearch.articleHits.length + offSqliteSearch.modelHits.length) > 0, '安装后断网 --offline sqlite-fts5 搜索必须命中');
+    if (summary.sqliteSearchPackTar) {
+      const offSqliteSearch = parseJsonOut(await runBin(smallBin, ['search', '哺乳', '--engine', 'sqlite-fts5', '--install-dir', sqliteInstallDir, '--offline', '--json'], { env: baseEnv, cwd: cleanCwd }), '已安装 sqlite --offline 搜索');
+      assertTrue(offSqliteSearch.engine === 'sqlite-fts5' && (offSqliteSearch.articleHits.length + offSqliteSearch.modelHits.length) > 0, '安装后断网 --offline sqlite-fts5 搜索必须命中');
 
-    // Offline one-click tarball import (--from-file) + remove closure
-    const sqliteTarPath = path.join(ROOT, 'release-dist/sizhi-sqlite-search-pack.tar.gz');
-    assertTrue(fs.existsSync(sqliteTarPath), `缺少本地打包产出的 SQLite 离线一键导入包：${sqliteTarPath}（请先 npm run package:local）`);
-    const tarInstallDir = path.join(tmp, 'sqlite-tar-installed');
-    const tarInstall = await runBin(smallBin, ['search-engine', 'install', 'sqlite', '--from-file', sqliteTarPath, '--install-dir', tarInstallDir, '--yes', '--json'], { env: baseEnv, cwd: cleanCwd });
-    assertTrue(tarInstall.code === 0 && JSON.parse(tarInstall.stdout).ok === true, `--from-file 离线包一键导入失败：${tarInstall.stdout} ${tarInstall.stderr}`);
-    const tarSearch = parseJsonOut(await runBin(smallBin, ['search', '行政处罚', '--engine', 'sqlite-fts5', '--install-dir', tarInstallDir, '--offline', '--json'], { env: baseEnv, cwd: cleanCwd }), '离线导入包 --offline 搜索');
-    assertTrue(tarSearch.engine === 'sqlite-fts5' && (tarSearch.articleHits.length + tarSearch.modelHits.length) > 0, '离线包导入后 sqlite-fts5 断网搜索须命中');
-    const tarRemove = await runBin(smallBin, ['search-engine', 'remove', 'sqlite', '--install-dir', tarInstallDir, '--yes', '--json'], { env: baseEnv, cwd: cleanCwd });
-    assertTrue(tarRemove.code === 0, `search-engine remove --yes 失败：${tarRemove.stdout}`);
-    const tarStatusAfterRm = parseJsonOut(await runBin(smallBin, ['search-engine', 'status', '--install-dir', tarInstallDir, '--json'], { env: baseEnv, cwd: cleanCwd }), 'remove 后 status');
-    assertTrue(tarStatusAfterRm.sqliteInstalled === false, 'remove 后 status 应显示未安装');
-    report.checks.sqliteOfflineTarballImportAndRemove = { ok: true, offlineFtsHits: offSqliteSearch.articleHits.length + offSqliteSearch.modelHits.length };
+      // Offline one-click tarball import (--from-file) + remove closure
+      const sqliteTarPath = path.resolve(ROOT, summary.sqliteSearchPackTar);
+      assertTrue(fs.existsSync(sqliteTarPath), `缺少本地打包产出的 SQLite 离线一键导入包：${sqliteTarPath}（请先 npm run package:local）`);
+      const tarInstallDir = path.join(tmp, 'sqlite-tar-installed');
+      const tarInstall = await runBin(smallBin, ['search-engine', 'install', 'sqlite', '--from-file', sqliteTarPath, '--install-dir', tarInstallDir, '--yes', '--json'], { env: baseEnv, cwd: cleanCwd });
+      assertTrue(tarInstall.code === 0 && JSON.parse(tarInstall.stdout).ok === true, `--from-file 离线包一键导入失败：${tarInstall.stdout} ${tarInstall.stderr}`);
+      const tarSearch = parseJsonOut(await runBin(smallBin, ['search', '行政处罚', '--engine', 'sqlite-fts5', '--install-dir', tarInstallDir, '--offline', '--json'], { env: baseEnv, cwd: cleanCwd }), '离线导入包 --offline 搜索');
+      assertTrue(tarSearch.engine === 'sqlite-fts5' && (tarSearch.articleHits.length + tarSearch.modelHits.length) > 0, '离线包导入后 sqlite-fts5 断网搜索须命中');
+      const tarRemove = await runBin(smallBin, ['search-engine', 'remove', 'sqlite', '--install-dir', tarInstallDir, '--yes', '--json'], { env: baseEnv, cwd: cleanCwd });
+      assertTrue(tarRemove.code === 0, `search-engine remove --yes 失败：${tarRemove.stdout}`);
+      const tarStatusAfterRm = parseJsonOut(await runBin(smallBin, ['search-engine', 'status', '--install-dir', tarInstallDir, '--json'], { env: baseEnv, cwd: cleanCwd }), 'remove 后 status');
+      assertTrue(tarStatusAfterRm.sqliteInstalled === false, 'remove 后 status 应显示未安装');
+      report.checks.sqliteOfflineTarballImportAndRemove = { ok: true, offlineFtsHits: offSqliteSearch.articleHits.length + offSqliteSearch.modelHits.length };
+    }
 
     const offRun = await runBin(smallBin, ['selfcheck', PASS_EX, '--compact', '--offline', '--cache-dir', cacheDir], { env: baseEnv, cwd: cleanCwd });
     const offPass = parseJsonOut(offRun, '离线缓存复跑 selfcheck');
@@ -364,8 +376,10 @@ export async function verifyPackagedExecutables(opts = {}) {
 
       const sSearchMcp = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', limit: 3 } });
       assertTrue(sSearchMcp.isError !== true && JSON.parse(sSearchMcp.content[0].text).articleHits.length > 0, 'MCP stdio 离线缓存 legal_search(scan) 失败');
-      const sSqliteMcp = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', engine: 'sqlite-fts5', limit: 3 } });
-      assertTrue(sSqliteMcp.isError !== true && JSON.parse(sSqliteMcp.content[0].text).engine === 'sqlite-fts5', `MCP stdio 离线 sqlite-fts5 legal_search 失败：${sSqliteMcp.content?.[0]?.text?.slice(0, 200)}`);
+      if (summary.sqliteSearchPackTar) {
+        const sSqliteMcp = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', engine: 'sqlite-fts5', limit: 3 } });
+        assertTrue(sSqliteMcp.isError !== true && JSON.parse(sSqliteMcp.content[0].text).engine === 'sqlite-fts5', `MCP stdio 离线 sqlite-fts5 legal_search 失败：${sSqliteMcp.content?.[0]?.text?.slice(0, 200)}`);
+      }
       const gMcp = await client.callTool({ name: 'legal_check_gaps', arguments: { modelIds: [GAPS_SEED_MODEL] } });
       assertTrue(gMcp.isError !== true && JSON.parse(gMcp.content[0].text).strictOk === null, 'MCP stdio 离线 legal_check_gaps 失败');
       report.checks.mcpStdioOfflineCache = { ok: true, toolCount: tools.tools.length, newToolsVerified: true };
@@ -405,21 +419,38 @@ export async function verifyPackagedExecutables(opts = {}) {
     report.checks.realBinaryInstallMcpUninstall = { ok: true, preservedOther: Boolean(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.other) };
     assertTrue(report.checks.realBinaryInstallMcpUninstall.preservedOther, 'uninstall 误删其他 MCP 条目');
 
-    // ---------------- 全量离线包：拷贝完整目录到隔离位置，同级 resources/ 直接离线 ----------------
+}
+
+async function verifyOffline({ tmp, summary, binName, report }) {
+    const homeDir = path.join(tmp, 'isolated-home');
+    const cleanCwd = path.join(tmp, 'isolated-cwd');
+    fs.mkdirSync(cleanCwd);
+    fs.mkdirSync(homeDir);
+    // ---------------- 离线包：拷贝完整目录到隔离位置，同级 resources/ 直接离线 ----------------
     const offlineIsoParent = path.join(tmp, 'offline-iso');
     fs.mkdirSync(offlineIsoParent, { recursive: true });
     const offlineCopy = path.join(offlineIsoParent, 'offline-bundle');
     fs.cpSync(summary.offlineStageDir, offlineCopy, { recursive: true });
+    const isolated = checkResources(path.join(offlineCopy, 'resources'), summary.profile, currentRelease);
+    if (summary.profile === 'standard') {
+      for (const ext of ['model-data/search-sqlite', 'wasm-z3', 'proof']) {
+        assertTrue(!fs.existsSync(path.join(offlineCopy, 'resources', ext)), `标准版不应内置 ${ext}`);
+      }
+    }
+    assertTrue(isolated.identity === summary.resourceIdentity, '离线包清单身份与打包记录不符');
     const offBin = path.join(offlineCopy, binName);
     const offPackEnv = cleanEnv(homeDir, tmp);
 
+    const buildStats = parseJsonOut(await runBin(offBin, ['--version', '--json'], { env: offPackEnv, cwd: cleanCwd }), '版本和构建统计');
+    assertTrue(buildStats.applicationVersion === PKG.version && buildStats.upstreamCommit === isolated.upstreamCommit
+      && buildStats.stats.models === isolated.stats.models, '源码、程序与清单版本不同');
     const ofPassRun = await runBin(offBin, ['selfcheck', PASS_EX, '--compact', '--offline'], { env: offPackEnv, cwd: cleanCwd });
-    const ofPass = parseJsonOut(ofPassRun, '全量离线包 --offline selfcheck');
+    const ofPass = parseJsonOut(ofPassRun, '离线包 --offline selfcheck');
     const qvOk = ofPass.checks?.find((c) => c.code === 'quote-verbatim')?.ok === true;
     report.checks.fullOfflinePass = { code: ofPassRun.code, overall: ofPass.overall, quoteVerbatimOk: qvOk };
-    assertTrue(ofPassRun.code === 0 && ofPass.overall === 'pass' && qvOk, `全量离线包 --offline 自证/法条核验未通过：${ofPassRun.stderr.slice(0, 200)}`);
+    assertTrue(ofPassRun.code === 0 && ofPass.overall === 'pass' && qvOk, `离线包 --offline 自证/法条核验未通过：${ofPassRun.stderr.slice(0, 200)}`);
 
-    // 全量离线包 serve 冒烟：随机端口启动，无 token 401，带 token /api/run 正常
+    // 离线包 serve 冒烟：随机端口启动，无 token 401，带 token /api/run 正常
     const freePort = await getFreePort();
     const child = spawn(offBin, ['serve', '--port', String(freePort), '--offline'], {
       cwd: cleanCwd,
@@ -435,37 +466,46 @@ export async function verifyPackagedExecutables(opts = {}) {
         if (m) { token = m[1]; break; }
         await new Promise((r) => setTimeout(r, 200));
       }
-      assertTrue(Boolean(token), `全量离线包 serve 未输出 token：${serveStderr.slice(0, 300)}`);
+      assertTrue(Boolean(token), `离线包 serve 未输出 token：${serveStderr.slice(0, 300)}`);
       const noAuth = await fetch(`http://127.0.0.1:${freePort}/api/models`);
-      assertTrue(noAuth.status === 401, `全量离线包 serve 无 token 未返回 401：${noAuth.status}`);
+      assertTrue(noAuth.status === 401, `离线包 serve 无 token 未返回 401：${noAuth.status}`);
       const withAuth = await fetch(`http://127.0.0.1:${freePort}/api/run`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ modelId: ART42, args: [35, 'negated'] }),
       });
       const j = await withAuth.json();
-      assertTrue(withAuth.status === 200 && j.status === 'ok' && j.result === 'established', '全量离线包 serve /api/run 失败');
-            assertTrue(!serveStderr.includes('未知远程客户端命令'), '离线 serve 混入双入口错误');
+      assertTrue(withAuth.status === 200 && j.status === 'ok' && j.result === 'established', '离线包 serve /api/run 失败');
+      assertTrue(!serveStderr.includes('未知远程客户端命令'), '离线 serve 混入双入口错误');
       const oHtml = await fetch(`http://127.0.0.1:${freePort}/`);
       const oHtmlTxt = await oHtml.text();
       assertTrue(oHtml.status === 200 && oHtmlTxt.includes('<script'), '离线包 serve 首页未返回打包网页');
       const oIdx = await fetch(`http://127.0.0.1:${freePort}/model-data/models-index.json`);
       const oIdxJ = await oIdx.json();
       assertTrue(oIdx.status === 200 && Array.isArray(oIdxJ.models) && oIdxJ.models.length > 1000, '离线包 serve 断网 /model-data/models-index.json 不可用');
-      const oSearch = await (await fetch(`http://127.0.0.1:${freePort}/api/search?q=` + encodeURIComponent('哺乳') + '&engine=sqlite-fts5&scope=articles', { headers: { Authorization: `Bearer ${token}` } })).json();
-      assertTrue(oSearch.engine === 'sqlite-fts5' && oSearch.articleHits.length > 0, '全量离线包 serve 内置资源开箱 sqlite-fts5 /api/search 须断网可用');
-      report.checks.fullOfflineServe = { ok: true, unauthStatus: noAuth.status, authedRunResult: j.result, ui200: true, offlineModelIndexOk: true };
+      const request = async (endpoint) => fetch(`http://127.0.0.1:${freePort}/${endpoint}`, { headers: { Authorization: `Bearer ${token}` } });
+      const search = async (engine) => request('api/search?q=' + encodeURIComponent('哺乳') + '&engine=' + engine + '&scope=articles');
+      const scan = await (await search('scan')).json();
+      assertTrue(scan.engine === 'scan' && scan.articleHits.length > 0, '离线 Scan 检索失败');
+      const sqlite = await search('sqlite-fts5');
+      const sqliteResult = await sqlite.json();
+      if (summary.profile === 'full') {
+        assertTrue(sqlite.ok && sqliteResult.engine === 'sqlite-fts5' && sqliteResult.articleHits.length > 0, '完整包 SQLite 不可用');
+      } else {
+        assertTrue(!sqlite.ok && /sqlite/i.test(JSON.stringify(sqliteResult)), '标准包缺 SQLite 时应给出明确提示');
+      }
+      for (const name of ['model-data/law-basis.json', 'model-data/graph-pack-index.json', 'model-data/search-packs/models-text.json.gz', 'wasm/wasm-packs.json']) {
+        const response = await request(name);
+        assertTrue(response.ok && (await response.arrayBuffer()).byteLength === isolated.files[name].bytes, `离线资源路由错误 ${name}`);
+      }
+      for (const name of ['qa-data/manifest.json', 'model-data/catalog.json', 'model-data/archive.txt']) {
+        assertTrue((await request(name)).status === 404, `不得提供非运行文件 ${name}`);
+      }
+      report.checks.offlineServe = { profile: summary.profile, ok: true, unauthStatus: noAuth.status, authedRunResult: j.result, ui200: true, offlineModelIndexOk: true };
     } finally {
       child.kill('SIGKILL');
       await new Promise((r) => child.on('exit', r));
     }
-
-    report.ok = true;
-    report.summaryMeta = { seaBytes: summary.seaBytes, smallTarBytes: summary.smallTarBytes, offlineTarBytes: summary.offlineTarBytes };
-    return report;
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
 }
 
 function assertNoLocalPublicOrResources(...dirs) {
@@ -492,7 +532,8 @@ function getFreePort() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  verifyPackagedExecutables()
+  const i = process.argv.indexOf('--profile');
+  verifyPackagedExecutables({ profile: i === -1 ? undefined : process.argv[i + 1] || 'missing' })
     .then((rep) => {
       fs.mkdirSync(path.join(ROOT, 'release-dist'), { recursive: true });
       fs.writeFileSync(path.join(ROOT, 'release-dist/exe-verification-report.json'), JSON.stringify(rep, null, 2), 'utf8');
