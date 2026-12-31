@@ -232,6 +232,7 @@ function* scalarTokens(text: string): Generator<Token> {
     if (unit === 'none' && /(?:编号|标识号)(?:为|是)?$/.test(prefix)) unit = 'identifier';
     if (unit === 'none' && /(?:状态码|审查代码)(?:为|是)?$/.test(prefix)) unit = 'statusCode';
     if (unit === 'none' && /时刻序号(?:为|是)?$/.test(prefix)) unit = 'instant';
+    if (unit === 'none' && /自然日序号(?:为|是)?$/.test(prefix)) unit = 'dayIndex';
     if (unit === 'none' && /工作日序号(?:为|是)?$/.test(prefix)) unit = 'workdayIndex';
     if (unit === 'none' && /日期编码(?:为|是)?$/.test(prefix) && /^\d{8}$/.test(m[0])) unit = 'ymdKey';
     if (unit === 'none' && /分子(?:为|是)?$/.test(prefix)) unit = 'numerator';
@@ -372,8 +373,20 @@ function matchedNumber(token: Token, modelUnit: UnitTag, n: number): NumberMatch
 }
 
 // Positions are UTF-16 offsets into the original material, with an exclusive end.
+// For selectable day counts, generic 天 and 日 are insufficient. The
+// ordinal prefix must be visible inside the cited span as well.
+function explicitPeriodLabel(token: Token, unit: UnitTag, text: string, from: number) {
+  if (/^\s*序号/.test(text.slice(token.end))) return false;
+  if (unit === 'day') return token.raw.endsWith('自然日');
+  if (unit === 'workday') return token.raw.endsWith('工作日');
+  const prefix = text.slice(Math.max(from, token.start - 14), token.start).trimEnd();
+  if (unit === 'dayIndex') return /自然日序号(?:为|是)?$/.test(prefix);
+  if (unit === 'workdayIndex') return /工作日序号(?:为|是)?$/.test(prefix);
+  return false;
+}
+
 // Tokenize the enclosing material so an excerpt cannot start in the middle of an amount.
-export function matchNumber(text: string, expected: number, modelUnit?: UnitTag, from = 0, to = text.length):
+export function matchNumber(text: string, expected: number, modelUnit?: UnitTag, from = 0, to = text.length, explicitPeriod = false):
   { ok: true; match: NumberMatch } | { ok: false; reason: string } {
   if (!Number.isSafeInteger(expected)) return { ok: false, reason: '数值参数超出安全整数精度' };
   const misses: string[] = [];
@@ -385,6 +398,10 @@ export function matchNumber(text: string, expected: number, modelUnit?: UnitTag,
       continue;
     }
     const n = convert(token, modelUnit);
+    if (explicitPeriod && modelUnit && !explicitPeriodLabel(token, modelUnit, text, from)) {
+      if (misses.length < 6) misses.push('原文须明确标注自然日或工作日，日序不能代替天数');
+      continue;
+    }
     if (n === expected && modelUnit) {
       return { ok: true, match: matchedNumber(token, modelUnit, n) };
     }
