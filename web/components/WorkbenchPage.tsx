@@ -458,7 +458,7 @@ export function WorkbenchPage(props: Props) {
                   <strong>冲突场景 #{i + 1} · {relationLabels[c.relation]}</strong>
                   <span className="tag">草案：{triToZh(c.draftConclusion)} ｜ 模型：{triToZh(c.modelConclusion)}</span>
                 </div>
-                <table className="kv-table" data-testid="case-inputs">
+                <table className="kv-table" data-testid="case-inputs" tabIndex={0} aria-label="场景输入">
                   <tbody>
                     {Object.entries(c.input).map(([k, v]) => (
                       <tr key={k}><th>{k}</th><td>{typeof v === 'number' ? String(v) : triToZh(v)}</td></tr>
@@ -473,7 +473,7 @@ export function WorkbenchPage(props: Props) {
                 <blockquote className="law-quote small-quote" data-testid="card-quote">{spec.quote}</blockquote>
                 <details>
                   <summary>中文判定表（草案条件口径与两侧结论）</summary>
-                  <table className="kv-table">
+                  <table className="kv-table" tabIndex={0} aria-label="对撞结果">
                     <tbody>
                       {ruleToZhLines(draft).map((line, idx) => <tr key={idx}><th>草案规则 {idx + 1}</th><td>{line}</td></tr>)}
                       <tr><th>草案结论</th><td>{triToZh(c.draftConclusion)}</td></tr>

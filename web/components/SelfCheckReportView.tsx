@@ -1,3 +1,4 @@
+import { CopyValue } from './CopyValue.tsx';
 import { editionLabel } from '../../lib/verify/edition.ts';
 import { sourceDescription } from '../../lib/verify/model-source.ts';
 import { displayCheckValue, jointSummary } from '../../lib/selfcheck/diagnostic.ts';
@@ -27,7 +28,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
           <span className={`tag ${pass ? 'tag-ok' : 'tag-bad'}`} data-testid={`${testIdPrefix}-overall-tag`}>
             {pass ? `通过 ${report.stats.passed} 项` : `需修改 ${report.stats.failed} 项`}
           </span>
-          <button type="button" className="btn-small" data-testid={`${testIdPrefix}-dl-json`} onClick={() => downloadTextFile('sizhi-selfcheck-report.json', JSON.stringify(report, null, 2), 'application/json')}>下载报告 JSON</button>
+          <button type="button" className="btn-small no-print" data-testid={`${testIdPrefix}-dl-json`} onClick={() => downloadTextFile('sizhi-selfcheck-report.json', JSON.stringify(report, null, 2), 'application/json')}>下载报告 JSON</button>
         </div>
       </div>
       <div className="muted small">
@@ -38,7 +39,8 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
           reportHash：{report.reportHash}
         </div>
       )}
-      <div className="toolbar report-view-switch">
+      {report.reportHash && <CopyValue key={report.reportHash} value={report.reportHash} label="报告哈希" />}
+      <div className="toolbar report-view-switch no-print">
         <button type="button" className={`btn-small ${tab === 'cards' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-cards`} onClick={() => setTab('cards')}>逐项卡片</button>
         <button type="button" className={`btn-small ${tab === 'text' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-text`} onClick={() => setTab('text')}>编译器风文本</button>
         <button type="button" className={`btn-small ${tab === 'json' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-json`} onClick={() => setTab('json')}>Agent JSON</button>

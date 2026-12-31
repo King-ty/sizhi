@@ -426,3 +426,64 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
   .privacy-banner, .home-sidebar { display: none !important; }
   .home-grid { display: block; }
 }
+
+/* Narrow layouts keep prose on the page. Only the relevant control, code or canvas scrolls. */
+.app-shell, .page-grid > *, .home-grid > *, .builder-io-grid > *, .demo-step-grid > * { min-width: 0; }
+.main-content :is(code, .mono, .law-quote, .model-notes-card, .help-line) { overflow-wrap: anywhere; }
+.main-content :is(.toolbar, .row-between, .row-inline, .mapping-head, .mapping-controls, .pvi-list-item, .pvi-wrap, .inline-label) > * { min-width: 0; }
+.main-content :is(input, textarea, select, pre, progress) { max-width: 100%; }
+.main-content details pre { overflow-x: auto; }
+.gap-candidate {
+  display: block; width: 100%; text-align: left; color: var(--ink); background: transparent; cursor: pointer;
+  padding: 9px 0; border: none; border-bottom: 1px dashed var(--line); overflow-wrap: anywhere;
+}
+.gap-candidate:hover { color: var(--accent); }
+.copy-value { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 5px 0; }
+.copy-value input { display: block; }
+.copy-value label { min-width: 0; }
+.form-param-row > .param-label { min-width: min(260px, 100%); }
+.builder-canvas-scroll { max-width: 100%; overscroll-behavior-inline: contain; }
+.canvas-note, .narrow-only { display: none; }
+[data-testid="lib-detail"], .trial-heading, .model-item { scroll-margin-top: 10px; }
+@media screen and (max-width: 980px) {
+  .canvas-note { display: block; font-size: 13px; color: var(--muted); }
+  .narrow-only { display: flex; }
+  .model-pager .muted { flex-basis: 100%; }
+  .model-pager button { flex: 1 0 auto; }
+  .model-pager { margin-block: 10px; }
+  .form-param-row, .pvi-wrap, .form-param-row .pvi-group, .pvi-inline-field { min-width: 0; max-width: 100%; }
+  .pvi-inline-field, .pvi-list-item, .row-inline, .mapping-head, .builder-node-card .toolbar { flex-wrap: wrap; }
+  .form-param-row input, .form-param-row select, .pvi-wrap > select, .pvi-wrap > input { min-width: min(180px, 100%); }
+  .pvi-list-item > div { max-width: 100%; }
+  .builder-canvas-scroll { max-height: min(70vh, 600px); }
+  .builder-canvas-scroll:focus-visible { outline-offset: 0; }
+  .model-list { max-height: min(60vh, 530px); }
+  .review-panel .diag-panel, .model-review-card { padding: 12px; }
+  .check-card .row-between { align-items: flex-start; }
+  .summary-cards .stat-box { flex: 1 1 120px; min-width: 0; }
+  .diag-panel .toolbar button { flex-grow: 1; }
+  .diag-panel pre, .diag-panel textarea, .code-area, .code-viewer { max-width: 100%; overflow: auto; }
+  .main-content :is(.toolbar, .row-inline, .var-row, .cond-row, .mapping-controls, .model-select, .form-param-row) > * { max-width: 100%; }
+  .main-content .toolbar input[type="search"] { min-width: min(180px, 100%); }
+  .main-content :is(input[type="search"], input[type="text"], input[type="number"], textarea, select) { font-size: 16px; }
+  .main-content .check-card .small, .model-review-card .small, .main-content .small.mono { font-size: 13px; }
+}
+@media screen and (max-width: 600px) {
+  .main-content { padding: 10px; }
+  .form-param-row { padding: 10px 0; }
+  .pvi-wrap:not(.builder-node-card *) { width: 100%; }
+  .main-content .pvi-group { padding-inline: 6px; }
+  .model-review-card .toolbar { align-items: stretch; }
+  .task-home .review-panel { padding: 12px; }
+  .task-home .review-panel:has(.diag-panel) { padding-inline: 8px; }
+  .manual-out, .law-quote { max-width: 100%; }
+  .model-pager button { padding-inline: 6px; }
+  .review-panel .diag-panel, .diag-panel .check-card { padding-inline: 9px; }
+  .model-list .model-item { padding: 10px; }
+  .toolbar > button, .toolbar > .btn, .model-select select { min-height: 40px; }
+}
+@media screen and (pointer: coarse) {
+  :is(.toolbar, .model-pager, .row-inline, .mapping-controls, .review-actions, .builder-connect-bar) :is(button, .btn, select), .copy-value button { min-height: 44px; }
+  .main-content :is(details summary, .model-item) { padding-block: 9px; }
+  .model-review-card button { flex: 1 1 auto; }
+}

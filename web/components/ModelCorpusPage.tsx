@@ -1,7 +1,8 @@
+import { CopyValue } from './CopyValue.tsx';
 import { ModelPager, ModelSearch, useModelPicker } from './ModelPicker.tsx';
 import { namingIssue, parseExactJson, positionalArgs } from '../../lib/bridge/model-arguments.ts';
 import { useRunGuard } from '../useRunGuard.ts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
 import { defaultArgForParam, sampleArgsForParams } from '../../lib/bridge/param-defaults.ts';
 import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
@@ -71,6 +72,20 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
   const [formRevision, setFormRevision] = useState(0);
   const [jsonInvalid, setJsonInvalid] = useState(false);
   const [requestedId, setRequestedId] = useState('');
+  const detailRef = useRef<HTMLElement>(null);
+  const fieldRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLHeadingElement>(null);
+  const origin = useRef<HTMLButtonElement | null>(null);
+  const focus = (element: HTMLElement | null) => {
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView({ block: 'start' });
+  };
+  const choose = (id: string, button: HTMLButtonElement) => {
+    origin.current = button;
+    setRequestedId(id);
+    // Jump on the explicit action, never on completion of a late fetch.
+    if (window.matchMedia('(max-width: 980px)').matches) focus(detailRef.current);
+  };
   const [selectionError, setSelectionError] = useState('');
   const beginTrial = useRunGuard();
   const beginCopy = useRunGuard();
@@ -321,11 +336,11 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
         initialQuery={initialQuery}
         bridge={bridge}
         currentModelId={selected?.id || ''}
-        onLoadModel={setRequestedId}
+        onLoadModel={choose}
       />}
       <div className="page-grid">
         <section className="panel">
-          <h2>{trial ? '模型试算' : '法条与模型库'}</h2>
+          <h2 ref={listRef} tabIndex={-1}>{trial ? '模型试算' : '法条与模型库'}</h2>
           <p className="muted small">
             模型来自上游 lean-cn-law 全库 LegalModel 扫描（非白名单）。「可算」模型可在本地用编译后的原版 Lean WASM 真算；其余模型保留在目录中并标明原因。给用户看的法条原文一律取自哈希锁定的上游语料，不拿非逐字 quote 冒充。
           </p>
@@ -339,7 +354,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
           <ModelPager picker={picker} prefix="lib" />
           <div className="model-list" key={picker.offset} data-testid="lib-model-list" aria-busy={picker.loading}>
             {models.map((m) => (
-              <button type="button" key={m.id} aria-pressed={requestedId === m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={() => setRequestedId(m.id)}>
+              <button type="button" key={m.id} aria-pressed={requestedId === m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={e => choose(m.id, e.currentTarget)}>
                 <span className="row-between">
                   <strong>{m.lawTitle || m.lawId} · 第 {m.article} 条</strong>
                   <span className="row-inline">
@@ -356,7 +371,13 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
           </div>
         </section>
 
-        <section className="panel" data-testid="lib-detail">
+        <section className="panel" data-testid="lib-detail" ref={detailRef} tabIndex={-1} aria-label="模型与试算">
+          {requestedId && <div className="toolbar no-print narrow-only">
+            <button type="button" className="btn-small" data-testid="back-to-models"
+              onClick={() => focus(origin.current?.isConnected ? origin.current : listRef.current)}>↑ 返回选择位置</button>
+            {selected?.supported && <button type="button" className="btn-small" data-testid="jump-to-params"
+              onClick={() => focus(fieldRef.current)}>跳到试算参数 ↓</button>}
+          </div>}
           {selected ? (
             <>
               <div className="row-between">
@@ -366,6 +387,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
                 </span>
               </div>
               <div className="mono small muted" data-testid="lib-model-id">{selected.id}</div>
+              <CopyValue key={selected.id} value={selected.id} label="模型 ID" />
               <h4>模型声明条文 · 版次 {editionLabel(selected)}</h4>
               {selected.quoteVerbatim && <p className="small" data-testid="lib-source-status">{sourceDescription(selected)}</p>}
               {lockedArticle ? (
@@ -416,11 +438,11 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
                 </div>
               )}
 
-              <h4>手动填参（中文友好控件） · 原版 Lean WASM 真值试算</h4>
+              <h4 className="trial-heading" ref={fieldRef} tabIndex={-1}>填写参数，使用原版 Lean 模型试算</h4>
               {selected.params.length === 0 && <p className="muted small">该模型为 0 参数常量模型，直接点击试算即可。</p>}
               {selected.params.map((p, i) => (
                 <div className="form-param-row" key={i} data-testid={`param-row-${i}`}>
-                  <label style={{ minWidth: 260 }}>
+                  <label className="param-label">
                     参数 {i + 1}（<code>{p.name}</code>）<code>{p.typeLabel}</code>
                     {(p.originalName || p.originalType) && (
                       <div className="small" data-testid={`original-param-${i}`}>
@@ -488,6 +510,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
               {reviewInput && <div className="model-review-card" data-testid="model-review-card">
                 <h4 style={{ marginTop: 0 }}>规则试算审阅报告卡</h4>
                 <div className="mono small muted" data-testid="review-hash">reviewHash：{reviewHash}</div>
+                <CopyValue key={reviewHash} value={reviewHash} label="审阅哈希" />
                 <div className="small" data-testid="review-law-line">
                   规则出处：{selected.lawTitle || selected.lawId} 第 {selected.article} 条{selected.paragraph ? ` 第 ${selected.paragraph} 款` : ''}（版次 {selected.edition || '—'}） · <code className="small">{selected.id}</code>
                 </div>
@@ -528,7 +551,7 @@ export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Pro
         <p className="muted small">输入中文引文定位（《法名》第X条，支持中文数字条号）与引文文本，系统在本地加载该法全部分条语料逐字比对，并核对条号与版次。</p>
         <div className="form-param-row">
           <label>中文引文定位</label>
-          <input type="text" data-testid="quote-citation-input" value={quoteCitation} onChange={(e) => setQuoteCitation(e.target.value)} style={{ flex: 1, minWidth: 260 }} />
+          <input type="text" data-testid="quote-citation-input" value={quoteCitation} onChange={(e) => setQuoteCitation(e.target.value)} style={{ flex: '1 1 260px' }} />
         </div>
         <div className="form-param-row">
           <label>引文原文</label>
