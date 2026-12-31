@@ -335,6 +335,8 @@ async function verifySmall({ tmp, summary, binName, report }) {
     }
 
     // 服务器已关闭，用 --offline 从缓存复跑（含 stdio MCP 官方客户端在离线缓存环境握手）
+    // The target source remains the original server, now shut down.
+    baseEnv.SIZHI_BASE_URL = httpSrv.url;
     assertTrue(!httpSrv.server.listening, 'HTTP 源必须已关闭后再做 --offline 离线复跑');
     const offScanSearch = parseJsonOut(await runBin(smallBin, ['search', '哺乳', '--offline', '--cache-dir', cacheDir, '--json'], { env: baseEnv, cwd: cleanCwd }), '离线缓存 scan search');
     assertTrue(offScanSearch.engine === 'scan' && offScanSearch.articleHits.length > 0, 'HTTP 源关闭后 --offline 缓存 scan 搜索仍应命中');
@@ -365,7 +367,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
     await withMcpClient({
       command: smallBin,
       args: ['mcp'],
-      env: { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir, SIZHI_BASE_URL: 'http://127.0.0.1:1/', SIZHI_SEARCH_SQLITE_DIR: sqliteInstallDir },
+      env: { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir, SIZHI_BASE_URL: httpSrv.url, SIZHI_SEARCH_SQLITE_DIR: sqliteInstallDir },
       cwd: cleanCwd,
     }, async (client) => {
       const tools = await client.listTools();
@@ -404,7 +406,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
     await withMcpClient({
       command: writtenCfg.mcpServers.sizhi.command,
       args: writtenCfg.mcpServers.sizhi.args,
-      env: { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir },
+      env: { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir, SIZHI_BASE_URL: httpSrv.url },
       cwd: cleanCwd,
     }, async (client) => {
       const runRes = await client.callTool({ name: 'legal_run_model', arguments: { modelId: ART42, args: [15, 'negated'] } });

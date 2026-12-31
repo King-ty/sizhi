@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { inventoryPath } from '../lib/resources/manifest.ts';
+import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import { normalizeRelPath } from '../lib/bridge/resource-source.ts';
 import { resolveHttpUrl, type FetchLike } from './resource-sources.ts';
@@ -78,6 +80,7 @@ export interface CachedHttpSourceOptions {
   permit?: (file: string) => Promise<void>;
   verify?: (file: string, data: Uint8Array) => void;
   memoryOnly?: boolean;
+  keyFor?: (file: string) => string;
   loadHashes?: () => Promise<Record<string, string>>;
   hashes?: Record<string, string>;
   name?: string;
@@ -92,9 +95,9 @@ export class CachedHttpSource implements ResourceSource {
   private readonly permit?: CachedHttpSourceOptions['permit'];
   private readonly verify?: CachedHttpSourceOptions['verify'];
   private readonly memory?: Map<string, Uint8Array>;
-  private readonly loadHashesFn?: () => Promise<Record<string, string>>;
-  private hashesMap: Record<string, string>;
-  private hashesLoaded: boolean;
+  private readonly hashes: () => Promise<Record<string, string>>;
+  private readonly keyFor: (file: string) => string;
+  private readonly pending = new Map<string, Promise<Uint8Array>>();
 
   constructor(opts: CachedHttpSourceOptions) {
     this.baseUrl = opts.baseUrl;
@@ -105,53 +108,62 @@ export class CachedHttpSource implements ResourceSource {
     this.permit = opts.permit;
     this.verify = opts.verify;
     if (opts.memoryOnly) this.memory = new Map();
-    this.loadHashesFn = opts.loadHashes;
-    this.hashesMap = { ...opts.hashes };
-    this.hashesLoaded = Boolean(opts.hashes);
+    this.keyFor = opts.keyFor ?? (file => file);
+    this.hashes = sharedLoad(async () => ({ ...await opts.loadHashes?.(), ...opts.hashes }));
   }
 
-  private async expectedHashFor(norm: string): Promise<string | undefined> {
-    if (!this.hashesLoaded && this.loadHashesFn) {
-      this.hashesLoaded = true;
-      try {
-        const h = await this.loadHashesFn();
-        this.hashesMap = { ...h, ...this.hashesMap };
-      } catch {
-        // 哈希清单本身尚未就绪时，不阻塞 models-index.json / resource-hashes.json 等引导文件拉取
-      }
-    }
-    return this.hashesMap[norm];
+  private async expectedHashFor(norm: string) {
+    if (norm === inventoryPath) return undefined;
+    return (await this.hashes())[norm];
   }
 
-  private cachePaths(norm: string): { dataPath: string; metaPath: string } {
-    const dataPath = resolveSafeLocalPath(this.cacheDir, norm);
+  private cachePaths(norm: string, legacy = false) {
+    const dataPath = resolveSafeLocalPath(this.cacheDir, legacy ? norm : this.keyFor(norm));
     return { dataPath, metaPath: `${dataPath}.sizhi-meta.json` };
   }
 
-  private readCachedVerified(norm: string): Uint8Array | null {
-    const { dataPath, metaPath } = this.cachePaths(norm);
-    if (!fs.existsSync(dataPath) || !fs.existsSync(metaPath)) return null;
+  private readCachedVerified(norm: string, legacy = false): Uint8Array | null {
+    const { dataPath, metaPath } = this.cachePaths(norm, legacy);
     try {
-      const bytes = new Uint8Array(fs.readFileSync(dataPath));
-      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { sha256?: string; size?: number };
-      if (typeof meta.size === 'number' && meta.size !== bytes.byteLength) return null;
-      if (meta.sha256 && sha256HexBytes(bytes) !== meta.sha256) return null;
+      if (!fs.lstatSync(dataPath, { throwIfNoEntry: false })?.isFile() || !fs.lstatSync(metaPath).isFile()) return null;
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      if (legacy && norm === inventoryPath && meta.url !== resolveHttpUrl(this.baseUrl, norm)) return null;
+      if (meta.sourceId && !this.verify && meta.sourceId !== this.sourceId()) return null;
+      const bytes = fs.readFileSync(dataPath);
+      if (meta.size !== bytes.length || sha256HexBytes(bytes) !== meta.sha256) return null;
       return bytes;
-    } catch {
-      return null;
-    }
+    } catch { return null; }
   }
 
-  async readBytes(relPath: string): Promise<Uint8Array> {
+  private sourceId() { return sha256HexBytes(Buffer.from(this.baseUrl)); }
+
+  async cachedFile(file: string): Promise<Uint8Array | null> {
+    const norm = normalizeRelPath(file);
+    const old = !this.memory && this.keyFor(norm) !== norm;
+    const primary = this.memory ? this.memory.get(norm) : this.readCachedVerified(norm);
+    const cached = primary ?? (old ? this.readCachedVerified(norm, true) : null);
+    if (!cached) return null;
+    const hash = await this.expectedHashFor(norm);
+    if (hash && sha256HexBytes(cached) !== hash) return null;
+    try { this.verify?.(norm, cached); } catch { return null; }
+    if (!primary) await this.save(norm, cached);
+    return cached;
+  }
+
+  async readBytes(relPath: string, fresh = false): Promise<Uint8Array> {
     const norm = normalizeRelPath(relPath);
-    const { dataPath, metaPath } = this.cachePaths(norm);
-    const cached = this.memory ? this.memory.get(norm) : this.readCachedVerified(norm);
-    if (cached) {
-      try {
-        this.verify?.(norm, cached);
-        return cached;
-      } catch { /* A cached file matching its own metadata may still be the wrong version. */ }
-    }
+    const key = `${norm}:${fresh}`;
+    const existing = this.pending.get(key);
+    if (existing) return existing;
+    const pending = this.load(norm, fresh);
+    this.pending.set(key, pending);
+    try { return await pending; }
+    finally { if (this.pending.get(key) === pending) this.pending.delete(key); }
+  }
+
+  private async load(norm: string, fresh: boolean) {
+    const cached = fresh ? null : await this.cachedFile(norm);
+    if (cached) return cached;
     if (this.permit) await this.permit(norm);
     else if (this.offline) {
       throw new Error(`离线模式（--offline）下本地缓存未命中：${norm}。请先在联网环境运行一次拉取，或导入全量离线包后再试。`);
@@ -168,6 +180,12 @@ export class CachedHttpSource implements ResourceSource {
     }
     if (!res.ok) throw new Error(`按需拉取资源失败（HTTP ${res.status}）：${norm}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
+    return this.save(norm, bytes);
+  }
+
+  async save(file: string, bytes: Uint8Array) {
+    const norm = normalizeRelPath(file);
+    const { dataPath, metaPath } = this.cachePaths(norm);
     const actualSha = sha256HexBytes(bytes);
     const expectedSha = await this.expectedHashFor(norm);
     if (expectedSha && actualSha !== expectedSha) {
@@ -182,11 +200,16 @@ export class CachedHttpSource implements ResourceSource {
     }
     fs.mkdirSync(path.dirname(dataPath), { recursive: true });
     const tmpData = `${dataPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
-    fs.writeFileSync(tmpData, bytes);
-    fs.renameSync(tmpData, dataPath);
     const tmpMeta = `${metaPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
-    fs.writeFileSync(tmpMeta, JSON.stringify({ url, sha256: actualSha, size: bytes.byteLength, savedAt: new Date().toISOString() }), 'utf8');
-    fs.renameSync(tmpMeta, metaPath);
+    try {
+      fs.writeFileSync(tmpData, bytes, { flag: 'wx', mode: 0o600 });
+      fs.writeFileSync(tmpMeta, JSON.stringify({ sourceId: this.sourceId(), sha256: actualSha, size: bytes.byteLength }), { flag: 'wx', mode: 0o600 });
+      fs.renameSync(tmpData, dataPath);
+      fs.renameSync(tmpMeta, metaPath);
+    } finally {
+      fs.rmSync(tmpData, { force: true });
+      fs.rmSync(tmpMeta, { force: true });
+    }
     return bytes;
   }
 

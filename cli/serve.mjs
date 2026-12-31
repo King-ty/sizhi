@@ -278,6 +278,7 @@ export async function startSizhiServe(opts = {}) {
         try {
           const src = await getResourceSource();
           const bytes = await src.readBytes(rel);
+          if (rel === inventoryPath) res.setHeader('X-Sizhi-Network', src.offline ? 'offline' : 'online');
           res.writeHead(200, { 'Content-Type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
           res.end(Buffer.from(bytes));
         } catch (e) {

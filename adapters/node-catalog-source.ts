@@ -6,6 +6,9 @@ import { downloadRequest, type DownloadPrompt } from '../lib/resources/network.t
 import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import { authorizeResource, isOffline } from './node-network.ts';
 import { CachedHttpSource, sha256HexBytes } from './node-resource-sources.ts';
+import { updateUsed } from '../lib/resources/updates.ts';
+import { ResourceUsage, catalogKey, contentKey } from './node-resource-usage.ts';
+import application from '../package.json' with { type: 'json' };
 import { resourceFile } from './node-resource-inventory.ts';
 import { type FetchLike } from './resource-sources.ts';
 import upstream from '../config/upstream.json' with { type: 'json' };
@@ -19,6 +22,10 @@ export interface CatalogOptions {
   fetchFn?: FetchLike;
   memoryOnly?: boolean;
   identity?: string;
+  refresh?: boolean;
+  importOnly?: boolean;
+  target?: Inventory;
+  trackUsage?: boolean;
 }
 
 export function resourceAddress(source: string) {
@@ -40,9 +47,13 @@ export class CatalogSource implements ResourceSource {
   readonly inventory: () => Promise<Inventory>;
   private readonly identity?: string;
   private target?: Inventory;
+  readonly usage: ResourceUsage;
+  readonly importOnly: boolean;
 
   constructor(opts: CatalogOptions) {
     this.localDir = opts.localDir;
+    this.usage = new ResourceUsage(opts.memoryOnly || opts.trackUsage === false ? undefined : opts.cacheDir);
+    this.importOnly = Boolean(opts.importOnly);
     this.identity = opts.identity;
     this.baseUrl = resourceAddress(opts.baseUrl);
     this.offline = isOffline(opts.offline);
@@ -50,7 +61,9 @@ export class CatalogSource implements ResourceSource {
     this.cache = new CachedHttpSource({
       baseUrl: this.baseUrl, cacheDir: opts.cacheDir, offline: this.offline,
       fetchFn: opts.fetchFn, memoryOnly: opts.memoryOnly,
+      keyFor: file => file === inventoryPath ? catalogKey(this.baseUrl) : contentKey(file, this.target?.hashes[file] ?? ''),
       permit: async (file) => {
+        if (this.importOnly) throw new Error(`本地导入缺少 ${file}，不请求远程来源。`);
         const target = this.target;
         await authorizeResource(downloadRequest(this.baseUrl, file, target?.files[file]?.bytes,
           file === inventoryPath ? this.identity : target?.hashes[file]), this.offline, opts.prompt);
@@ -63,7 +76,9 @@ export class CatalogSource implements ResourceSource {
     this.inventory = sharedLoad(async () => {
       const local = this.localDir && fs.existsSync(path.join(this.localDir, inventoryPath))
         ? fs.readFileSync(resourceFile(this.localDir, inventoryPath)) : null;
-      const data = local ?? await this.cache.readBytes(inventoryPath);
+      const data = opts.target ? new TextEncoder().encode(JSON.stringify(opts.target))
+        : local ?? await this.cache.readBytes(inventoryPath, opts.refresh);
+
       this.target = this.parse(data);
       return this.target;
     });
@@ -71,6 +86,7 @@ export class CatalogSource implements ResourceSource {
 
   private parse(bytes: Uint8Array) {
     const raw = JSON.parse(new TextDecoder().decode(bytes));
+    if (raw?.applicationVersion !== application.version) throw new Error('清单与程序版本不同，请更新程序或选择匹配的资源包。');
     return readInventory(raw, { upstreamCommit: upstream.commit, identity: this.identity });
   }
 
@@ -89,11 +105,33 @@ export class CatalogSource implements ResourceSource {
       const c = componentOf(file);
       throw new Error(`本版清单未提供 ${c} 资源 ${file}。请安装匹配的组件。`);
     }
-    if (this.localDir && fs.existsSync(path.join(this.localDir, file))) {
-      const bytes = await fs.promises.readFile(resourceFile(this.localDir, file));
-      if (bytes.length === target.files[file].bytes && sha256HexBytes(bytes) === target.hashes[file]) return bytes;
-    }
-    return this.cache.readBytes(file);
+    const bytes = await this.local(file, target) ?? await this.cache.readBytes(file);
+    this.usage.record(target, file);
+    return bytes;
+  }
+
+  private async local(file: string, target: Inventory) {
+    if (!this.localDir || !fs.existsSync(path.join(this.localDir, file))) return null;
+    const bytes = await fs.promises.readFile(resourceFile(this.localDir, file));
+    if (bytes.length === target.files[file].bytes && sha256HexBytes(bytes) === target.hashes[file]) return bytes;
+    return null;
+  }
+
+  async updateUsed() {
+    const target = await this.inventory();
+    const result = await updateUsed(target, this.usage.list(), async file => {
+      let outcome: 'reused' | 'updated' = 'reused';
+      if (!await this.cache.cachedFile(file)) {
+        const local = await this.local(file, target);
+        if (local) await this.cache.save(file, local);
+        else await this.cache.readBytes(file);
+        outcome = 'updated';
+      }
+      this.usage.record(target, file);
+      return outcome;
+    });
+    if (this.importOnly && !result.failed.length) await this.cache.save(inventoryPath, new TextEncoder().encode(JSON.stringify(target)));
+    return result;
   }
 
   async readJson(file: string) {

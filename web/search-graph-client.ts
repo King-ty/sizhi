@@ -1,8 +1,6 @@
-import { sqliteResourceFetch, resourceFetch } from './resource-access.ts';
+import { webResources } from './versioned-resources.ts';
 import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
-import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import type { ModelBridge } from '../lib/bridge/types.ts';
-import { FetchResourceSource } from '../adapters/resource-sources.ts';
 import { loadSearchTextPacks, SearchPackUnavailableError } from '../adapters/search-text-packs.ts';
 import { loadLawBasisPack } from '../adapters/law-basis-pack.ts';
 import { getSharedSqliteFts5Runtime, type SqliteFts5RuntimeHandle } from '../adapters/sqlite-fts5-runtime.ts';
@@ -17,85 +15,24 @@ import { sha256Hex } from '../lib/selfcheck/sha256.ts';
 
 export { SearchPackUnavailableError };
 
-const SQLITE_CACHE_NAME = 'sizhi-web-sqlite-engine-v1';
 export const WEB_SQLITE_READY_STORAGE_KEY = 'sizhi.webSqliteEngineReady';
 
-function webRootBaseUrl(): string {
-  const raw = `${import.meta.env.BASE_URL || './'}`;
-  return new URL(raw.endsWith('/') ? raw : `${raw}/`, document.baseURI).href;
-}
-
-class BrowserSqliteCacheSource implements ResourceSource {
-  readonly name = 'web-sqlite-cache-source';
-  private readonly inner: FetchResourceSource;
-  private readonly mem = new Map<string, Promise<Uint8Array>>();
-
-  constructor(baseUrl: string) {
-    this.inner = new FetchResourceSource({ fetchFn: sqliteResourceFetch, baseUrl, name: 'web-fetch-sqlite-inner' });
-  }
-
-  async readBytes(relPath: string): Promise<Uint8Array> {
-    if (!relPath.startsWith('model-data/search-sqlite/')) return this.inner.readBytes(relPath);
-    const hit = this.mem.get(relPath);
-    if (hit) return hit;
-    const p = (async () => {
-      const url = this.inner.urlFor(relPath);
-      if (typeof caches !== 'undefined') {
-        try {
-          const cache = await caches.open(SQLITE_CACHE_NAME);
-          const cached = await cache.match(url);
-          if (cached && cached.ok) {
-            return new Uint8Array(await cached.arrayBuffer());
-          }
-        } catch { /* Cache API unavailable -> network fetch */ }
-      }
-      const bytes = await this.inner.readBytes(relPath);
-      if (typeof caches !== 'undefined') {
-        try {
-          const cache = await caches.open(SQLITE_CACHE_NAME);
-          const copy = new Uint8Array(bytes.byteLength);
-          copy.set(bytes);
-          await cache.put(url, new Response(copy.buffer, { headers: { 'Content-Type': 'application/octet-stream' } }));
-        } catch { /* Cache API write failure does not block in-memory use */ }
-      }
-      return bytes;
-    })();
-    this.mem.set(relPath, p);
-    p.catch(() => { if (this.mem.get(relPath) === p) this.mem.delete(relPath); });
-    return p;
-  }
-
-  async readJson(relPath: string): Promise<unknown> {
-    const bytes = await this.readBytes(relPath);
-    return JSON.parse(new TextDecoder('utf-8').decode(bytes));
-  }
-}
-
-let sharedBaseResources: FetchResourceSource | null = null;
 let scanEnginePromise: Promise<ScanSearchEngine> | null = null;
 let graphEnginePromise: Promise<ShardedLawGraphEngine> | null = null;
-let sqliteSourceSingleton: BrowserSqliteCacheSource | null = null;
 let sqliteHandlePromise: Promise<SqliteFts5RuntimeHandle> | null = null;
 let lawBasisIndexPromise: Promise<LawBasisIndex | null> | null = null;
 
 function getWebLawBasisIndex(): Promise<LawBasisIndex | null> {
   if (!lawBasisIndexPromise) {
-    lawBasisIndexPromise = loadLawBasisPack({ resources: getBaseResources() }).catch(() => null);
+    lawBasisIndexPromise = loadLawBasisPack({ resources: webResources() }).catch(() => null);
   }
   return lawBasisIndexPromise;
-}
-
-function getBaseResources(): FetchResourceSource {
-  if (!sharedBaseResources) {
-    sharedBaseResources = new FetchResourceSource({ fetchFn: resourceFetch, baseUrl: webRootBaseUrl(), name: 'web-fetch-search-graph' });
-  }
-  return sharedBaseResources;
 }
 
 export function getWebScanEngine(): Promise<ScanSearchEngine> {
   if (!scanEnginePromise) {
     scanEnginePromise = (async () => {
-      const packs = await loadSearchTextPacks({ resources: getBaseResources() });
+      const packs = await loadSearchTextPacks({ resources: webResources() });
       return new ScanSearchEngine(packs);
     })();
     scanEnginePromise.catch(() => { scanEnginePromise = null; });
@@ -105,7 +42,7 @@ export function getWebScanEngine(): Promise<ScanSearchEngine> {
 
 export function getWebLawGraph(): Promise<ShardedLawGraphEngine> {
   if (!graphEnginePromise) {
-    graphEnginePromise = createShardedLawGraphEngine({ resources: getBaseResources(), sha256HexFn: sha256Hex });
+    graphEnginePromise = createShardedLawGraphEngine({ resources: webResources(), sha256HexFn: sha256Hex });
     graphEnginePromise.catch(() => { graphEnginePromise = null; });
   }
   return graphEnginePromise;
@@ -113,8 +50,7 @@ export function getWebLawGraph(): Promise<ShardedLawGraphEngine> {
 
 function getWebSqliteRuntime(): Promise<SqliteFts5RuntimeHandle> {
   if (!sqliteHandlePromise) {
-    if (!sqliteSourceSingleton) sqliteSourceSingleton = new BrowserSqliteCacheSource(webRootBaseUrl());
-    sqliteHandlePromise = getSharedSqliteFts5Runtime({ resources: sqliteSourceSingleton });
+    sqliteHandlePromise = getSharedSqliteFts5Runtime({ resources: webResources() });
   }
   return sqliteHandlePromise;
 }
