@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { runNode } from '../cli-process.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { installSqliteFromSource } from '../../cli/search-engine-install.mjs';
@@ -45,8 +45,8 @@ test('CLI、HTTP 与 MCP 三种第 32 条写法的直接与相关结果一致，
     await client.connect(new StreamableHTTPClientTransport(new URL(server.url + '/mcp'), { requestInit: { headers } }));
     for (const engine of ['scan', 'sqlite-fts5']) {
       for (const query of queries) {
-        const call = spawnSync(process.execPath, ['cli/sizhi.mjs', 'search', query, '--engine', engine, '--json', '--offline'],
-          { cwd: root, encoding: 'utf8', env: { ...process.env, SIZHI_CONFIG_DIR: dir, SIZHI_CACHE_DIR: path.join(dir, 'cache') } });
+        const call = await runNode(['cli/sizhi.mjs', 'search', query, '--engine', engine, '--json', '--offline'],
+          { cwd: root, env: { ...process.env, SIZHI_CONFIG_DIR: dir, SIZHI_CACHE_DIR: path.join(dir, 'cache') } });
         assert.equal(call.status, 0, call.stderr);
         check(JSON.parse(call.stdout), engine);
         const http = await fetch(server.url + '/api/search?' + new URLSearchParams({ query, engine }), { headers });
@@ -60,9 +60,9 @@ test('CLI、HTTP 与 MCP 三种第 32 条写法的直接与相关结果一致，
       const exact = { engine, query: '赔偿 车', exactTotal: true, scope: 'articles', limit: 3, offset: 6 };
       const httpExact = await fetch(server.url + '/api/search?' + new URLSearchParams(exact), { headers });
       const tool = await client.callTool({ name: 'legal_search', arguments: exact });
-      const cliExact = spawnSync(process.execPath, ['cli/sizhi.mjs', 'search', exact.query, '--exact-total',
+      const cliExact = await runNode(['cli/sizhi.mjs', 'search', exact.query, '--exact-total',
         '--scope', 'articles', '--limit', '3', '--offset', '6', '--engine', engine, '--offline', '--json'],
-        { cwd: root, encoding: 'utf8', env: { ...process.env, SIZHI_CONFIG_DIR: dir, SIZHI_CACHE_DIR: path.join(dir, 'cache') } });
+        { cwd: root, env: { ...process.env, SIZHI_CONFIG_DIR: dir, SIZHI_CACHE_DIR: path.join(dir, 'cache') } });
       assert.equal(cliExact.status, 0, cliExact.stderr);
       for (const response of [await httpExact.json(), JSON.parse(tool.content[0].text), JSON.parse(cliExact.stdout)]) {
         assert.equal(response.stats.exact, true);

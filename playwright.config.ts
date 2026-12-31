@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const extraWeb = process.env.SIZHI_SNAPSHOT_BROWSERS === 'web';
 const home = process.platform === 'darwin' ? process.env.SIZHI_TEST_FIREFOX_HOME : undefined;
 const firefoxOptions = home ? {
   env: {
@@ -26,9 +27,11 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    ...(process.env.SIZHI_SNAPSHOT_BROWSERS === '1' ? [
-      { name: 'firefox', use: { ...devices['Desktop Firefox'], launchOptions: firefoxOptions }, testMatch: /snapshot\.spec\.ts/ },
-      { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /snapshot\.spec\.ts/ },
+    ...(extraWeb || process.env.SIZHI_SNAPSHOT_BROWSERS === '1' ? [
+      { name: 'firefox', use: { ...devices['Desktop Firefox'], launchOptions: firefoxOptions },
+        testMatch: extraWeb ? /(?:theme|entry-page|snapshot)\.spec\.ts$/ : /snapshot\.spec\.ts$/ },
+      { name: 'webkit', use: { ...devices['Desktop Safari'] },
+        testMatch: extraWeb ? /(?:theme|entry-page|narrow|model-picker|snapshot)\.spec\.ts$/ : /snapshot\.spec\.ts$/ },
     ] : []),
   ],
   webServer: {

@@ -19,10 +19,13 @@
 | `npm run check` / `npm run lint` | `tsc --noEmit`、检查范围和共享字段正反例、`oxlint --deny-warnings` 静态检查 | `npm ci` |
 | `npm run privacy:check` | 工作区敏感信息扫描（个人绝对路径、令牌等）；`verify` 内还会跑 `--history` 全历史扫描 | 无 |
 | `npm run verify` | **提交/交付前总门禁**（`scripts/verify.mjs`）：`prepare-vendor --include-qa` → 隐私全历史检查 → `tsc` → `oxlint` → 全部单测 → `smoke-bridge.mjs`（引文哈希与桥接冒烟）→ `check-wasm-native.mjs`（原生 vs 现场 WASM 全量 196,024 组向量 100% 对拍与 Lean 公式对拍）→ `npm run build` → 构建产物存在性与 `qa-data` 零泄漏/模型 JSON ≤8MB 瘦身断言 → CLI 正例退出码 0 与打回示例退出码 1 + `help` 契约 | 需完整运行时资源与 `qa-data`、原生桥接和 WASM 已构建（见 README「开发者从源码全量构建与验证」；只想快速拉取锁定预编译资源可先 `npm run fetch:artifacts`） |
-| `npm run test:e2e` | Playwright（chromium 项目，独立端口 `4185`，自动 `vite build` 并起 `serve-dist.mjs`）：`selfcheck.spec.ts`、`human-form.spec.ts`、`logic-builder.spec.ts`、`serve.spec.ts`、`workbench.spec.ts`（当前 15 项） | `npx playwright install --with-deps chromium` + 已构建运行时资源 |
-| `npm run build:exe` / `npm run package:local` | esbuild 静态打包并生成 Node SEA 单文件二进制，打出小首包（`small`）与全量离线包（`offline`）到 `release-dist/` 与 `.cache/sizhi-packages/` | 需本机平台工具链与 `postject`（CI 用 `npm install --no-save --package-lock=false postject`） |
-| `npm run verify:exe` | 在干净（无 Node PATH）环境实跑打包二进制：包内哈希与 QA 零泄漏、`--version` 纯净输出、CLI 自证 pass/rejected、`mcp` stdio 工具、`serve`（含发行包内置 `web-ui` 网页与模型索引、API 鉴权）、小首包 HTTP 按需拉取缓存与 `reportHash` 复跑一致、SHA-256 篡改拒绝、`--offline` 断网复跑、全量离线包 `--offline` 自证与 `serve`、`install`→MCP→`uninstall` 隔离闭环；另含 6 个 MCP 工具断言、小首包 `search`（scan `--json`/人类可读与 `--offline` 缓存复跑）与 `gaps`（默认 `strictOk=null`、`--strict` 退出码口径）、SQLite 一键安装全流程（未安装报错提示、非交互无 `--yes` 退出码 1 零写入、在线安装与 `status`、离线安装后 `--offline` 检索、`--from-file` 离线包导入与卸载）、stdio MCP 与 `serve` API 的新工具/新端点真实调用 | 已执行打包（先 `npm run package:local` 产出 `release-dist/sizhi-sqlite-search-pack.tar.gz`） |
+| `npm run test:e2e` | Chromium 全套测试包含静态网页、离线、引文、逻辑图、对撞、快照、主题及本机服务。另用 `npm run test:snapshot-browsers` 复查三种浏览器的快照 | `npx playwright install --with-deps chromium firefox webkit` |
+| `npm run test:web-browsers` | 在 Chromium 全套之外，用 Firefox 和 WebKit 复验首页、明暗切换、打印与快照。WebKit 还覆盖模型选择、320 / 390 像素触屏及 1440 像素桌面上的复制、下载、试算和画布。剪贴板写入由真实点击触发，回读并比较内容。 | 同上，需完整运行资源 |
+| `npm run build:exe` / `npm run package:local` | 构建 Node SEA 及小首包、标准离线版。`--with-extensions` 添加独立扩展，`--profile full` 选择完整离线版 | 本机工具链及 `npm ci` 锁定的 postject |
+| `npm run verify:exe` | 校验并解开最终归档，在隔离的主目录和工作目录实跑 CLI、stdio MCP、安装、缓存、离线、哈希篡改拒绝和带鉴权的网页。`--profile` 可单独指定待测包 | 已执行 `npm run package:local` |
 | `npm run verify:cdn` | 免装 exe 的远程客户端（`client/`）直连仅含运行时资源的静态 HTTP 源：磁盘缓存与纯内存模式全流程、自证 pass/rejected、离线缓存、零 `qa-data` 访问 | 已构建运行时资源与打包 bundle |
+| `npm run perf:smoke` / `perf:compare` | [性能基线与判据](performance.md)，含原始样本、分位数、受影响的包、未测范围和重复确认 | 已构建静态站、Chromium、两侧完整数据 |
+| `npm run perf:release` | 原生交付验收，含实际解包、组件范围、体积、断网、缺件、升级与跨端复算 | 全量资源、本机工具链 |
 
 日常改代码最小门禁：`npm run privacy:check && npm run check && npm run lint && npm test`；合并前必须通过 CI 的完整 `npm run verify` 与 `npm run test:e2e`。
 
@@ -40,7 +43,7 @@
 
 - **触发**：所有 Pull Request、push 到 `main`、手动 `workflow_dispatch`。
 - **运行环境**：`ubuntu-24.04`（Linux x64）+ Node 22 + 与 `third_party/lean-cn-law/lean-toolchain` 一致的 Lean 工具链 + Emscripten `3.1.74`。
-- **步骤**：按 `config/upstream.json` 固定 commit 浅拉上游 submodule → `npm ci` → `npm run fetch:artifacts` → 从源码构建全库原生桥与模型数据 `npm run build:models` → 构建 WASM 分包 `npm run build:wasm` → `npm run verify`（job/状态检查名为 **`verify`**）→ `npm run test:e2e`。
+- **步骤**　获取锁定上游与工具链，按锁定版本准备 Z3，构建原生模型、WASM 和证明组件。先对拍、核对引文并构建静态站，运行确定性性能检查与浏览器测试。另传递一天有效的脱敏运行资源与四份虚构快照给三种系统。先在缺少本地模型的环境复算快照，再导入带独立摘要的运行资源，执行各平台的 `npm run perf:release`，只保留测试结果。
 - **分支保护**：`main` 启用了分支保护，要求 `verify` 状态检查通过后才允许合并；合并用普通 merge（不绕检查）。
 
 ### `.github/workflows/build-exe.yml`（工作流名 `Build local executables (manual only)`）
@@ -50,7 +53,7 @@
   - `ubuntu-latest` → `linux-x64`（`sizhi`）
   - `windows-latest` → `windows-x64`（`sizhi.exe`）
   - `macos-latest` → `macos-arm64`（`sizhi`）
-- **原生验收门禁**：每个平台在自己的原生 OS runner 上执行 `package-local.mjs --platform-target <target>` 打包后，**在上传 workflow artifact 之前必须跑通 `npm run verify:exe`**（步骤名 `Verify built packages on native OS runner`）。
+- **原生验收门禁**　各系统执行 `npm run perf:release`，调用打包与真实归档检查。只将验证过的六份归档及 SHA-256 放入 `release-dist/accepted` 供手动工作流收集。旧版资源锁缺少完整能力时中止。另在同机做性能配对，并单列未测平台。
 
 ### Release 与 Pages 验收纪律
 

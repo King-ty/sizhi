@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { runNode } from '../cli-process.ts';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -35,10 +35,10 @@ function environment(t) {
   return home;
 }
 
-function cli(...args) {
+async function cli(...args) {
   assert.ok(process.env.SIZHI_CONFIG_DIR && process.env.SIZHI_CONFIG_DIR === process.env.SIZHI_CACHE_DIR);
-  const result = spawnSync(process.execPath, ['cli/sizhi.mjs', ...args, '--json'], {
-    cwd: root, env: { ...process.env }, encoding: 'utf8', timeout: 90_000,
+  const result = await runNode(['cli/sizhi.mjs', ...args, '--json'], {
+    cwd: root, env: { ...process.env }, timeout: 90_000,
   });
   return { status: result.status, data: JSON.parse(result.stdout || result.stderr) };
 }
@@ -54,10 +54,10 @@ for (const id of extensions) {
     const payload = archiveFiles(id, tar);
     const dest = installPath(id);
     const cmd = ['component', 'install', id, '--from-file', archive, '--offline'];
-    assert.equal(cli(...cmd).status, 1);
-    assert.equal(cli(...cmd, '--dry-run').status, 0);
+    assert.equal((await cli(...cmd)).status, 1);
+    assert.equal((await cli(...cmd, '--dry-run')).status, 0);
     assert.ok(!fs.existsSync(dest));
-    assert.equal(cli(...cmd, '--yes').status, 0);
+    assert.equal((await cli(...cmd, '--yes')).status, 0);
     assert.equal(readPreferences().searchEngine, undefined);
     assert.ok(installedInfo(id, dest, true).installed);
     const [first] = payload.keys();
@@ -81,7 +81,7 @@ for (const id of extensions) {
     await assert.rejects(inspectArchiveHeaders(unclean), /归档头/);
     fs.unlinkSync(path.join(dest, first));
     assert.ok(installedInfo(id, dest).broken);
-    assert.equal(cli('component', 'update', id, '--from-file', archive, '--offline', '--yes').status, 0);
+    assert.equal((await cli('component', 'update', id, '--from-file', archive, '--offline', '--yes')).status, 0);
     const unrelated = path.join(dest, 'keep.txt');
     fs.writeFileSync(unrelated, 'unrelated');
     const record = path.join(dest, 'installed.json');
@@ -112,9 +112,9 @@ test('安装后才询问默认选择，展示排序区别，拒绝不改，非�
   assert.equal(readPreferences().searchEngine, 'sqlite-fts5');
   assert.equal(questions.length, 2);
   for (const q of questions) assert.match(q, /Scan.*BM25.*候选.*Lean/);
-  assert.equal(cli('config', 'get').data.searchEngine, 'sqlite-fts5');
+  assert.equal((await cli('config', 'get')).data.searchEngine, 'sqlite-fts5');
   setSearchEngine('scan');
-  assert.equal(cli('search-engine', 'install', 'sqlite', '--yes', '--offline', '--set-default').data.defaultEngine, 'sqlite-fts5');
+  assert.equal((await cli('search-engine', 'install', 'sqlite', '--yes', '--offline', '--set-default')).data.defaultEngine, 'sqlite-fts5');
 });
 
 test('已选组件的离线缺件不会发出请求，未确认不写入，目标摘要不可被远程清单替换', async t => {
@@ -158,19 +158,19 @@ test('显式 SQLite 失败时不暗换，CLI、HTTP、MCP 共享偏好且按实�
     assert.equal((await http()).engine, 'sqlite-fts5');
     assert.equal((await http('scan')).engine, 'scan');
     assert.equal(JSON.parse((await mcp()).content[0].text).engine, 'sqlite-fts5');
-    assert.equal(cli('search', query, '--limit', '1').data.engine, 'sqlite-fts5');
+    assert.equal((await cli('search', query, '--limit', '1')).data.engine, 'sqlite-fts5');
     const marker = path.join(dest, 'installed.json');
     const info = JSON.parse(fs.readFileSync(marker));
     info.upstreamCommit = '0'.repeat(40);
     fs.writeFileSync(marker, JSON.stringify(info));
-    for (const result of [await http(), JSON.parse((await mcp()).content[0].text), cli('search', query, '--limit', '1').data]) {
+    for (const result of [await http(), JSON.parse((await mcp()).content[0].text), (await cli('search', query, '--limit', '1')).data]) {
       assert.equal(result.engine, 'scan');
       assert.match(result.engineFallback.reason, /版本/);
       assert.equal(result.articleHits.length, 1);
     }
     assert.equal((await http('sqlite-fts5')).ok, false);
     assert.ok((await mcp('sqlite-fts5')).isError);
-    assert.equal(cli('search', query, '--engine', 'sqlite-fts5').status, 2);
+    assert.equal((await cli('search', query, '--engine', 'sqlite-fts5')).status, 2);
     assert.equal(readPreferences().searchEngine, 'sqlite-fts5');
     removeComponent('sqlite', dest);
     assert.equal((await http()).engineFallback.preferred, 'sqlite-fts5');

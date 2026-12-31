@@ -185,8 +185,9 @@ export async function buildLocalPackages(opts = {}) {
   await portableArchive(smallTar, stageRoot, [smallName]);
   await portableArchive(offlineTar, stageRoot, [offlineName]);
 
-  for (const file of [smallTar, offlineTar]) {
-    fs.writeFileSync(`${file}.sha256`, `${sha256File(file)}  ${path.basename(file)}\n`);
+  const archiveHashes = { small: sha256File(smallTar), [profile]: sha256File(offlineTar) };
+  for (const [file, digest] of [[smallTar, archiveHashes.small], [offlineTar, archiveHashes[profile]]]) {
+    fs.writeFileSync(`${file}.sha256`, `${digest}  ${path.basename(file)}\n`);
   }
   /** @param {string} f */
   const relative = (f) => path.relative(ROOT, f).split(path.sep).join('/');
@@ -200,6 +201,7 @@ export async function buildLocalPackages(opts = {}) {
     seaBytes: sea.sizeBytes,
     smallStageDir: relative(smallStage),
     offlineStageDir: relative(offlineStage),
+    archiveHashes,
     smallTar: relative(smallTar),
     smallTarBytes: fs.statSync(smallTar).size,
     offlineTar: relative(offlineTar),
@@ -209,7 +211,11 @@ export async function buildLocalPackages(opts = {}) {
   if (opts.extensions) {
     /** @type {NonNullable<import('./package-types.ts').PackageSummary['extensions']>} */
     const archives = {};
-    for (const id of extensions) archives[id] = relative(await packageArtifact(id, false, outDir));
+    for (const id of extensions) {
+      const file = await packageArtifact(id, false, outDir);
+      archives[id] = relative(file);
+      summary.archiveHashes[id] = sha256File(file);
+    }
     summary.extensions = archives;
   }
   if (opts.sqlite) {

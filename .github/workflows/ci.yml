@@ -17,6 +17,7 @@ jobs:
   verify:
     outputs:
       snapshot_origin: ${{ steps.snapshots.outputs.origin }}
+      runtime_sha: ${{ steps.runtime.outputs.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
@@ -161,9 +162,27 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+      - name: Read back and privacy-check the runtime input for native package tests
+        id: runtime
+        shell: bash
+        run: |
+          npm run package:artifacts -- --profile full
+          file=(release-dist/sizhi-artifacts-full-*.tar.gz)
+          test "${#file[@]}" -eq 1
+          echo "sha=$(sha256sum "${file[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          mv "${file[0]}" "$RUNNER_TEMP/ci-runtime.tar.gz"
+      - name: Transfer only the clean runtime input for one day
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-test-input
+          path: ${{ runner.temp }}/ci-runtime.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
       - name: Playwright end-to-end tests
         run: |
           npx playwright install --with-deps chromium firefox webkit
+          npm run perf:smoke
           npm run test:e2e
           SIZHI_SNAPSHOT_BROWSERS=1 npx playwright test --project=firefox --project=webkit snapshot.spec.ts
 
@@ -174,7 +193,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -182,7 +201,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - run: npm ci --ignore-scripts
+      - run: npm ci
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: snapshot-fixtures
@@ -193,3 +212,20 @@ jobs:
           SNAPSHOT_ORIGIN: ${{ needs.verify.outputs.snapshot_origin }}
         shell: bash
         run: node scripts/verify-snapshot.mjs check "$RUNNER_TEMP/snapshot-fixtures" "$SNAPSHOT_ORIGIN"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: native-test-input
+          path: .cache/ci-input
+      - name: Install verified test data after the independent snapshot check
+        env:
+          RUNTIME_SHA: ${{ needs.verify.outputs.runtime_sha }}
+        shell: bash
+        run: |
+          [[ "$RUNTIME_SHA" =~ ^[0-9a-f]{64}$ ]]
+          npm run fetch:artifacts -- --profile full --archive .cache/ci-input/ci-runtime.tar.gz --sha256 "$RUNTIME_SHA"
+      - name: Test final archives on the native runner without publishing binaries
+        env:
+          SNAPSHOT_ORIGIN: ${{ needs.verify.outputs.snapshot_origin }}
+        shell: bash
+        run: |
+          npm run perf:release -- --fixtures "$RUNNER_TEMP/snapshot-fixtures" --origin "$SNAPSHOT_ORIGIN" --out .cache/ci-delivery.json

@@ -8,14 +8,15 @@ import fs from 'node:fs';
 import { proofFixture } from '../tests/proof-fixture.mjs';
 import { getNodeWasmBridge } from '../cli/node-runtime.mjs';
 import { localInventory, checkResources } from '../adapters/node-resource-inventory.ts';
-import { verifyInstall } from './verify-runtime.mjs';
+import { deliveryDiagnostic, extractDelivery, targets } from './delivery.ts';
+import { once } from 'node:events';
+import { readyService, stopService, verifyInstall } from './verify-runtime.mjs';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
 import { inventoryPath, extensions } from '../lib/resources/manifest.ts';
 import { currentRelease } from './runtime-hashes.mjs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -204,17 +205,34 @@ export async function verifyPackagedExecutables(opts = {}) {
   const summaryPath = opts.packagesSummary || path.join(ROOT, 'release-dist/packages/packages-summary.json');
   /** @type {import('./package-types.ts').PackageSummary} */
   const summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
-  summary.smallStageDir = path.resolve(ROOT, summary.smallStageDir);
-  summary.offlineStageDir = path.resolve(ROOT, summary.offlineStageDir);
-  const binName = summary.binName || 'sizhi';
+  const selected = opts.profile;
+  const profiles = targets(summary, selected);
+  const binName = process.platform === 'win32' ? 'sizhi.exe' : 'sizhi';
+  if (summary.binName !== binName || summary.applicationVersion !== currentRelease.applicationVersion
+    || summary.upstreamCommit !== currentRelease.upstreamCommit || !summary.archiveHashes) {
+    throw new Error('交付物的程序、平台或上游版本不匹配，请重新打包。');
+  }
+  // Erase both intermediate paths to make any unintended fallback fail.
+  summary.smallStageDir = path.join('missing', 'small');
+  summary.offlineStageDir = path.join('missing', 'offline');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-verify-exe-'));
   /** @type {import('./package-types.ts').PackageVerification} */
   const report = { checks: {}, timestampsNote: 'all values measured live' };
 
-  const selected = opts.profile;
-  if (selected && selected !== 'small' && selected !== summary.profile) throw new Error('所选规格与打包产物不同。');
   const context = { tmp, summary, binName, report };
   try {
+    const archives = [];
+    for (const profile of profiles) {
+      const item = await extractDelivery(summary, profile, tmp, ROOT);
+      archives.push(item.check);
+      if (profile === 'small') summary.smallStageDir = item.dir;
+      if (profile === summary.profile) summary.offlineStageDir = item.dir;
+    }
+    report.checks.archives = archives;
+    if (selected) {
+      delete summary.extensions;
+      delete summary.sqliteSearchPackTar;
+    }
     if (!selected || selected === 'small') await verifySmall(context);
     if (!selected || selected === summary.profile) await verifyOffline(context);
     if (!selected) report.checks.installUpgrade = await verifyInstall(summary);
@@ -251,7 +269,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
     assertTrue(v.code === 0 && v.stdout.trim() === PKG.version && v.stderr.trim() === '', `--version 失败或 stderr 非空：${JSON.stringify({ code: v.code, stdout: v.stdout.slice(0, 200), stderr: v.stderr.slice(0, 200) })}`);
 
     // 静态源仅含运行时资源
-    const publicDir = summary.sqliteSearchPackTar ? path.join(ROOT, 'public') : path.join(summary.offlineStageDir, 'resources');
+    const publicDir = path.join(ROOT, 'public');
     const httpSrv = await startRuntimeOnlyStaticServer({ publicDir });
     try {
       const commonArgs = ['--base-url', httpSrv.url, '--cache-dir', cacheDir];
@@ -345,9 +363,8 @@ async function verifySmall({ tmp, summary, binName, report }) {
       const smallPkgDir = path.join(tmp, 'small-pkg-dir');
       fs.cpSync(summary.smallStageDir, smallPkgDir, { recursive: true });
       const smallPkgBin = path.join(smallPkgDir, binName);
-      const smallServePort = await getFreePort();
       const smallServeCache = path.join(tmp, 'small-serve-cache');
-      const spChild = spawn(smallPkgBin, ['serve', '--port', String(smallServePort), '--base-url', httpSrv.url, '--cache-dir', smallServeCache], {
+      const spChild = spawn(smallPkgBin, ['serve', '--port', '0', '--base-url', httpSrv.url, '--cache-dir', smallServeCache], {
         cwd: cleanCwd,
         env: baseEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -357,16 +374,8 @@ async function verifySmall({ tmp, summary, binName, report }) {
       spChild.stderr.on('data', (c) => { spErr += c.toString(); });
       spChild.stdout.on('data', (c) => { spOut += c.toString(); });
       try {
-        let spToken = '';
-        for (let i = 0; i < 100; i += 1) {
-          const m = spErr.match(/token=([0-9a-f]+)/);
-          if (m) { spToken = m[1]; break; }
-          if (spChild.exitCode !== null) break;
-          await new Promise((r) => setTimeout(r, 200));
-        }
-        assertTrue(Boolean(spToken), `小首包发行包目录 serve 未启动（无 token）：${spErr.slice(0, 300)} ${spOut.slice(0, 200)}`);
+        const { address: sBase, token: spToken } = await readyService(spChild, 20_000);
         assertTrue(!spErr.includes('未知远程客户端命令') && !spOut.includes('未知远程客户端命令'), 'serve 混入了双入口错误');
-        const sBase = `http://127.0.0.1:${smallServePort}`;
         const htmlR = await fetch(sBase + '/');
         const htmlTxt = await htmlR.text();
         assertTrue(htmlR.status === 200 && htmlTxt.includes('<script'), `小首包 serve 首页未返回打包网页：${htmlR.status}`);
@@ -395,8 +404,7 @@ async function verifySmall({ tmp, summary, binName, report }) {
         assertTrue(!httpSrv.requestedPaths.some((p) => /precompute-|manifest\.json|catalog\.json|verification-vectors/.test(p)), 'serve 请求了胖清单/QA 资源');
         report.checks.smallPackageServeOutOfBox = { ok: true, unauthApiStatus: api401.status, authedApiStatus: api200.status, modelIndexCount: idxJ.models.length, modelPageCount: modelPage.returned };
       } finally {
-        spChild.kill('SIGKILL');
-        await new Promise((r) => spChild.on('exit', r));
+        await stopService(spChild, 'SIGKILL');
       }
     } finally {
       await httpSrv.close();
@@ -547,7 +555,28 @@ async function verifyExtensions({ bin, cwd, env, summary, report }) {
 }
 
 /** @param {import('./package-types.ts').CheckContext} context */
-async function verifyOffline({ tmp, summary, binName, report }) {
+async function verifyOffline(context) {
+  let requests = 0;
+  const guard = http.createServer((_req, res) => { requests++; res.writeHead(503).end(); });
+  guard.listen(0, '127.0.0.1');
+  await once(guard, 'listening');
+  try {
+    const address = guard.address();
+    if (!address || typeof address === 'string') throw new Error('未取得离线测试端口。');
+    await offlineChecks(context, `http://127.0.0.1:${address.port}/`);
+    context.report.checks.offlineOriginRequests = requests;
+    assertTrue(requests === 0, '离线交付物访问了配置的远端资源地址。');
+  } finally {
+    guard.closeAllConnections();
+    await new Promise(resolve => guard.close(resolve));
+  }
+}
+
+/**
+ * @param {import('./package-types.ts').CheckContext} context
+ * @param {string} remote
+ */
+async function offlineChecks({ tmp, summary, binName, report }, remote) {
     const homeDir = path.join(tmp, 'isolated-home');
     const cleanCwd = path.join(tmp, 'isolated-cwd');
     fs.mkdirSync(cleanCwd);
@@ -565,10 +594,10 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     }
     assertTrue(isolated.identity === summary.resourceIdentity, '离线包清单身份与打包记录不符');
     const offBin = path.join(offlineCopy, binName);
-    const offPackEnv = cleanEnv(homeDir, tmp);
+    const offPackEnv = { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_BASE_URL: remote };
 
     const isolatedEnv = { ...offPackEnv, SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: path.join(homeDir, 'offline-cache'),
-      SIZHI_CONFIG_DIR: path.join(homeDir, 'settings'), SIZHI_BASE_URL: 'http://127.0.0.1:1/' };
+      SIZHI_CONFIG_DIR: path.join(homeDir, 'settings') };
     /** @param {string[]} args */
     const invoke = args => runBin(offBin, [...args, '--json'], { env: isolatedEnv, cwd: cleanCwd });
     /**
@@ -623,8 +652,7 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     assertTrue(ofPassRun.code === 0 && ofPass.overall === 'pass' && qvOk, `离线包 --offline 自证/法条核验未通过：${ofPassRun.stderr.slice(0, 200)}`);
 
     // 离线包 serve 冒烟：随机端口启动，无 token 401，带 token /api/run 正常
-    const freePort = await getFreePort();
-    const child = spawn(offBin, ['serve', '--port', String(freePort), '--offline'], {
+    const child = spawn(offBin, ['serve', '--port', '0', '--offline'], {
       cwd: cleanCwd,
       env: offPackEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -632,16 +660,10 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     let serveStderr = '';
     child.stderr.on('data', (c) => { serveStderr += c.toString(); });
     try {
-      let token = '';
-      for (let i = 0; i < 60; i += 1) {
-        const m = serveStderr.match(/token=([0-9a-f]+)/);
-        if (m) { token = m[1]; break; }
-        await new Promise((r) => setTimeout(r, 200));
-      }
-      assertTrue(Boolean(token), '离线包 serve 未提供令牌');
-      const noAuth = await fetch(`http://127.0.0.1:${freePort}/api/models`);
+      const { address, token } = await readyService(child, 12_000);
+      const noAuth = await fetch(`${address}/api/models`);
       assertTrue(noAuth.status === 401, `离线包 serve 无 token 未返回 401：${noAuth.status}`);
-      const withAuth = await fetch(`http://127.0.0.1:${freePort}/api/run`, {
+      const withAuth = await fetch(`${address}/api/run`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ modelId: ART42, args: [35, 'negated'] }),
@@ -649,14 +671,14 @@ async function verifyOffline({ tmp, summary, binName, report }) {
       const j = await withAuth.json();
       assertTrue(withAuth.status === 200 && j.status === 'ok' && j.result === 'established', '离线包 serve /api/run 失败');
       assertTrue(!serveStderr.includes('未知远程客户端命令'), '离线 serve 混入双入口错误');
-      const oHtml = await fetch(`http://127.0.0.1:${freePort}/`);
+      const oHtml = await fetch(`${address}/`);
       const oHtmlTxt = await oHtml.text();
       assertTrue(oHtml.status === 200 && oHtmlTxt.includes('<script'), '离线包 serve 首页未返回打包网页');
-      const oIdx = await fetch(`http://127.0.0.1:${freePort}/model-data/models-index.json`);
+      const oIdx = await fetch(`${address}/model-data/models-index.json`);
       const oIdxJ = parseModelsIndex(await oIdx.json());
       assertTrue(oIdx.status === 200 && oIdxJ.models.length === summary.stats.models && oIdxJ.models.some(m => m.id === ART42 && m.conclusion), '离线包 serve 断网 /model-data/models-index.json 不可用');
       /** @param {string} endpoint */
-      const request = async (endpoint) => fetch(`http://127.0.0.1:${freePort}/${endpoint}`, { headers: { Authorization: `Bearer ${token}` } });
+      const request = async (endpoint) => fetch(`${address}/${endpoint}`, { headers: { Authorization: `Bearer ${token}` } });
       /** @param {string} engine */
       const search = async (engine) => request('api/search?q=' + encodeURIComponent('哺乳') + '&engine=' + engine + '&scope=articles');
       const scan = await (await search('scan')).json();
@@ -677,8 +699,7 @@ async function verifyOffline({ tmp, summary, binName, report }) {
       }
       report.checks.offlineServe = { profile: summary.profile, ok: true, unauthStatus: noAuth.status, authedRunResult: j.result, ui200: true, offlineModelIndexOk: true };
     } finally {
-      child.kill('SIGKILL');
-      await new Promise((r) => child.on('exit', r));
+      await stopService(child, 'SIGKILL');
     }
 }
 
@@ -700,20 +721,6 @@ function assertTrue(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-/** @returns {Promise<number>} */
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const address = srv.address();
-      assertTrue(address && typeof address !== 'string', '未获得可用端口');
-      const p = address.port;
-      srv.close(() => resolve(p));
-    });
-    srv.on('error', reject);
-  });
-}
-
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const i = process.argv.indexOf('--profile');
   verifyPackagedExecutables({ profile: i === -1 ? undefined : process.argv[i + 1] || 'missing' })
@@ -723,7 +730,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log('[verify:exe] 全部通过：\n' + JSON.stringify(rep.checks, null, 2));
     })
     .catch((e) => {
-      console.error(`[verify:exe] 失败：${e?.stack || e?.message || e}`);
+      console.error(`[verify:exe] 失败：${deliveryDiagnostic(e)}`);
       process.exit(1);
     });
 }

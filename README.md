@@ -114,6 +114,8 @@ npm run build && npm run preview:static
 
 ### 下载或本地构建与安装
 
+开发者可参考[性能回归与交付验收](docs/performance.md)。`npm run perf:smoke` 检查确定性指标，`npm run perf:compare` 交替比较两份检出，`npm run perf:release` 在本机打包后解开最终归档实跑。
+
 ```sh
 # 已准备标准资源后本地打包
 npm run package:local     # 小首包和标准离线包保存在 release-dist/packages/

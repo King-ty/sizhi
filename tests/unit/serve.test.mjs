@@ -3,18 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { runNode } from '../cli-process.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startSizhiServe } from '../../cli/serve.mjs';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const ROOT = path.resolve(import.meta.dirname, '../..');
 const ART42 = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit';
 
-function cliJson(args) {
-  const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', 'cli/verify.mjs', ...args, '--compact'], {
+async function cliJson(args) {
+  const r = await runNode(['--experimental-strip-types', '--no-warnings', 'cli/verify.mjs', ...args, '--compact'], {
     cwd: ROOT,
-    encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
   if (r.status !== 0 && r.status !== 1) throw new Error(`CLI 意外退出码 ${r.status}：${r.stderr}`);
@@ -77,7 +76,7 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     });
     assert.equal(apiRunRes.status, 200);
     const apiRun = await apiRunRes.json();
-    const cliRun = cliJson(runArgs);
+    const cliRun = await cliJson(runArgs);
     assert.deepEqual(apiRun, cliRun, 'HTTP /api/run 结果必须与本地 CLI run 一致');
 
     // selfcheck pass 与 rejected 对比本地 CLI（rejected 在 API 返回 HTTP 200 且 overall=rejected）
@@ -102,7 +101,7 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     const apiPass = await (await fetch(base + '/api/selfcheck', {
       method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(passBody),
     })).json();
-    const cliPass = cliJson(['selfcheck', passFile]);
+    const cliPass = await cliJson(['selfcheck', passFile]);
     assert.deepEqual(apiPass, cliPass, 'HTTP /api/selfcheck pass 结果必须与本地 CLI 一致（含 reportHash）');
 
     const rejRes = await fetch(base + '/api/selfcheck', {
@@ -111,7 +110,7 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     assert.equal(rejRes.status, 200);
     const apiRej = await rejRes.json();
     assert.equal(apiRej.overall, 'rejected');
-    assert.deepEqual(apiRej, cliJson(['selfcheck', rejFile]));
+    assert.deepEqual(apiRej, await cliJson(['selfcheck', rejFile]));
 
     assert.equal((await fetch(base + '/api/search?q=哺乳')).status, 401);
     const apiSearch = await (await fetch(base + '/api/search?q=哺乳&scope=articles', { headers: authHeaders })).json();

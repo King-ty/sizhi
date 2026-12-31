@@ -47,7 +47,10 @@ try {
     } finally { fs.renameSync(file + '.hidden', file); }
   }
   console.log(`[resources] ${profile} 全部 ${required.length} 个必需文件逐一移除，全部被拒绝。`);
-  for (const [component, file] of /** @type {const} */ ([['sqlite', 'model-data/search-sqlite/sqlite3.wasm'], ['z3', 'wasm-z3/z3_bridge.wasm']])) {
+  /** @type {[import('../lib/resources/manifest.ts').Extension, string][]} */
+  const faults = [['sqlite', 'model-data/search-sqlite/sqlite3.wasm'], ['z3', 'wasm-z3/z3_bridge.wasm']];
+  if (profile === 'full') faults.push(['proof', 'proof/index.json']);
+  for (const [component, file] of faults) {
     const full = path.join(destDir, file);
     fs.renameSync(full, full + '.hidden');
     try {
@@ -71,6 +74,14 @@ try {
   assert.throws(() => localInventory(standard), /resource-hashes/);
   assert(!fs.existsSync(path.join(tmp, 'cache')));
   console.log('[resources] 标准版无扩展、无网、无缓存可用。损坏输入未覆盖原版本。');
+
+  const report = process.argv.indexOf('--report');
+  if (report >= 0) {
+    const file = process.argv[report + 1];
+    if (!file) throw new Error('缺少 --report 文件名。');
+    fs.writeFileSync(file, JSON.stringify({ profile, required: required.length, missingDetected: required.length,
+      isolated: faults.map(([component]) => component), preserved: true, offlineConnections: 0 }), { flag: 'wx' });
+  }
 
   const pinned = process.argv.indexOf('--pinned');
   if (pinned >= 0) {

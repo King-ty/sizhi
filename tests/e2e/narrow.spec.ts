@@ -16,11 +16,14 @@ async function checkPage(page: Page, width: number) {
 for (const width of [320, 390, 1440]) {
   test.describe(`视口 ${width}${width < 600 ? ' 触屏' : ' 桌面'}`, () => {
     const touch = width < 600;
-    test.use({ viewport: { width, height: touch ? 844 : 960 }, isMobile: touch, hasTouch: touch,
-      permissions: ['clipboard-read', 'clipboard-write'] });
+    test.use({ viewport: { width, height: touch ? 844 : 960 }, isMobile: touch, hasTouch: touch });
 
-    test('审阅原话、下载、复制哈希、检索、试算、对撞与画布都只在局部滚动', async ({ page }) => {
+    test('审阅原话、下载、复制哈希、检索、试算、对撞与画布都只在局部滚动', async ({ page, browserName }) => {
       test.setTimeout(120_000);
+      // WebKit authorizes writes on the actual click or tap. Its explicit write
+      // permission is unsupported. Read the clipboard back in both engines.
+      await page.context().grantPermissions(browserName === 'webkit'
+        ? ['clipboard-read'] : ['clipboard-read', 'clipboard-write']);
       const id = (key: string) => page.getByTestId(key);
       const activate = async (key: string) => {
         if (touch) await id(key).tap(); else await id(key).click();

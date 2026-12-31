@@ -24,6 +24,7 @@ export interface PackageSummary extends Release {
   offlineStageDir: string;
   smallTar: string;
   smallTarBytes: number;
+  archiveHashes: Partial<Record<import('./delivery.ts').Package, string>>;
   offlineTar: string;
   offlineTarBytes: number;
   extensions?: Partial<Record<Extension, string>>;

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkResources } from '../adapters/node-resource-inventory.ts';
 import { profileName } from '../lib/resources/manifest.ts';
+import { extractLocalArchive, listLocalArchive } from './portable-archive.mjs';
 import { currentRelease } from './runtime-hashes.mjs';
 import { installModelDataFromStage, qaFiles } from './stage-resources.mjs';
 export { installModelDataFromStage };
@@ -44,10 +45,10 @@ export function validateArchiveEntriesList(entries, allowedTopDirs = ['model-dat
  * @param {string[]} allowedTopDirs
  */
 function checkArchiveEntries(tarPath, allowedTopDirs) {
-  const out = execFileSync('tar', ['-tzf', tarPath], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  const out = listLocalArchive(tarPath);
   const entries = out.split('\n').map((s) => s.trim()).filter(Boolean);
   validateArchiveEntriesList(entries, allowedTopDirs);
-  const types = execFileSync('tar', ['-tvzf', tarPath], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+  const types = listLocalArchive(tarPath, { verbose: true })
     .split('\n').filter(Boolean);
   if (types.length !== entries.length || types.some(line => !/^[-d]/.test(line))) {
     throw new Error('资源归档包含链接或特殊文件（fail-closed）');
@@ -122,7 +123,7 @@ export async function fetchArtifacts(opts = {}) {
 
   const stageDir = fs.mkdtempSync(path.join(cacheDir, 'stage-'));
   try {
-    execFileSync('tar', ['-xzf', archivePath, '-C', stageDir], { stdio: 'inherit' });
+    extractLocalArchive(archivePath, stageDir);
     installModelDataFromStage({
       stageDir, destDir, qaDir, includeQa, upstreamCommit: cfg.upstreamCommit, profile,
       trustedLegacy: digest === cfg.sha256, identity: opts.identity,
