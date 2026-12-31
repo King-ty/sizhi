@@ -1,5 +1,5 @@
 import { sourceDescription } from '../../lib/verify/model-source.ts';
-import { displayCheckValue } from '../../lib/selfcheck/diagnostic.ts';
+import { displayCheckValue, jointSummary } from '../../lib/selfcheck/diagnostic.ts';
 import { useState } from 'react';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
 import { downloadTextFile } from './ReportPage.tsx';
@@ -73,21 +73,34 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
 
           {report.overall === 'pass' ? (
             <div className="keyfacts-box">
-              <h3 className="note-title">note: 关键前提（改未知后结论会变，须人工核对并如实说明）</h3>
+              {report.keyFacts.joint && (
+                <section data-testid="joint-summary">
+                  <h3 className="note-title">联合消元与替代关系</h3>
+                  {jointSummary(report.keyFacts.joint).map((line, i) => <p key={i} className="small">{line}</p>)}
+                  {report.keyFacts.joint.attempts.length > 0 && <details>
+                    <summary>查看已实算的组合</summary>
+                    <ul>{report.keyFacts.joint.attempts.map(row => (
+                      <li key={row.unknown.join(',')}>{row.unknown.join('、')} 置为未知后得到 {row.conclusion}
+                        （{row.unchanged ? '结论不变' : '结论变化'}）</li>
+                    ))}</ul>
+                  </details>}
+                </section>
+              )}
+              <h3 className="note-title">关键前提（改未知后结论会变，须人工核对并如实说明）</h3>
               {report.keyFacts.critical.length === 0 && <p className="muted small">本次没有「改未知后会改变结论」的可消元参数。</p>}
               {report.keyFacts.critical.map((f, i) => (
                 <div key={`c-${i}`} className="fact-item fact-critical" data-testid="keyfact-critical" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
-                  <strong>关键前提</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}{f.originalName && ` / ${f.originalName}`}）当前值 <code>{JSON.stringify(f.value)}</code>，改未知后结论变为 <code>{String(f.variantConclusion)}</code>
+                  <strong>关键前提 {f.factId}</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}{f.originalName && ` / ${f.originalName}`}）当前值 <code>{JSON.stringify(f.value)}</code>，改未知后结论变为 <code>{String(f.variantConclusion)}</code>
                   {f.evidence.map(ev => <div className="muted small" key={ev.evidenceIndex}>
                     原话「{ev.excerpt}」（出处 {ev.materialId} [{ev.start}, {ev.end})）
                   </div>)}
                 </div>
               ))}
-              <h3 className="note-title">note: 无需核对的事实（改未知后结论仍不变）</h3>
+              <h3 className="note-title">其余输入不变时，单独缺少这一项不影响结论</h3>
               {report.keyFacts.irrelevant.length === 0 && <p className="muted small">本次没有「改未知后结论不变」的参数。</p>}
               {report.keyFacts.irrelevant.map((f, i) => (
                 <div key={`i-${i}`} className="fact-item fact-irrelevant" data-testid="keyfact-irrelevant" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
-                  <strong>无需核对</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}{f.originalName && ` / ${f.originalName}`}）当前值 <code>{JSON.stringify(f.value)}</code> —— 改为未知后结论不变
+                  <strong>单项重算 {f.factId}</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}{f.originalName && ` / ${f.originalName}`}）当前值 <code>{JSON.stringify(f.value)}</code>，{f.reason}
                   {f.evidence.map(ev => <div className="muted small" key={ev.evidenceIndex}>
                     原话「{ev.excerpt}」（出处 {ev.materialId} [{ev.start}, {ev.end})）
                   </div>)}

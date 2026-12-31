@@ -50,6 +50,10 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     expect(Number(await page.getByTestId('critical-count').innerText())).toBeGreaterThanOrEqual(1);
     expect(await page.getByTestId('keyfact-critical').count()).toBeGreaterThanOrEqual(1);
     expect(await page.getByTestId('keyfact-irrelevant').count()).toBeGreaterThanOrEqual(1);
+    const joint = page.getByTestId('joint-summary');
+    await expect(joint).toContainText('已覆盖全部可消元组合');
+    await joint.locator('summary').click();
+    await expect(joint.locator('li')).toHaveCount(15);
 
     await page.getByTestId('step-pill-4').click();
     await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'pass', { timeout: 60_000 });

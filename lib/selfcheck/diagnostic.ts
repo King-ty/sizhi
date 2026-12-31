@@ -1,6 +1,6 @@
 import { sourceDescription } from '../verify/model-source.ts';
 import type { JsonValue } from '../bridge/types.ts';
-import type { KeyFactItem, SelfCheckReport } from './types.ts';
+import type { KeyFactItem, SelfCheckReport, JointElimination } from './types.ts';
 
 function fmtVal(v: JsonValue): string {
   if (typeof v === 'string') return v;
@@ -21,11 +21,32 @@ function shortId(id: string): string {
 }
 
 function formatFactLine(f: KeyFactItem, kind: 'critical' | 'irrelevant'): string {
-  const loc = `${f.claimId} 参数#${f.argIndex + 1}（${f.paramName}${f.originalName ? ` / ${f.originalName}` : ''}，${shortId(f.modelId)}）`;
+  const loc = `${f.factId ? f.factId + ' · ' : ''}${f.claimId} 参数#${f.argIndex + 1}（${f.paramName}${f.originalName ? ` / ${f.originalName}` : ''}，${shortId(f.modelId)}）`;
   const sources = f.evidence.map(ev =>
     `原话「${ev.excerpt}」（出处 ${ev.materialId} [${ev.start}, ${ev.end})）`).join('，');
-  const effect = kind === 'critical' ? `改未知后结论变为 ${String(f.variantConclusion)}` : '改为未知后结论不变';
+  const effect = kind === 'critical' ? `改未知后结论变为 ${String(f.variantConclusion)}` : '其余输入不变时，单独缺少这一项不影响结论';
   return `  - [${f.label}] ${loc} 当前值=${fmtVal(f.value)}（${effect}） ${sources}`;
+}
+
+export function jointSummary(joint: JointElimination): string[] {
+  const { groups, attempts, alternatives, requireOneOf, stop, untestedSets, excluded } = joint;
+  const other = excluded.filter(p => p.reason === 'unsupported').length;
+  const coverage = stop === 'complete' ? '已覆盖全部可消元组合。' : stop === 'budget'
+    ? `联合计算达到预算，${untestedSets === null ? '还有' : `还有 ${untestedSets} 个`}未测组合。请勿推断未测组合的结果。`
+    : '没有可消元的已知参数。';
+  const names = new Map(groups.map(g => [g.id, g.refs.map(r => `${r.claimId} 参数#${r.argIndex + 1}`).join('、')]));
+  const describe = (id: string) => `${id}（${names.get(id)}）`;
+  const lines = [
+    `共 ${groups.length} 项事实，单项及联合重算 ${attempts.length} 组，联合预算 ${joint.jointBudget} 组。${coverage}`,
+    `原本未知 ${excluded.length - other} 项，类型不支持置未知 ${other} 项。以下结论仅在其余输入不变时适用。`,
+  ];
+  for (const group of requireOneOf) lines.push(`至少核实一项：${group.map(describe).join(' 或 ')}。`);
+  if (alternatives.length) {
+    const choices = alternatives.map(set => set.retain.length
+      ? `保留 ${set.retain.map(describe).join(' 和 ')}` : '将所有可消元项置为未知');
+    lines.push(`实算确认可以${choices.join('，或 ')}。${choices.length > 1 ? '请只选一组，不要合并各组可省略的项目。' : ''}`);
+  }
+  return lines;
 }
 
 export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnostic'> | SelfCheckReport): string {
@@ -58,7 +79,8 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
     if (report.keyFacts.critical.length === 0) lines.push('  - 无');
     for (const f of report.keyFacts.critical) lines.push(formatFactLine(f, 'critical'));
     lines.push('');
-    lines.push(`note: 无需核对的事实（改未知后结论不变，共 ${report.keyFacts.irrelevant.length} 项）：`);
+    if (report.keyFacts.joint) lines.push('联合消元', ...jointSummary(report.keyFacts.joint));
+    lines.push(`单独缺失不影响结论的事实（共 ${report.keyFacts.irrelevant.length} 项）：`);
     if (report.keyFacts.irrelevant.length === 0) lines.push('  - 无');
     for (const f of report.keyFacts.irrelevant) lines.push(formatFactLine(f, 'irrelevant'));
   } else {

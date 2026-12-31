@@ -226,7 +226,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
           <span className="tag" data-testid="engine-ready-badge">{wasmReady ? '本地 Lean 引擎就绪' : '引擎加载中'}</span>
         </div>
         <p className="muted small">
-          场景设定：你和 Agent 聊案情，Agent 可能算错或引错法条。司直不替 Agent 写中文，而是让 Agent 交出「结论 C + 模型论据 + 三值连接公式 + 法条引文 + 卷宗原话」论据包；系统用原版 Lean 模型真值、纯 Lean 公式求值器与全语料核对给报告。硬指标不过一律「打回重写」并附精确 help，全过后做参数消元告诉你哪些事实不用人核、哪些是必须核实的关键前提。
+          场景设定：你和 Agent 聊案情，Agent 可能算错或引错法条。司直不替 Agent 写中文，而是让 Agent 交出「结论 C + 模型论据 + 三值连接公式 + 法条引文 + 卷宗原话」论据包；系统用原版 Lean 模型真值、纯 Lean 公式求值器与全语料核对给报告。硬指标不过一律「打回重写」并附精确 help，全过后做参数消元告诉你哪些事实可以替代、哪些是必须核实的关键前提。
         </p>
         <div className="toolbar" role="tablist" aria-label="演示故事选择">
           {SELF_CHECK_STORIES.map((s, i) => (
@@ -313,10 +313,10 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
               {report ? (
                 <>
                   <div className="summary-cards">
-                    <div className="stat-box"><strong data-testid="irrelevant-count">{report.keyFacts.irrelevant.length}</strong> 个参数无需人核（改未知后结论不变）</div>
+                    <div className="stat-box"><strong data-testid="irrelevant-count">{report.keyFacts.irrelevant.length}</strong> 个参数单独缺失不影响结论</div>
                     <div className="stat-box"><strong data-testid="critical-count">{report.keyFacts.critical.length}</strong> 个参数是关键前提（改未知后结论会变）</div>
                   </div>
-                  <p className="small">例如「无需核对」的参数，即使完全不确认它、直接标成未知，Lean 公式结论依然不变；而「关键前提」一旦改成未知，结论就变成未定或不成立，所以回复用户时绝不能假装它已被证实。</p>
+                  <p className="small">单项不影响结论时，其他输入仍保持原值。若同时缺少几项，须查看联合消元实际重算过的组合。关键前提仍要核实原话。</p>
                 </>
               ) : <p className="muted small">正在计算消元结果…</p>}
             </div>
@@ -324,7 +324,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
 
           {step === 4 && (
             <div data-testid="demo-step-content-4">
-              <h4>{story.kind === 'elimination' ? '把「无需核对」参数真的改为未知后的论据包' : '重新提交修正后的论据包'}</h4>
+              <h4>{story.kind === 'elimination' ? '按已实算的组合将参数改为未知' : '重新提交修正后的论据包'}</h4>
               <pre className="code-viewer mono">{JSON.stringify(story.storyBundle4, null, 2)}</pre>
             </div>
           )}
@@ -352,7 +352,7 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
           )}
           {story.kind === 'elimination' && step === 4 && step4Report && (
             <div className="ok-text" data-testid="elim-unknown-pass-note" data-overall={step4Report.overall}>
-              无需核对参数已全部改为未知，本次重新自证结论：{step4Report.overall === 'pass' ? '验证通过' : '打回重写'}
+              已按选定组合改为未知，重新自证结果为{step4Report.overall === 'pass' ? '验证通过' : '打回重写'}
             </div>
           )}
         </div>
