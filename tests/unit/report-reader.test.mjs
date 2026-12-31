@@ -144,3 +144,15 @@ test('本机 MCP 会话可多次读取，另一个已鉴权的客户端不能读
   assert.equal((await read(0, { ...q, itemId: 'p1' })).isError, true);
   await transports[0].terminateSession();
 });
+
+test('状态查询不继承首页范围，非法状态与合法空结果分开', () => {
+  const r = reportReader(fixture());
+  assert.equal(r.page().category, 'attention');
+  const page = r.read({ view: 'items', status: 'proved' });
+  assert.equal(page.total, 22);
+  assert.equal(r.read(page.nextCall).items.length, 2);
+  assert.equal(r.page('dependent', 0, 20, 'proved').total, 21);
+  assert.equal(r.page('attention', 0, 20, 'proved').total, 0);
+  assert.equal(r.page(undefined, 0, 20, 'fault').total, 0);
+  assert.throws(() => r.page(undefined, 0, 20, 'unproven'), /unproved/);
+});
