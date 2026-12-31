@@ -159,3 +159,56 @@ test('sizhi serve：未提供网页静态产物时仍正常启动，API/MCP 鉴�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('本地目录先鉴权，默认只返回一页，按实际 offset 续查与筛选后全量严格一致', async t => {
+  const handle = await startSizhiServe({ port: 0, root: ROOT });
+  t.after(() => handle.close());
+  const base = handle.url + '/api/models?';
+  const headers = { Authorization: 'Bearer ' + handle.token };
+  const get = async params => {
+    const response = await fetch(base + new URLSearchParams(params), { headers });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await fetch(base + 'all=true')).status, 401);
+  for (const bad of ['all=maybe', 'all=true&limit=50', 'all=true&offset=1', 'offset=-2', 'offset=0.1',
+    'limit=201', 'limit=0', 'limit=1&limit=2', 'detail=unknown', 'text=a&query=b', 'offset=999999999999999999999']) {
+    assert.equal((await fetch(base + bad, { headers })).status, 400, bad);
+  }
+  const first = await get({});
+  assert.equal(first.returned, 50);
+  assert.equal(first.total, 24503);
+  assert.equal(first.offset, 0);
+  assert.equal(first.models.length, first.returned);
+  assert.equal(first.nextOffset, first.returned);
+  assert.ok(first.hasMore && JSON.stringify(first).length < 100000);
+  assert.ok(first.models.every(m => typeof m.conclusion === 'string' && !('quote' in m)));
+  const list = await get({ text: '行政许可法', limit: 1, detail: 'full' });
+  assert.equal(list.nextCall.query, '行政许可法');
+  assert.equal(list.returned, 1);
+  assert.equal(typeof list.models[0].quote, 'string');
+  const none = await get({ offset: '99999' });
+  assert.equal(none.returned, 0);
+  assert.equal(none.nextOffset, null);
+  assert.equal(none.nextCall, null);
+  assert.equal((await get({ lawId: 'absent', all: true })).total, 0);
+  for (const filter of [{ query: '民法典' }, { lawId: list.models[0].lawId }, {}]) {
+    const all = await get({ ...filter, all: true, detail: 'basic' });
+    assert.equal(all.total, all.returned);
+    const ids = [];
+    let args = { ...filter, detail: 'basic', limit: 200 };
+    do {
+      const page = await get(args);
+      assert.equal(page.total, all.total);
+      assert.equal(page.offset, ids.length);
+      assert.ok(page.returned > 0 && page.returned <= 200);
+      assert.ok(page.models.every(m => !('quote' in m) && !('conclusion' in m)));
+      ids.push(...page.models.map(m => m.id));
+      assert.equal(page.nextOffset, page.hasMore ? ids.length : null);
+      args = page.nextCall;
+      assert.ok(ids.length <= all.total);
+    } while (args);
+    assert.deepEqual(ids, all.models.map(m => m.id));
+    assert.equal(new Set(ids).size, all.total);
+  }
+});
