@@ -1,6 +1,8 @@
 import { resolvedUnit } from '../bridge/quantity.ts';
 import type { JsonValue, ModelSpec, ParamSpec } from '../bridge/types.ts';
-import { matchNumber } from '../verify/numbers.ts';
+import { argumentFields, pathSuffix } from '../bridge/argument-tree.ts';
+import type { UnitTag } from '../ir/types.ts';
+import { indexNumbers, matchNumber } from '../verify/numbers.ts';
 import { findNormalizedSpan, normWs } from '../verify/text.ts';
 import type { ClaimEvidenceInput, SelfCheckItem, SelfCheckRequest, VerifiedEvidence } from './types.ts';
 
@@ -107,7 +109,43 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
         '该条摘录已核对。');
     }
     claim.args.forEach((value, i) => {
-      if (submitted.has(i)) return;
+      if (submitted.has(i)) {
+        // Keep argIndex as the wire contract. Different verified excerpts can
+        // support different fields, even when the caller sends them in reverse.
+        if (typeof value !== 'object' || value === null || !anchors[i].length) return;
+        const fields = [...argumentFields(params[i], value)].filter(f => typeof f.value === 'number'
+          && ['int', 'fin', 'option-int'].includes(f.spec.kind));
+        if (!fields.length) return;
+        const requested = new Set<UnitTag>();
+        for (const { spec, path } of fields) {
+          const unit = resolvedUnit(spec, claim.args, value, path);
+          if (unit) requested.add(unit);
+        }
+        const sources = anchors[i].map(hit => ({ hit,
+          numbers: indexNumbers(byId.get(hit.materialId)!.text, hit.start, hit.end, requested),
+        }));
+        for (const field of fields) {
+          const unit = resolvedUnit(field.spec, claim.args, value, field.path);
+          const path = pathSuffix(field.path);
+          const expected = field.value as number;
+          const target = label(i) + path;
+          const context = { argIndex: i, path: field.path, value: expected, unit: unit ?? null };
+          const source = unit && sources.find(s => s.numbers.get(unit)?.has(expected));
+          if (!unit || !source) {
+            record(target, context, false, unit
+              ? `数值 ${expected} 未在该参数的已核实摘录中匹配，请核对数字边界、单位与换算。`
+              : '数值的计量单位尚未确认，不能核实。',
+            '核对对应字段，仍使用原顶层 argIndex 提交原话。');
+            continue;
+          }
+          const numeric = source.numbers.get(unit)!.get(expected)!;
+          const { materialId, evidenceIndex } = source.hit;
+          record(target, { ...context, evidenceIndex, materialId, numeric }, true,
+            `材料 ${materialId} 数值 ${numeric.conversion}（位置 [${numeric.start}, ${numeric.end})）`,
+            '仅核对数值及单位。请另行核对该数值对应的事实。');
+        }
+        return;
+      }
       const exempt = explicitlyUnknown(value, params[i]);
       record(label(i), { value, evidenceCount: 0 }, exempt,
         exempt ? '显式未知参数未提交摘录，可免原话要求' : '非未知参数未附任何 evidence 证据摘录',
