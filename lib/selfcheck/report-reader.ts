@@ -21,6 +21,9 @@ export const resultLabels: Record<DependenceStatus, string> = {
   unsupported: '未覆盖', limit: '超出结构限制', budget: '重算预算不足', fault: '执行故障',
   counterexample: '结论会改变', exhausted: '已穷尽合法值',
 };
+export const reportStatuses = [...Object.keys(resultLabels), 'passed', 'failed', 'critical', 'irrelevant',
+  'outside', 'unknown-already-unknown', 'unknown-budget', 'unknown-unsupported', 'changed', 'unchanged',
+  'constraint', 'no-tri', 'alternative', 'required'];
 export type ReportRow = {
   id: string; category: ReportCategory; status: string; title: string; attention: boolean;
   ref?: FactPosition; variables?: number; hasProof?: boolean;
@@ -139,7 +142,11 @@ export function reportReader(report: SelfCheckReport, reportId = newReportId()) 
     note: '摘要仅显示本次范围。未通过或未检查的前提须保留，单项通过不能推出联合通过。',
   };
 
-  function page(category: ReportCategory = preferred, start = 0, limit = 20, status?: string) {
+  function page(category?: ReportCategory, start = 0, limit = 20, status?: string) {
+    if (status !== undefined && !reportStatuses.includes(status)) {
+      throw new Error('未知报告状态，可用值为 ' + reportStatuses.join(', '));
+    }
+    category ??= status === undefined ? preferred : 'all';
     if (!reportCategories.includes(category) || !Number.isSafeInteger(start) || start < 0
       || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('无效的报告类别或分页参数。');
     const list = select(category).filter(x => status === undefined || x.status === status);
