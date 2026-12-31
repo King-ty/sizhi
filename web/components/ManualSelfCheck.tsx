@@ -1,6 +1,8 @@
 import { lazy, Suspense, useState, useRef, useEffect } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
 import type { DemoStory } from '../../lib/selfcheck/story-types.ts';
+import { transientReceipts, type ProofMode, type ProgressEvent } from '../../lib/selfcheck/proof-progress.ts';
+import { pathSuffix } from '../../lib/bridge/argument-tree.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
 import { SelfCheckFailure } from '../../lib/selfcheck/failure.ts';
 import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
@@ -10,6 +12,7 @@ import { makeWebLogicEvalFn } from '../wasm-loader.ts';
 import type { useWebCorpus } from '../corpus-loader.ts';
 import { SelfCheckReportView } from './SelfCheckReportView.tsx';
 
+const receipts = transientReceipts();
 const SnapshotPanel = lazy(() => import('./SnapshotPanel.tsx'));
 
 export interface ReviewDraft { text: string; report?: SelfCheckReport }
@@ -27,7 +30,11 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
   const [snapshot, setSnapshot] = useState<'export' | 'replay'>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [proof, setProof] = useState(false);
+  const batch = draft.report?.keyFacts.dependence?.proofBatch;
+  const [proof, setProof] = useState(!!batch);
+  const [proofMode, setProofMode] = useState<ProofMode>('batch');
+  const [progress, setProgress] = useState<ProgressEvent>();
+  const skip = useRef<(() => void) | undefined>(undefined);
   const pending = useRef<AbortController | null>(null);
   const begin = useRunGuard();
   useEffect(() => () => pending.current?.abort(), []);
@@ -42,7 +49,7 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
     change({ text });
   };
 
-  const run = async () => {
+  const run = async (resume?: string) => {
     if (!bridge || !corpus || !resolver) return;
     pending.current?.abort();
     const active = begin();
@@ -54,25 +61,36 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
       setError(`JSON 格式错误：${e instanceof Error ? e.message : String(e)}`);
       return;
     }
+    setProgress(undefined);
     setLoading(true);
     const controller = new AbortController();
     pending.current = controller;
     try {
       const report = await runSelfCheck(parsed, {
         bridge, logicEval: makeWebLogicEvalFn(), corpus, corpusResolver: resolver,
-        dependenceProof: proof ? { signal: controller.signal, host: async () => {
-          const [{ webProofHost }, { webResources }] = await Promise.all([
-            import('../proof-host.ts'), import('../versioned-resources.ts'),
-          ]);
-          return webProofHost(webResources());
-        }} : undefined,
+        dependenceProof: proof ? {
+          signal: controller.signal, mode: resume ? 'all' : proofMode, receipts, resume,
+          progress(event, skipCurrent) {
+            if (!active() || controller.signal.aborted) return;
+            skip.current = event.phase === 'finished' ? undefined : skipCurrent;
+            setProgress(event);
+          },
+          host: async () => {
+            const [{ webProofHost }, { webResources }] = await Promise.all([
+              import('../proof-host.ts'), import('../versioned-resources.ts'),
+            ]);
+            return webProofHost(webResources());
+          },
+        } : undefined,
       });
       if (active()) change({ text: draft.text, report });
     } catch (e) {
       if (active()) setError(e instanceof SelfCheckFailure
         ? `${e.stage === 'input' ? '输入有误' : '运行异常'} · ${e.message} 已完成 ${e.completedChecks.length} 项检查，本次没有核验结论。`
         : '运行异常，本次没有核验结论。');
-    } finally { if (active()) setLoading(false); }
+    } finally {
+      if (active()) { setLoading(false); setProgress(undefined); skip.current = undefined; pending.current = null; }
+    }
   };
 
   const importJson = async (file: File) => {
@@ -115,8 +133,47 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
             onChange={e => { setProof(e.target.checked); change({ text: draft.text }); }} />
           对未穷尽的参数尝试 Lean 证明（按需加载证明组件）
         </label>
+        {proof && <div className="proof-batch" data-testid={prefix + '-batch'}>
+          <label className="small">证明范围
+            <select disabled={loading} data-testid={prefix + '-proof-mode'} value={proofMode}
+              onChange={e => setProofMode(e.target.value === 'all' ? 'all' : 'batch')}>
+              <option value="batch">首批最多 32 个命题</option>
+              <option value="all">尝试全部适用命题</option>
+            </select>
+          </label>
+          <p className="small muted">每个单项或联合命题各算一次。下载与准备不计次数，遇到耗时较长的命题可以跳过或停止。</p>
+          {loading && progress && <div data-testid={prefix + '-proof-progress'}>
+            <div role="status" className="small">
+              <strong>主核验已通过</strong> · 已处理 {progress.completed} / {progress.scheduled} 个已列命题，本轮已尝试 {progress.attempted} 个
+              <progress value={progress.completed} max={progress.scheduled} aria-label="已列命题进度" />
+              {progress.phase === 'checking' ? '内核证明中' : progress.phase === 'preparing' ? '准备证明资源' : '已处理'} ·
+              {progress.task.kind === 'joint' ? '联合检查' : '单项检查'} {progress.task.refs.map(ref =>
+                ref.claimId + '.args[' + ref.argIndex + ']' + pathSuffix(ref.path)).join('、')}
+            </div>
+            <div className="toolbar">
+              <button className="btn btn-ghost" type="button" data-testid={prefix + '-proof-skip'}
+                disabled={progress.phase === 'finished'} onClick={() => skip.current?.()}>跳过当前项</button>
+              <button className="btn btn-ghost" type="button" data-testid={prefix + '-proof-stop'}
+                onClick={() => pending.current?.abort()}>停止并保留结果</button>
+            </div>
+          </div>}
+          {!loading && batch && <div className="small" data-testid={prefix + '-proof-tally'}>
+            <strong>{batch.status === 'stopped' ? '已停止' : batch.status === 'invalid-resume' ? '无法续跑'
+              : batch.status === 'partial' ? '仍有未完成项' : '已完成本轮检查'}</strong>
+            <p>本轮已尝试 {batch.attempted} 个，复用 {batch.reused} 个。已证明 {batch.counts.proved} 个，
+              未证出 {batch.counts.unproved} 个，待尝试 {batch.counts.pending} 个。</p>
+            {batch.items.some(t => t.kind === 'joint' && t.status === 'pending') &&
+              <p className="warn-text">联合命题尚未尝试。各单项通过也不能同时省略。</p>}
+            {batch.items.some(t => !['proved', 'unproved', 'pending'].includes(t.status)) &&
+              <p>跳过 {batch.counts.skipped} 个，停止 {batch.counts.stopped} 个，故障 {batch.counts.fault} 个，
+                不支持 {batch.counts.unsupported} 个，超出范围 {batch.counts.limit} 个。详见下方参数清单。</p>}
+            {batch.issue && <p className="warn-text">{batch.issue}</p>}
+            {batch.continuation && <button type="button" className="btn btn-ghost" data-testid={prefix + '-proof-resume'}
+              onClick={() => void run(batch.continuation)}>继续全部剩余项</button>}
+          </div>}
+        </div>}
         <div className="toolbar review-actions">
-          <button type="button" className="btn-primary btn" data-testid={prefix + '-run-btn'} disabled={loading || !bridge || !corpus || !resolver || !draft.text.trim()} onClick={run}>
+          <button type="button" className="btn-primary btn" data-testid={prefix + '-run-btn'} disabled={loading || !bridge || !corpus || !resolver || !draft.text.trim()} onClick={() => void run()}>
             {loading ? '正在核验…' : story ? '开始自证' : '核验论据包'}
           </button>
           {!story && <>

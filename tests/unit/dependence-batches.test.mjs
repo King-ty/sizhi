@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { getNodeRuntimeDeps, resolveNodeResourceSource } from '../../cli/node-runtime.mjs';
+import { nodeProofHost } from '../../adapters/node-proof.ts';
+import { disposeProofKernel } from '../../lib/proof/session.ts';
+import { proofIndexPath } from '../../lib/proof/resources.ts';
+import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
+import { transientReceipts } from '../../lib/selfcheck/proof-progress.ts';
+
+const modelId = 'CnLaw.Semantics.Administrative.ExitEntryAndPassport.LegalLiabilityAndDefects.art86BorderOnSiteDecision';
+function request(n, conclusion = 'negated') {
+  const text = conclusion === 'negated' ? '合成记录，确认机关并非边防检查机关' : '合成记录，确认机关属于边防检查机关';
+  const amount = '本次拟处罚款为人民币500元';
+  const caseMaterials = Array.from({ length: n }, (_, i) => ({ id: 'm' + i, text: text + '。' + amount + '。' }));
+  const claims = caseMaterials.map(({ id }, i) => ({
+    id: 'T' + i, modelId, args: [conclusion, 50000], expectedConclusion: conclusion,
+    evidence: [text, amount].map((excerpt, argIndex) => ({ argIndex, materialId: id, excerpt })),
+  }));
+  const args = claims.map(c => ({ op: 'var', id: c.id }));
+  return { claims, caseMaterials, logic: n === 1 ? args[0] : { op: 'or', args }, conclusion };
+}
+
+const deps = await getNodeRuntimeDeps('wasm', process.cwd(), { offline: true });
+const real = nodeProofHost(resolveNodeResourceSource(process.cwd(), { offline: true }));
+const available = { skip: !existsSync('public/' + proofIndexPath) && 'Run build:proof for kernel cases' };
+const receipts = transientReceipts();
+
+async function run(req, options, dependenceBudget) {
+  const events = [];
+  const r = await runSelfCheck(req, { ...deps, dependenceBudget, dependenceProof: {
+    receipts, host: async () => real, ...options,
+    progress(event, skip) {
+      events.push(event);
+      options?.progress?.(event, skip);
+    },
+  } });
+  assert.equal(r.overall, 'pass');
+  const b = r.keyFacts.dependence.proofBatch;
+  assert.equal(b.attempted, events.filter(e => e.phase === 'checking').length);
+  assert.equal(b.attempted, b.items.filter(t => t.attempted).length);
+  assert.equal(b.reused, b.items.filter(t => t.reused).length);
+  for (const [status, count] of Object.entries(b.counts)) {
+    assert.equal(b.items.filter(t => t.status === status).length, count);
+  }
+  return { r, b, checks: r.keyFacts.dependence.checks };
+}
+
+test('有限域穷尽及联合反例不调用证明，资源异常不影响主结论', async () => {
+  let loads = 0;
+  const host = async () => { loads++; throw new Error('private host failure'); };
+  const req = priceRequest();
+  const zero = await run(req, { host });
+  assert.equal(loads, 0);
+  assert.equal(zero.b.items.length, 0);
+  assert.deepEqual(zero.checks.map(x => x.status), ['exhausted', 'exhausted', 'counterexample']);
+  assert.deepEqual(zero.checks[2].counterexample.values, [false, false]);
+  const { b } = await run(request(1), { host });
+  assert.equal(b.attempted, 0);
+  assert.equal(b.counts.fault, 1);
+  assert.match(b.items[0].reason, /准备失败/);
+  assert.doesNotMatch(b.items[0].reason, /private/);
+});
+
+test('首批只算真正启动的命题，续跑只检查剩余项，联合结论必须独立证明', available, async () => {
+  const full = await run(request(31));
+  assert.equal(full.b.counts.proved, 32);
+  assert.equal(full.b.items.at(-1).kind, 'joint');
+  const req = request(32);
+  const { r, b, checks } = await run(req);
+  assert.equal(b.attempted, 32);
+  assert.equal(b.counts.proved, 32);
+  assert.equal(checks.at(-1).status, 'pending');
+  assert.equal(checks.at(-1).varying.length, 32);
+  assert.ok(b.continuation);
+  const resume = b.continuation;
+  const continued = await run(req, { resume, mode: 'all' });
+  const all = await run(req, { mode: 'all' });
+  assert.equal(all.b.attempted, 33);
+  assert.equal(continued.b.attempted, 1);
+  assert.equal(continued.b.reused, 32);
+  assert.equal(continued.b.items.at(-1).status, 'proved');
+  assert.deepEqual(continued.checks, all.checks);
+  assert.equal(r.reportHash, all.r.reportHash);
+  const changed = structuredClone(req);
+  changed.caseMaterials[0].text += '补充合成材料。';
+  for (const result of [await run(changed, { resume }), await run(req, { resume: resume + 'x' }),
+    await run(req, { resume, host: async () => ({ ...real, pins: { [proofIndexPath]: '0'.repeat(64) } }) })]) {
+    assert.equal(result.b.status, 'invalid-resume');
+    assert.equal(result.b.reused + result.b.attempted, 0);
+    assert.equal(result.b.counts.proved, 0);
+  }
+  const unproved = await run(request(1, 'established'));
+  assert.equal(unproved.b.attempted, 1);
+  assert.equal(unproved.b.counts.unproved, 1);
+  // Two values suffice for the first single. Lean handles the other
+  // single, while the joint goal has an actual counterexample (above).
+  const pair = await run(priceRequest(), {}, 2);
+  assert.deepEqual(pair.checks.map(x => x.status), ['exhausted', 'proved', 'unproved']);
+  assert.equal(pair.b.items.at(-1).kind, 'joint');
+  const cap = await run(request(65), { mode: 'all' });
+  assert.equal(cap.b.items.at(-1).status, 'limit');
+  assert.equal(cap.b.attempted, 65);
+  assert.equal(cap.b.status, 'partial');
+});
+
+test('停止已开始的命题保留其他结果，跳过准备阶段不计入次数', available, async () => {
+  const req = request(3);
+  const controller = new AbortController();
+  const { b, r } = await run(req, { signal: controller.signal, progress(e) {
+    if (e.phase === 'checking' && e.attempted === 2) controller.abort();
+  } });
+  assert.equal(b.status, 'stopped');
+  assert.equal(b.attempted, 2);
+  assert.deepEqual(b.items.map(x => x.status), ['proved', 'stopped', 'pending']);
+  const resumed = await run(req, { mode: 'all', resume: b.continuation });
+  assert.equal(resumed.r.reportHash, r.reportHash);
+  assert.equal(resumed.b.reused, 1);
+  assert.equal(resumed.b.attempted, 3);
+  const skip = await run(req, { progress(e, next) { if (e.phase === 'preparing' && !e.completed) next(); } });
+  assert.equal(skip.b.items[0].status, 'skipped');
+  assert.equal(skip.b.items[0].attempted, false);
+  assert.equal(skip.b.counts.proved, 3);
+  disposeProofKernel(real);
+});
+
+function priceRequest() {
+  const req = request(1, 'established');
+  const c = req.claims[0];
+  c.modelId = 'CnLaw.Semantics.PriceConduct.interventionTrigger';
+  c.args = [true, true];
+  const excerpt = '合成价格记录显示价格已显著上涨，且仍有可能显著上涨。';
+  for (const v of c.evidence) v.excerpt = excerpt;
+  req.caseMaterials[0].text = excerpt;
+  return req;
+}

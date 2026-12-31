@@ -145,9 +145,10 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     ].join('\n'),
     inputSchema: selfcheckSchema.extend(grantSchema),
     annotations: READ_ONLY_ANNOTATIONS,
-  }, ({ downloadGrant, request, proveDependence, includeTextDiagnostic = true }) => granted(downloadGrant, async () => {
+  }, ({ downloadGrant, request, proveDependence, proofMode, proofResume, includeTextDiagnostic = true }, extra) => granted(downloadGrant, async () => {
     try {
-      const report = await selfCheckUseCase(runtime.forRequest(ensureDeps, proveDependence), request);
+      const report = await selfCheckUseCase(runtime.forRequest(ensureDeps, proveDependence,
+        { mode: proofMode, resume: proofResume, signal: extra.signal }), request);
       return textResult(projectReport(report, includeTextDiagnostic));
     } catch (e) {
       if (e instanceof SelfCheckFailure) return textResult(e.toJSON(), true);

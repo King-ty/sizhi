@@ -143,6 +143,9 @@ export default function SnapshotPanel({ mode, draft, close, clearOldReport }: Pr
     {writing ? <fieldset disabled={working}>
       <label><input type="checkbox" data-testid="snapshot-full" checked={full}
         onChange={e => { invalidate(); setFull(e.target.checked); }} /> 加入原始论据包、卷宗和完整报告</label>
+      {draft.report?.keyFacts.dependence?.proofBatch && <p className="small" data-testid="snapshot-proof-scope">
+        快照会复算主核验与常规消元，核对主核验摘要。可选证明进度及续跑凭据不会写入快照。
+      </p>}
       <p className="small muted">默认只含运行环境、实际用到的资源与摘要，需要原输入复算。资源名称和摘要仍可能透露使用线索。</p>
       <label>文件名<input type="text" value={filename} autoComplete="off" onChange={e => { setOutput(undefined); setFilename(e.target.value); }} /></label>
       <label><input type="checkbox" data-testid="snapshot-encrypt" checked={encrypt}

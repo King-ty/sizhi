@@ -2,6 +2,7 @@
 // Exit codes: 0 = pass (验证通过); 1 = rejected (打回重写); 2 = bad request / runtime error.
 
 import type { BridgeOptions } from './contracts.ts';
+import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import { batchText, parseBundle, readBundle, runSelfCheckBatch, selfCheckError } from '../adapters/node-batch.ts';
 import { unknownField } from '../lib/bridge/field-names.ts';
@@ -23,7 +24,10 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   list [关键词] [--all] [--compact]                                     列出可算上游模型（--all 含暂不可算目录项）
   spec <modelId> [--compact]                                            查看模型参数签名、引文核验标记与口径说明
   run <modelId> <argsJson数组或具名对象> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
-  --prove-dependence                                                    自证时对未能穷尽的字段尝试 Lean 证明
+  --prove-dependence                                                    自证时可选 Lean 证明，首批最多 32 个命题
+  --prove-dependence=all                                                尝试本案全部适用命题，仍遵守离线授权
+  --resume-dependence <report.json>                                    按原输入和本机凭据继续全部剩余项
+  --proof-progress                                                      逐项向标准错误流输出进度。Ctrl+C 停止并保留结果
   --no-prove-dependence                                                 本次仅实算，覆盖 SIZHI_DEPENDENCE_PROOF=auto
   --offline                                                             优先使用本地文件，缺少必需资源先征求单次授权
   --base-url <url>                                                      从指定公网/静态资源基地址按需拉取 WASM/参数分包并缓存（默认 https://king-ty.github.io/sizhi/）
@@ -51,6 +55,9 @@ interface VerifyOptions {
 }
 interface VerifyFlags extends Pick<BridgeOptions, 'cacheDir' | 'baseUrl'> {
   dependenceProof?: boolean;
+  proofMode?: 'all';
+  resumeFile?: string;
+  proofProgress?: boolean;
   engine: string; compact: boolean; stdin: boolean; help: boolean; text: boolean; all: boolean; offline: boolean;
 }
 
@@ -59,7 +66,7 @@ function parseArgs(argv: string[]) {
   const pos = [];
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (['--engine', '--cache-dir', '--base-url'].includes(a) && (!argv[i + 1] || argv[i + 1].startsWith('--'))) {
+    if (['--engine', '--cache-dir', '--base-url', '--resume-dependence'].includes(a) && (!argv[i + 1] || argv[i + 1].startsWith('--'))) {
       throw new Error(`${a} 缺少取值`);
     }
     if (a === '--engine') {
@@ -68,9 +75,15 @@ function parseArgs(argv: string[]) {
     }
     else if (a === '--base-url') { flags.baseUrl = argv[++i]; }
     else if (a === '--cache-dir') { flags.cacheDir = argv[++i]; }
-    else if (a === '--prove-dependence' || a === '--no-prove-dependence') {
+    else if (a === '--resume-dependence') {
+      if (flags.resumeFile) throw new Error('仅可指定一份续跑报告');
+      flags.resumeFile = argv[++i];
+    }
+    else if (a === '--proof-progress') flags.proofProgress = true;
+    else if (a === '--prove-dependence' || a === '--prove-dependence=all' || a === '--no-prove-dependence') {
       if (flags.dependenceProof !== undefined) throw new Error('请只指定一次消元证明开关');
-      flags.dependenceProof = a === '--prove-dependence';
+      flags.dependenceProof = a !== '--no-prove-dependence';
+      if (a.endsWith('=all')) flags.proofMode = 'all';
     }
     else if (a === '--offline') flags.offline = true;
     else if (a === '--compact') flags.compact = true;
@@ -80,7 +93,7 @@ function parseArgs(argv: string[]) {
     else if (a === '--help' || a === '-h' || a === 'help') flags.help = true;
     else if (a === '--') { pos.push(...argv.slice(i + 1)); break; }
     else if (a.startsWith('-')) throw new Error(unknownField(a, [
-      '--engine', '--base-url', '--cache-dir', '--offline', '--prove-dependence', '--no-prove-dependence', '--compact', '--stdin', '--text', '--all', '--help',
+      '--engine', '--base-url', '--cache-dir', '--offline', '--prove-dependence', '--prove-dependence=all', '--resume-dependence', '--proof-progress', '--no-prove-dependence', '--compact', '--stdin', '--text', '--all', '--help',
     ]));
     else pos.push(a);
   }
@@ -115,6 +128,9 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
   }
 
   if (flags.engine === 'precompute' && cmd !== 'run') throw new Error('precompute 仅用于开发者 run 查表');
+  if (flags.resumeFile && (flags.dependenceProof === false || rest.length > 1 || !['selfcheck', 'verify'].includes(cmd))) {
+    throw new Error('续跑仅适用于单份自证，不能与关闭消元证明同时使用。');
+  }
   if (flags.stdin && cmd !== 'selfcheck' && cmd !== 'verify') throw new Error('--stdin 只用于单份自证。');
   if ((cmd === 'run' && rest.length > 2) || (cmd === 'spec' && rest.length > 1)) throw new Error(`${cmd} 多余的位置参数`);
   const compactJson = (v: unknown) => JSON.stringify(v, null, flags.compact ? 0 : 2);
@@ -151,13 +167,32 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
 
   if ((flags.stdin || opts.stdinText !== undefined) && rest.length) throw new Error('--stdin 不能与论据包文件同时指定。');
   const modelEngine = flags.engine === 'native' ? 'native' : 'wasm';
-  const { getDeps } = createNodeRuntime(modelEngine, ROOT, { ...bridgeOpts, dependenceProof: flags.dependenceProof });
-  if (rest.length > 1) {
-    const batch = await runSelfCheckBatch(rest, getDeps);
-    outStream.write((flags.text ? batchText(batch) : compactJson(batch)) + '\n');
-    return batch.exitCode;
-  }
+  const runtime = createNodeRuntime(modelEngine, ROOT, bridgeOpts);
+  const cancel = new AbortController();
+  const stop = () => cancel.abort();
   try {
+    let resume: string | undefined;
+    if (flags.resumeFile) {
+      const report = await readBundle(flags.resumeFile) as import('../lib/selfcheck/types.ts').SelfCheckReport;
+      resume = report?.keyFacts?.dependence?.proofBatch?.continuation;
+      if (typeof resume !== 'string' || !resume || resume.length > 131072) {
+        throw new SelfCheckFailure('input', 'file', [], new Error('这份报告没有可用的消元证明续跑凭据。'));
+      }
+    }
+    const getDeps = runtime.forRequest(runtime.getDeps, flags.dependenceProof, {
+      mode: flags.proofMode, resume, signal: cancel.signal,
+      progress(event) {
+        if (event.phase !== 'finished' && !cancel.signal.aborted && !process.listeners('SIGINT').includes(stop)) {
+          process.once('SIGINT', stop);
+        }
+        if (flags.proofProgress) (opts.stderr ?? process.stderr).write(JSON.stringify(event) + '\n');
+      },
+    });
+    if (rest.length > 1) {
+      const batch = await runSelfCheckBatch(rest, getDeps);
+      outStream.write((flags.text ? batchText(batch) : compactJson(batch)) + '\n');
+      return batch.exitCode;
+    }
     const request = rest.length ? await readBundle(rest[0])
       : parseBundle(opts.stdinText ?? await readStdin(opts.stdinStream || process.stdin));
     const report = await selfCheckUseCase(getDeps, request);
@@ -166,5 +201,5 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
   } catch (error) {
     (opts.stderr || process.stderr).write(JSON.stringify(selfCheckError(error)) + '\n');
     return 2;
-  }
+  } finally { process.off('SIGINT', stop); }
 }

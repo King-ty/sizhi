@@ -64,10 +64,10 @@ export async function acquireKernel(host: ProofHost, index: ProofIndex, signal: 
     get heap() { return kernel.heap; },
     close, release,
     suspend: kernel.suspend,
-    async check(goal: Goal, stop: AbortSignal) {
+    async check(goal: Goal, stop: AbortSignal, sent?: () => void) {
       if (!active || running) throw new Error('证明线程已释放或正在处理其他请求。');
       running = true;
-      try { return await kernel.check(goal, stop); }
+      try { return await kernel.check(goal, stop, sent); }
       catch (err) { close(); throw err; }
       finally { running = false; }
     },

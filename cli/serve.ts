@@ -225,10 +225,13 @@ export async function startSizhiServe(opts: ServeOptions = {}) {
             sendJson(res, 400, new SelfCheckFailure('input', 'request', [], err instanceof ModelInputError ? err : new Error('请求体不是合法 JSON')).toJSON());
             return;
           }
-          const { request, proveDependence, includeTextDiagnostic = true } = body && typeof body === 'object' && Object.hasOwn(body, 'request')
+          const { request, proveDependence, proofMode, proofResume, includeTextDiagnostic = true } = body && typeof body === 'object' && Object.hasOwn(body, 'request')
             ? parseInput(selfcheckSchema, body) : { request: body };
           try {
-            const report = await selfCheckUseCase(runtime.forRequest(getDeps, proveDependence), request);
+            const stop = new AbortController();
+            res.once('close', () => stop.abort());
+            const report = await selfCheckUseCase(runtime.forRequest(getDeps, proveDependence,
+              { mode: proofMode, resume: proofResume, signal: stop.signal }), request);
             // rejected 也是正常核验结论（HTTP 200 + overall=rejected），格式错误才 400
             sendJson(res, 200, projectReport(report, includeTextDiagnostic));
           } catch (e) {

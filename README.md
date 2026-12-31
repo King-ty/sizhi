@@ -231,11 +231,21 @@ MCP 调用 `legal_selfcheck` 时，官方 Skill 用 `{ "request": { … }, "incl
 对没有穷尽的字段，可以通过网页勾选 Lean 证明，或用以下命令。证明由本地组件执行。模型声明按需加载，离线缺资源时仍需单独授权。
 
 ```sh
-sizhi selfcheck bundle.json --prove-dependence
+sizhi selfcheck bundle.json --prove-dependence --proof-progress > first.json
+sizhi selfcheck bundle.json --resume-dependence first.json
+sizhi selfcheck bundle.json --prove-dependence=all
 sizhi selfcheck bundle.json --no-prove-dependence
 ```
 
 宿主设置 `SIZHI_DEPENDENCE_PROOF=auto` 后默认尝试证明。MCP 和 HTTP 可在 `request` 同级传 `proveDependence` 布尔值单次覆盖。只有穷尽且结论不变（`exhausted`）或内核证实不变（`proved`）的那一行允许从必要前提里省略。各行不能拼用，原有必填参数和证据仍须提交。未证明、未覆盖、预算不足和执行故障均保留该项。[证明组件与分包](docs/collision-proof.md)说明检查范围和资源限制。
+
+**证明范围与进度**　启用证明后默认尝试最多 32 个命题。单项和联合命题各算一次，从交给内核时计数。获取、校验和准备资源不计数。未证出也算一次。消元证明不按耗时截断。网页可跳过当前项或停止，CLI 可用 Ctrl+C 中止证明并保留主报告。加 `--proof-progress` 时逐条进度以 JSON 写入标准错误。
+
+核对 `keyFacts.dependence.proofBatch.items` 中的参数位置、尝试与复用标记、结果和原因。若 32 个单项已证明，最后一个联合命题尚未尝试，仍须保留联合条件。已有反例见 `dependence.checks`。主核验结果与 `reportHash` 独立于本轮进度。完整快照重算普通核验，不包含可选证明进度。
+
+用户要求全做时，网页可选“尝试全部适用命题”或“继续全部剩余项”。MCP 和 HTTP 在 `request` 同级传 `"proofMode": "all"`，续跑再附 `proofResume`，值取上次 `proofBatch.continuation`。CLI 用上方第二或第三条命令。续跑时仍需提交相同输入。全部尝试也保留 256 个变量组和每个联合命题 64 个变量的上限，超限项逐一列出。
+
+网页续跑凭据仅在当前标签页有效，最多保留最近 32 份。本机首次需要续跑时在配置目录生成随机密钥 `proof-receipt.key`，不自动保存材料或报告。只有同一密钥、相同材料、模型、上游、命题和证明环境才能复用已完成项。凭据失效时重新核验。报告和凭据仅交给受信任的接收者。
 
 例如，空名单与未提供名单可能得到不同类型的输出。替换后的输入违反模型约束，或按原提取方式无法得到唯一三值时，相应记录进入 `joint.unavailable` 或 `dependence.checks[].unavailable`。这些组合不支持省略建议。已预留预算的有限域仍检查后续取值，发现真实反例便给出新结论。原始输入本身违反约束时仍会打回。
 

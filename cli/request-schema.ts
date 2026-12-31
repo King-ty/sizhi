@@ -38,6 +38,8 @@ export const runSchema = exact({
 });
 
 export const selfcheckSchema = exact({
+  proofMode: z.enum(['batch', 'all']).optional().describe('可选消元证明。batch 首批最多 32 个，all 仅在明确要求时尝试全部适用命题。'),
+  proofResume: z.string().min(1).max(131072).optional().describe('用原请求和上次 keyFacts.dependence.proofBatch.continuation 继续。默认继续全部剩余项。'),
   proveDependence: z.boolean().optional().describe('对未穷尽的参数使用可选 Lean 证明组件，省略时采用宿主配置。只在用户许可的资源范围内使用。'),
   includeTextDiagnostic: z.boolean().optional().describe('省略时保留中文诊断。只需要结构化报告时传 false。'),
   request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?, period?: {unit: "day"|"workday", basis: {materialId,excerpt}}}] }], logic: {...}, quotes?: [主条自动定位，额外引文逐条核对], caseMaterials: [{id, text}] }'),
