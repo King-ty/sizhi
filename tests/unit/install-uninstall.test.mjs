@@ -454,3 +454,125 @@ test('首次交互默认只装 Skill，写盘另询，取消不写入，卸载�
   assert.equal(await runInstallCli([...args, '--yes', '--force'], 'uninstall', collectIo().io), 0);
   assert.equal(fs.readFileSync(cfg, 'utf8'), prior);
 });
+
+function makePromptAsker(map) {
+  const asked = [];
+  const ask = async (q) => {
+    asked.push(String(q));
+    for (const [needle, reply] of map) {
+      if (String(q).includes(needle)) return typeof reply === 'function' ? reply(asked.length) : reply;
+    }
+    throw new Error(`交互测试遇到未预期的提问：${q}`);
+  };
+  return { ask, asked };
+}
+
+function withTempPrefs(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-test-prefs-'));
+  const prev = process.env.SIZHI_CONFIG_DIR;
+  process.env.SIZHI_CONFIG_DIR = path.join(dir, 'prefs');
+  t.after(() => {
+    if (prev === undefined) delete process.env.SIZHI_CONFIG_DIR;
+    else process.env.SIZHI_CONFIG_DIR = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, prefsDir: process.env.SIZHI_CONFIG_DIR };
+}
+
+test('第 75 项补齐：交互选择加装 MCP（答 y）写入 MCP 与 Skill，偏好按选择写入，问句恰好三问', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const { prefsDir } = withTempPrefs(t);
+  const cfg = path.join(dir, 'mcp.json');
+  const sk = path.join(dir, 'skills');
+  const { ask, asked } = makePromptAsker([
+    ['需要额外注册 MCP', 'y'],
+    ['允许本机保存吗', 'y'],
+    ['确认执行上述安装', 'y'],
+  ]);
+  const io = collectIo({ isTTY: true, ask }).io;
+  const rc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe], 'install', io);
+  assert.equal(rc, 0);
+  assert.equal(asked.length, 3, `应恰好询问加装 MCP、报告保存与执行确认三问，实问：${JSON.stringify(asked)}`);
+  const written = JSON.parse(fs.readFileSync(cfg, 'utf8'));
+  assert.equal(written.mcpServers.sizhi.command, fakeExe);
+  assert.ok(fs.existsSync(path.join(sk, 'legal-verifier', 'SKILL.md')));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(prefsDir, 'preferences.json'), 'utf8')).saveReports, true);
+});
+
+test('第 75 项补齐：交互答 y 选加装 MCP 与保存报告但最后确认取消，配置/Skill/偏好全部零写入', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  const { prefsDir } = withTempPrefs(t);
+  const cfg = path.join(dir, 'prior-mcp.json');
+  const sk = path.join(dir, 'skills-cancel');
+  const prior = '{"mcpServers":{"other":{"command":"keep-me"}}}\n';
+  fs.writeFileSync(cfg, prior);
+  const { ask, asked } = makePromptAsker([
+    ['需要额外注册 MCP', 'y'],
+    ['允许本机保存吗', 'y'],
+    ['确认执行上述安装', 'n'],
+  ]);
+  const io = collectIo({ isTTY: true, ask }).io;
+  const rc = await runInstallCli(['--config', cfg, '--skill-dir', sk, '--executable', fakeExe], 'install', io);
+  assert.equal(rc, 1);
+  assert.equal(asked.length, 3);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), prior, '取消安装不得改动原 MCP 配置文件');
+  assert.equal(fs.existsSync(sk), false, '取消安装不得写入 Skill 目录');
+  assert.equal(fs.existsSync(prefsDir), false, '取消安装不得提前写入保存报告偏好');
+});
+
+test('第 75 项补齐：只装过 Skill 的回执升级不自动加 MCP 且不重复询问，显式 --with-mcp 才加装', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  withTempPrefs(t);
+  const cfg = path.join(dir, 'skill-only.json');
+  const sk = path.join(dir, 'skill-only-sk');
+  const baseArgs = ['--config', cfg, '--skill-dir', sk, '--executable', fakeExe];
+  const snapCfg = () => (fs.existsSync(cfg) ? fs.readFileSync(cfg, 'utf8') : null);
+  assert.equal(await runInstallCli([...baseArgs, '--yes'], 'install', collectIo().io), 0);
+  const afterFirst = snapCfg();
+  assert.ok(afterFirst === null || !JSON.parse(afterFirst).mcpServers?.sizhi, '只装 Skill 时配置中不得出现 sizhi MCP 条目');
+  assert.ok(fs.existsSync(path.join(sk, 'legal-verifier', 'SKILL.md')));
+
+  // 再次交互安装（无 --yes）：已有安装回执，不再问 MCP/保存报告，也不自动添加 MCP
+  const { ask, asked } = makePromptAsker([['确认执行上述安装', 'y']]);
+  const rc = await runInstallCli(baseArgs, 'install', collectIo({ isTTY: true, ask }).io);
+  assert.equal(rc, 0);
+  assert.equal(asked.length, 1, `升级已装 Skill 时不应重复询问 MCP/保存偏好，实问：${JSON.stringify(asked)}`);
+  assert.equal(snapCfg(), afterFirst, '仅 Skill 升级不得改动配置文件');
+
+  // 显式参数加装后，后续默认升级保留 MCP
+  assert.equal(await runInstallCli([...baseArgs, '--yes', '--with-mcp'], 'install', collectIo().io), 0);
+  const withMcpRaw = fs.readFileSync(cfg, 'utf8');
+  assert.equal(JSON.parse(withMcpRaw).mcpServers.sizhi.command, fakeExe);
+  assert.equal(await runInstallCli([...baseArgs, '--yes'], 'install', collectIo().io), 0);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), withMcpRaw, '已装 MCP 的用户后续默认升级须保留 MCP 配置');
+});
+
+test('第 75 项补齐：已有非本工具管理的 MCP 配置，默认只装 Skill 字节级不动原配置；--no-skill 保留仅注册 MCP 兼容', async (t) => {
+  const { dir, fakeExe } = setupTemp(t);
+  withTempPrefs(t);
+  const cfg = path.join(dir, 'external-mcp.json');
+  const sk = path.join(dir, 'external-sk');
+  const prior = '{"mcpServers":{"sizhi":{"command":"/user/own/sizhi","args":["mcp"]},"otherTool":{"command":"keep"}}}\n';
+  fs.writeFileSync(cfg, prior);
+  const baseArgs = ['--config', cfg, '--skill-dir', sk, '--executable', fakeExe];
+
+  assert.equal(await runInstallCli([...baseArgs, '--yes'], 'install', collectIo().io), 0);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), prior, '默认安装 Skill 时即使存在同名外部 MCP 条目也不读写配置');
+  assert.ok(fs.existsSync(path.join(sk, 'legal-verifier', 'SKILL.md')));
+
+  // --no-skill 遇到外部同名 sizhi 冲突时，即使 --yes 也拒绝静默覆盖
+  const sk2 = path.join(dir, 'skip-skill-target');
+  const conflictRc = await runInstallCli(['--config', cfg, '--skill-dir', sk2, '--executable', fakeExe, '--no-skill', '--yes'], 'install', collectIo().io);
+  assert.equal(conflictRc, 1, '外部同名 sizhi 条目未经 --force 不得被覆盖');
+  assert.equal(fs.readFileSync(cfg, 'utf8'), prior, '冲突拒绝后原配置须字节级不变');
+
+  // --no-skill 在无同名冲突配置上兼容旧用法：仅注册 MCP、跳过 Skill，其他 MCP 条目保留
+  const cfg2 = path.join(dir, 'no-skill-clean.json');
+  const cleanPrior = '{"mcpServers":{"otherTool":{"command":"keep"}}}\n';
+  fs.writeFileSync(cfg2, cleanPrior);
+  assert.equal(await runInstallCli(['--config', cfg2, '--skill-dir', sk2, '--executable', fakeExe, '--no-skill', '--yes'], 'install', collectIo().io), 0);
+  const obj = JSON.parse(fs.readFileSync(cfg2, 'utf8'));
+  assert.equal(obj.mcpServers.sizhi.command, fakeExe);
+  assert.equal(obj.mcpServers.otherTool.command, 'keep');
+  assert.equal(fs.existsSync(sk2), false, '--no-skill 不应写入 Skill 目录');
+});

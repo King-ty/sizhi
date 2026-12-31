@@ -466,6 +466,46 @@ async function verifySmall({ tmp, summary, binName, report }) {
       report.checks.mcpStdioOfflineCache = { ok: true, toolCount: tools.tools.length, newToolsVerified: true };
     });
 
+    // 第 75 项：默认只安装 CLI + Skill（不写 MCP 配置），卸载不动原 MCP 配置（全在隔离临时目录）
+    const defaultCfgDir = path.join(tmp, 'default-skill-only-cfg');
+    fs.mkdirSync(defaultCfgDir, { recursive: true });
+    const defaultCfgPath = path.join(defaultCfgDir, 'mcp.json');
+    const defaultSkillDir = path.join(defaultCfgDir, 'skills');
+    const defaultOrigRaw = JSON.stringify({ mcpServers: { other: { command: '/usr/bin/true', args: [] } } }, null, 2) + '\n';
+    fs.writeFileSync(defaultCfgPath, defaultOrigRaw);
+    const defaultNoYes = await runBin(smallBin, ['install', '--config', defaultCfgPath, '--skill-dir', defaultSkillDir, '--executable', smallBin, '--agent', 'auto'], { env: baseEnv, cwd: cleanCwd });
+    assertTrue(defaultNoYes.code !== 0 && fs.readFileSync(defaultCfgPath, 'utf8') === defaultOrigRaw, '默认 install 非交互缺 --yes 必须拒绝且不写配置');
+    const defaultInst = await runBin(smallBin, ['install', '--config', defaultCfgPath, '--skill-dir', defaultSkillDir, '--executable', smallBin, '--agent', 'auto', '--yes'], { env: baseEnv, cwd: cleanCwd });
+    assertTrue(defaultInst.code === 0, `默认二进制 install 失败：${defaultInst.stderr}\n${defaultInst.stdout}`);
+    assertTrue(fs.readFileSync(defaultCfgPath, 'utf8') === defaultOrigRaw, '默认 install 不得新增或改动已有 MCP 配置');
+    assertTrue(fs.existsSync(path.join(defaultSkillDir, 'legal-verifier/SKILL.md')), '默认 install 未写入 SKILL.md');
+    const defaultUninst = await runBin(smallBin, ['uninstall', '--config', defaultCfgPath, '--skill-dir', defaultSkillDir, '--yes'], { env: baseEnv, cwd: cleanCwd });
+    assertTrue(defaultUninst.code === 0 && fs.readFileSync(defaultCfgPath, 'utf8') === defaultOrigRaw, 'Skill-only uninstall 不得改动已有 MCP 配置');
+    report.checks.defaultCliSkillInstallUninstall = { ok: true, configUntouched: true };
+
+    // 第 74/75 项：真实二进制 config set save-reports 与 report list/show/clean 隔离闭环（仅在显式 --summary 时落盘）
+    const repEnv = { ...baseEnv, SIZHI_CONFIG_DIR: path.join(tmp, 'report-policy-prefs') };
+    const repCommonArgs = ['--base-url', httpSrv.url, '--cache-dir', cacheDir];
+    const policyOn = parseJsonOut(await runBin(smallBin, ['config', 'set', 'save-reports', 'on'], { env: repEnv, cwd: cleanCwd }), 'save-reports on');
+    assertTrue(policyOn.saveReports === true, 'config set save-reports on 未生效');
+    const sum1 = parseJsonOut(await runBin(smallBin, ['selfcheck', PASS_EX, '--summary', ...repCommonArgs], { env: repEnv, cwd: cleanCwd }), 'selfcheck --summary');
+    assertTrue(sum1.storage === 'file' && typeof sum1.reportId === 'string', `开启保存后 --summary 应返回文件存储摘要：${JSON.stringify(sum1).slice(0, 200)}`);
+    const plainFull = await runBin(smallBin, ['selfcheck', PASS_EX, '--compact', ...repCommonArgs], { env: repEnv, cwd: cleanCwd });
+    const plainFullJ = parseJsonOut(plainFull, 'selfcheck --compact with save on');
+    assertTrue(plainFullJ.reportHash === sum1.reportHash, '完整输出 reportHash 应与摘要一致');
+    const listed1 = parseJsonOut(await runBin(smallBin, ['report', 'list'], { env: repEnv, cwd: cleanCwd }), 'report list');
+    assertTrue(Array.isArray(listed1) && listed1.length === 1 && listed1[0].id === sum1.reportId, '非 --summary 输出不得另落盘报告（list 应恰为 1 份）');
+    const shown1 = parseJsonOut(await runBin(smallBin, ['report', 'show', sum1.reportId, '--summary'], { env: repEnv, cwd: cleanCwd }), 'report show');
+    assertTrue(shown1.reportHash === sum1.reportHash, 'report show 跨进程读回哈希不一致');
+    const dryClean = parseJsonOut(await runBin(smallBin, ['report', 'clean', '--dry-run'], { env: repEnv, cwd: cleanCwd }), 'report clean --dry-run');
+    assertTrue(dryClean.wouldDelete.includes(sum1.reportId), 'clean --dry-run 须预览目标报告');
+    const doClean = parseJsonOut(await runBin(smallBin, ['report', 'clean', '--yes'], { env: repEnv, cwd: cleanCwd }), 'report clean --yes');
+    assertTrue(doClean.deleted === 1, 'clean --yes 应删除 1 份报告');
+    await runBin(smallBin, ['config', 'set', 'save-reports', 'off'], { env: repEnv, cwd: cleanCwd });
+    const listedAfterOff = parseJsonOut(await runBin(smallBin, ['report', 'list'], { env: repEnv, cwd: cleanCwd }), 'report list after off');
+    assertTrue(Array.isArray(listedAfterOff) && listedAfterOff.length === 0, 'clean 并关闭保存后 report list 应为空');
+    report.checks.reportCliSummaryAndStorage = { ok: true, crossProcessReadBack: true, cleanVerified: true };
+
     // 真实二进制 install -> 用写出的 MCP 配置拉起 stdio 官方客户端 -> uninstall 还原
     const cfgDir = path.join(tmp, 'fake-agent-cfg');
     fs.mkdirSync(cfgDir, { recursive: true });

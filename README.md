@@ -1,7 +1,6 @@
 # sizhi（司直）— 给 AI 法律回答「验真」的规则核验器
 
-> **本地接入** · 首次运行 sizhi install 默认使用 CLI 和 Skill。需要注册 MCP 时加 --with-mcp，--no-skill 保留只注册 MCP 的用法。交互时可分步选择。脚本需指定范围并使用 --yes，未选择则不开启报告持久化。详见[报告读取和清理](docs/report-reading.md)。
-
+> **本地接入** · 首次运行 `sizhi install` 默认使用 CLI 和 Skill（不修改 MCP 配置）；需要注册 MCP 时加 `--with-mcp`，`--no-skill` 保留只注册 MCP 的兼容用法。交互环境可分步选择，脚本环境需指定范围并使用 `--yes`。分级报告可经 `--summary` 与 `sizhi report` 在本机授权范围内回查，详见[报告读取和清理](docs/report-reading.md)。
 
 > **许可证与边界（先读）**
 > - 许可证为 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，源码可见许可，非 OSI 开源定义），版权 `Copyright (c) 2026 King-ty`，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。上游模型库 `lean-cn-law` 以 git submodule 固定版本引用并保持其 Apache-2.0 授权，不把上游源码复制进本仓库。
