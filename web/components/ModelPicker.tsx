@@ -8,8 +8,8 @@ type Page = ReturnType<ModelCatalog['page']>;
 type Filter = { query: string; includeUnsupported: boolean; offsets: number[]; all: boolean };
 type Response = { request: Filter; page?: Page };
 
-export function useModelPicker(bridge: ModelBridge, includeAll = false) {
-  const [request, setRequest] = useState<Filter>({ query: '', includeUnsupported: includeAll, offsets: [0], all: false });
+export function useModelPicker(bridge: ModelBridge, includeAll = false, initialQuery = '') {
+  const [request, setRequest] = useState<Filter>({ query: initialQuery, includeUnsupported: includeAll, offsets: [0], all: false });
   const [response, setResponse] = useState<Response>();
   const [upstreamCommit, setUpstreamCommit] = useState('');
   const [asOf] = useState(() => new Date().toISOString().slice(0, 10));

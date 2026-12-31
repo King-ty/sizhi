@@ -1,8 +1,6 @@
-import { useRunGuard } from '../useRunGuard.ts';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ManualSelfCheck, type ReviewDraft } from './ManualSelfCheck.tsx';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
-import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
-import { SelfCheckFailure } from '../../lib/selfcheck/failure.ts';
 import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
 import type { DemoStory } from '../../lib/selfcheck/story-types.ts';
@@ -44,11 +42,9 @@ export function SelfCheckDemoPage({ wasmBridge }: Props) {
   const [playing, setPlaying] = useState(false);
   const [playDone, setPlayDone] = useState(false);
 
-  const { corpus, resolver, corpusError, retryCorpus } = useWebCorpus();
-  const [manualJson, setManualJson] = useState(() => JSON.stringify((SELF_CHECK_STORIES[0]?.manualPassBundle ?? {}), null, 2));
-  const [manualReport, setManualReport] = useState<SelfCheckReport | null>(null);
-  const [manualLoading, setManualLoading] = useState(false);
-  const [manualErr, setManualErr] = useState('');
+  const resources = useWebCorpus();
+  const { corpus, resolver, corpusError, retryCorpus } = resources;
+  const [manual, setManual] = useState<ReviewDraft>(() => ({ text: JSON.stringify(story.manualPassBundle, null, 2) }));
 
   const cacheRef = useRef(new Map<string, SelfCheckReport>());
   const tokenRef = useRef(0);
@@ -129,9 +125,7 @@ export function SelfCheckDemoPage({ wasmBridge }: Props) {
     setStep(1);
     setPlaying(false);
     setPlayDone(false);
-    setManualReport(null);
-    setManualErr('');
-    setManualJson(JSON.stringify(SELF_CHECK_STORIES[i]?.manualPassBundle ?? {}, null, 2));
+    setManual({ text: JSON.stringify(SELF_CHECK_STORIES[i]?.manualPassBundle ?? {}, null, 2) });
   };
 
   const handlePlayAll = async () => {
@@ -167,47 +161,6 @@ export function SelfCheckDemoPage({ wasmBridge }: Props) {
       if (myToken === tokenRef.current) setRunError(e instanceof Error ? e.message : String(e));
     } finally {
       if (myToken === tokenRef.current) setPlaying(false);
-    }
-  };
-
-  const beginManual = useRunGuard();
-  useLayoutEffect(() => {
-    beginManual();
-    setManualReport(null);
-    setManualErr('');
-    setManualLoading(false);
-  }, [manualJson, story.id, beginManual]);
-
-  const handleManualRun = async () => {
-    const current = beginManual();
-    setManualErr('');
-    setManualReport(null);
-    if (!wasmBridge || !corpus || !resolver) {
-      setManualErr('模型引擎尚未就绪，请稍候再试');
-      return;
-    }
-    let parsed: unknown;
-    try {
-      parsed = parseExactJson(manualJson);
-    } catch (e) {
-      setManualErr(`JSON 格式错误：${e instanceof Error ? e.message : String(e)}`);
-      return;
-    }
-    setManualLoading(true);
-    try {
-      const rep = await runSelfCheck(parsed, {
-        bridge: wasmBridge,
-        logicEval: makeWebLogicEvalFn(),
-        corpus,
-        corpusResolver: resolver,
-      });
-      if (current()) setManualReport(rep);
-    } catch (e) {
-      if (current()) setManualErr(e instanceof SelfCheckFailure
-        ? `${e.stage === 'input' ? '输入有误' : '运行异常'} · ${e.message} 已完成 ${e.completedChecks.length} 项检查，本次没有核验结论。`
-        : '运行异常，本次没有核验结论。');
-    } finally {
-      if (current()) setManualLoading(false);
     }
   };
 
@@ -356,22 +309,7 @@ export function SelfCheckDemoPage({ wasmBridge }: Props) {
         </div>
       </div>
 
-      <section className="panel" style={{ marginTop: 16 }} data-testid="manual-selfcheck-panel">
-        <h2>手动实测：粘贴或编辑论据包 JSON 现场自证</h2>
-        <p className="muted small">可直接改数字参数、期望值、连接公式、引文或卷宗原话再点「开始自证」，观察通过或按 help 打回。</p>
-        <div className="toolbar">
-          <button type="button" className="btn" data-testid="manual-fill-pass" onClick={() => { setManualJson(JSON.stringify(story.manualPassBundle, null, 2)); setManualReport(null); setManualErr(''); }}>填入验证通过样例</button>
-          <button type="button" className="btn" data-testid="manual-fill-reject" onClick={() => { setManualJson(JSON.stringify(story.manualRejectBundle, null, 2)); setManualReport(null); setManualErr(''); }}>填入打回重写样例</button>
-          <button type="button" className="btn-primary btn" data-testid="manual-run-btn" disabled={manualLoading || !corpus || !resolver} onClick={handleManualRun}>
-            {manualLoading ? '正在真算核验…' : '开始自证'}
-          </button>
-        </div>
-        <textarea className="code-area" rows={14} data-testid="manual-json-input" value={manualJson} onChange={(e) => setManualJson(e.target.value)} />
-        {manualErr && <div className="error-text" data-testid="manual-run-error">{manualErr}</div>}
-        <div style={{ marginTop: 12 }}>
-          <SelfCheckReportView report={manualReport} loading={manualLoading} testIdPrefix="manual-report" />
-        </div>
-      </section>
+      <ManualSelfCheck key={story.id} bridge={wasmBridge} story={story} draft={manual} change={setManual} resources={resources} />
     </div>
   );
 }

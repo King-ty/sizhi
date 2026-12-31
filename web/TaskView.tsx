@@ -1,10 +1,21 @@
+import type { ReviewSession } from './components/ManualSelfCheck.tsx';
 import { Component, lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 
-export type TaskName = 'workbench' | 'selfcheck' | 'library' | 'builder';
+export type TaskName = 'workbench' | 'selfcheck' | 'library' | 'builder' | 'trial' | 'review';
 export interface TaskProps {
   active: boolean;
+  query?: string;
+  review?: ReviewSession;
   onUseModel: (id: string) => void;
   requested: { id: string } | null;
+}
+
+async function loadLibrary(trial: boolean) {
+  const [{ ModelCorpusPage }, { getWebWasmBridge }] = await Promise.all([
+    import('./components/ModelCorpusPage.tsx'), import('./wasm-loader.ts'),
+  ]);
+  return { default: ({ onUseModel, query }: TaskProps) =>
+    <ModelCorpusPage bridge={getWebWasmBridge()} onUseModel={onUseModel} trial={trial} initialQuery={query} /> };
 }
 
 const loaders = {
@@ -15,12 +26,9 @@ const loaders = {
     ]);
     return { default: () => <SelfCheckDemoPage wasmBridge={getWebWasmBridge()} /> };
   },
-  library: async () => {
-    const [{ ModelCorpusPage }, { getWebWasmBridge }] = await Promise.all([
-      import('./components/ModelCorpusPage.tsx'), import('./wasm-loader.ts'),
-    ]);
-    return { default: ({ onUseModel }: TaskProps) => <ModelCorpusPage bridge={getWebWasmBridge()} onUseModel={onUseModel} /> };
-  },
+  library: () => loadLibrary(false),
+  trial: () => loadLibrary(true),
+  review: () => import('./components/ReviewPage.tsx'),
   builder: async () => {
     const [{ LogicBuilderPage }, { getWebWasmBridge }] = await Promise.all([
       import('./components/LogicBuilderPage.tsx'), import('./wasm-loader.ts'),
@@ -32,6 +40,8 @@ const loaders = {
 const views: Record<TaskName, ComponentType<TaskProps>> = {
   selfcheck: lazy(loaders.selfcheck),
   library: lazy(loaders.library),
+  trial: lazy(loaders.trial),
+  review: lazy(loaders.review),
   builder: lazy(loaders.builder),
   workbench: lazy(loaders.workbench),
 };

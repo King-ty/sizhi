@@ -16,6 +16,8 @@ import { unitToZh } from '../../lib/ir/print.ts';
 import { SearchAndGapsPanel } from './SearchAndGapsPanel.tsx';
 
 interface Props {
+  initialQuery?: string;
+  trial?: boolean;
   bridge: ModelBridge;
   onUseModel: (modelId: string) => void;
 }
@@ -57,8 +59,8 @@ function ArgsJsonPanel({ args, params, onApply, onInvalid }: {
   );
 }
 
-export function ModelCorpusPage({ bridge, onUseModel }: Props) {
-  const picker = useModelPicker(bridge, true);
+export function ModelCorpusPage({ bridge, onUseModel, initialQuery, trial }: Props) {
+  const picker = useModelPicker(bridge, true, trial ? initialQuery : undefined);
   const models = picker.page?.models ?? [];
   const [selected, setSelected] = useState<ModelSpec | null>(null);
   const [lockedArticle, setLockedArticle] = useState<LockedFileInfo | null>(null);
@@ -315,14 +317,15 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
         锁定语料未就绪，法源核验尚未完成。可继续查看模型和独立试算。
         <button className="btn" type="button" data-testid="retry-corpus" onClick={retryCorpus}>重新读取语料</button>
       </div>}
-      <SearchAndGapsPanel
+      {!trial && <SearchAndGapsPanel
+        initialQuery={initialQuery}
         bridge={bridge}
         currentModelId={selected?.id || ''}
         onLoadModel={setRequestedId}
-      />
+      />}
       <div className="page-grid">
         <section className="panel">
-          <h2>法条与模型库</h2>
+          <h2>{trial ? '模型试算' : '法条与模型库'}</h2>
           <p className="muted small">
             模型来自上游 lean-cn-law 全库 LegalModel 扫描（非白名单）。「可算」模型可在本地用编译后的原版 Lean WASM 真算；其余模型保留在目录中并标明原因。给用户看的法条原文一律取自哈希锁定的上游语料，不拿非逐字 quote 冒充。
           </p>
