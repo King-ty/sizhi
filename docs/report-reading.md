@@ -31,9 +31,9 @@ MCP 通过同一次会话读取。下面是一组参数示意，报告 ID 和项
 
 默认启用证明时先尝试 32 个。明确授权全量后才传 `proofMode: "all"`。续跑用同一请求和 `proofResume`，来自上一次摘要的 `proofBatch.continuation`。准备和资源读取不消耗本批命题数。完整报告中以 `attempted`、`reused` 和逐项原因为准。
 
-`reportHash` 校验主核验的可复现性。同一输入的不同证明进度可以拥有相同哈希。每个新结果使用单独的 `reportId`，续跑后换用新 ID。网页只在本标签页保留结果。MCP 只在本进程相应会话内保留最近使用的若干份结果（默认四份，可配置），读取不发起下载、重算或持久化。HTTP MCP 须完成初始化并复用会话头。服务最多保留 32 个会话，主动关闭、空闲 30 分钟或重启均可使会话失效。CLI 和独立 HTTP 自证接口沿用本机签发的续跑凭据。不要把报告或续跑凭据写入公开日志。
+`reportHash` 校验主核验的可复现性。同一输入的不同证明进度可以拥有相同哈希。每个新结果使用单独的 `reportId`，续跑后换用新 ID。网页只在本标签页保留结果。MCP 只在本进程相应会话内保留最近使用的若干份结果（默认四份，可配置）；在已开启本机保存且该会话曾写入的磁盘文件可用时，内存淘汰后按编号回读会自动从磁盘读回（不重算模型），否则仅返回会话内仍在内存中的报告，读取本身不新增写盘。不同会话不能互查编号。HTTP MCP 须完成初始化并复用会话头。服务最多保留 32 个会话，主动关闭、空闲 30 分钟或重启均可使会话失效。CLI 和独立 HTTP 自证接口沿用本机签发的续跑凭据。不要把报告或续跑凭据写入公开日志。
 
-`reportView: "full"` 一次返回原报告。兼容旧调用时，显式指定 `includeTextDiagnostic` 也会请求完整结构，值为 `false` 时省略可重建的诊断正文。网页提供普通 JSON、支持时的 gzip，以及带证明批次的去重 JSON。CLI 的 `--compact` 仅控制排版，`--deduplicate` 使用独立编码，可用于 `--resume-dependence`。导出只在用户要求时操作。
+`reportView: "full"` 一次返回原报告。兼容旧调用时，显式指定 `includeTextDiagnostic` 也会请求完整结构，值为 `false` 时省略可重建的诊断正文。网页提供普通 JSON、支持时的 gzip，以及带证明批次的去重 JSON。CLI 的 `--compact` 仅控制排版，`--deduplicate` 使用独立编码，可用于 `--resume-dependence`。一次性完整输出（MCP `reportView: "full"` 与 CLI 不带 `--summary` 的输出）不另存报告文件，也不挤占会话内存名额；导出只在用户要求时操作。
 
 ## 去重与复验
 
@@ -41,6 +41,4 @@ MCP 通过同一次会话读取。下面是一组参数示意，报告 ID 和项
 
 ## 本机文件和会话
 
-用 \`sizhi config set save-reports on\` 明确允许保存单份 CLI 自证及 MCP 分级报告，关闭用 \`off\`。报告可能含原话。重启现有会话后读取新设置。关闭不删除历史文件。使用 \`sizhi config set report-limit 4\` 设置会话内最近使用的份数。不同 MCP 会话不能互查编号。完整直出不进入会话队列。
-
-\`sizhi selfcheck case.json --summary\` 输出摘要。未开启保存时命令退出即无法按 ID 回查。已保存时用 \`sizhi report list\` 和 \`sizhi report show <id> --status proved\`，支持 --start、--limit、--category、--item、--full。已有报告可用 \`sizhi report show --file report.json\`。删除单份用 \`sizhi report delete <id> --yes\`，全部清理先用 \`sizhi report clean --dry-run\` 预览，确认后将 --dry-run 换为 --yes。只清理专用目录。正式快照需另行授权。
+用 `sizhi config set save-reports on` 明确允许保存分级摘要对应的报告，关闭用 `off`。报告可能含原话。已有会话需重开以读取新设置；普通 `selfcheck` 在 `--summary` 时按该开关决定是否写入专用目录并输出 `storage: "file"`（带可回查 `reportId`）或 `storage: "none"`（不含 `reportId` 与 `nextCall`），MCP 在返回分级摘要时同样按开关落盘并仅留会话内句柄。关闭 `save-reports` 不删除历史文件，但 `report list` 不再列出可回查编号、`report show <id>` 拒绝按编号读取；仍可用 `sizhi report show --file report.json` 查看自有导出文件（输出不附带会话内可回查的 `reportId`），并用 `sizhi report clean --dry-run` 预览、确认后加 `--yes` 清理受管目录中的历史报告。`sizhi config set report-limit 4` 设置会话内最近使用的份数（正整数）。删除单份用 `sizhi report delete <id> --yes`。清理只作用于专用目录中的报告文件，不触碰用户自有导出文件与正式快照。正式快照需另行授权。

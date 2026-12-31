@@ -217,8 +217,8 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
       : parseBundle(opts.stdinText ?? await readStdin(opts.stdinStream || process.stdin));
     const report = await selfCheckUseCase(getDeps, request);
     const save = readPreferences().saveReports === true;
-    const summary = flags.summary || save ? reportReader(report).summary : undefined;
-    if (save && summary) reportFiles().put(summary.reportId, report);
+    const summary = flags.summary ? reportReader(report).summary : undefined;
+    if (flags.summary && save && summary) reportFiles().put(summary.reportId, report);
     if (flags.summary && summary) {
       const response = save ? { ...summary, storage: 'file' } : {
         ...summary, storage: 'none', reportId: undefined, nextCall: null, note: '未保存，退出后无法凭编号回查。请保留关键前提。',

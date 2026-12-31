@@ -27,13 +27,13 @@ export function runReportCli(args: string[]) {
       status: v.status, category: v.category, itemId: v.item,
       start: v.start === undefined ? undefined : Number(v.start), limit: v.limit === undefined ? undefined : Number(v.limit) });
     const out = r.read(query);
-    if (v.file && query.view !== 'full') {
+    if (v.file) {
       return print(JSON.parse(JSON.stringify(out, (key, value) => key === 'reportId' || key === 'continuation' ? undefined : value)));
     }
     return print(out);
   }
   if (Object.keys(v).some(key => !['dry-run', 'yes'].includes(key))) throw new Error(usage);
-  if (action === 'list' && !id) return print(store.list());
+  if (action === 'list' && !id) return print(readPreferences().saveReports !== true ? [] : store.list());
   if ((action === 'clean' && !id) || (action === 'delete' && id)) {
     const selected = id ? [id] : store.list().map(row => row.id);
     if (v['dry-run']) return print({ wouldDelete: selected });
