@@ -56,8 +56,6 @@ export interface SqliteFts5RuntimeHandle {
   readonly resources: ResourceSource;
 }
 
-const runtimeCache = new Map<string, Promise<SqliteFts5RuntimeHandle>>();
-
 export function parseSqlitePackIndex(raw: unknown): SqlitePackIndex {
   if (!raw || typeof raw !== 'object') throw new Error('SQLite 检索索引清单 pack-index.json 格式非法');
   const idx = raw as Partial<SqlitePackIndex>;
@@ -151,22 +149,24 @@ export function createSqliteFts5Runtime(opts: SqliteFts5RuntimeOptions): SqliteF
       }
       const dbBytes = await gunzip(gzBytes);
       const db = new sqlite3.oo1.DB(':memory:', 'c');
-      const ptr = sqlite3.capi.sqlite3_malloc(dbBytes.byteLength);
-      if (!ptr) {
+      try {
+        const ptr = sqlite3.capi.sqlite3_malloc(dbBytes.byteLength);
+        if (!ptr) {
+          throw new Error('SQLite WASM 内存分配失败');
+        }
+        sqlite3.wasm.heap8u().set(dbBytes, ptr);
+        const rc = sqlite3.capi.sqlite3_deserialize(db.pointer, 'main', ptr, dbBytes.byteLength, dbBytes.byteLength, 1 | 4);
+        if (rc !== 0) {
+          throw new Error(`SQLite 索引库反序列化失败（sqlite3_deserialize rc=${rc}）`);
+        }
+        const checkRows: FtsRow[] = [];
+        db.exec({ sql: 'SELECT v FROM pack_info WHERE k = ?', bind: ['upstreamCommit'], resultRows: checkRows, rowMode: 'object' });
+        if (checkRows.length === 0 || String(checkRows[0].v ?? '') !== idx.upstreamCommit) {
+          throw new Error('SQLite 索引库内部 upstreamCommit 与 pack-index.json 不一致（fail-closed），拒绝使用');
+        }
+      } catch (error) {
         db.close();
-        throw new Error('SQLite WASM 内存分配失败');
-      }
-      sqlite3.wasm.heap8u().set(dbBytes, ptr);
-      const rc = sqlite3.capi.sqlite3_deserialize(db.pointer, 'main', ptr, dbBytes.byteLength, dbBytes.byteLength, 1 | 4);
-      if (rc !== 0) {
-        db.close();
-        throw new Error(`SQLite 索引库反序列化失败（sqlite3_deserialize rc=${rc}）`);
-      }
-      const checkRows: FtsRow[] = [];
-      db.exec({ sql: 'SELECT v FROM pack_info WHERE k = ?', bind: ['upstreamCommit'], resultRows: checkRows, rowMode: 'object' });
-      if (checkRows.length === 0 || String(checkRows[0].v ?? '') !== idx.upstreamCommit) {
-        db.close();
-        throw new Error('SQLite 索引库内部 upstreamCommit 与 pack-index.json 不一致（fail-closed），拒绝使用');
+        throw error;
       }
       openDbs.push(db);
       return db;
@@ -199,13 +199,20 @@ export function createSqliteFts5Runtime(opts: SqliteFts5RuntimeOptions): SqliteF
     engine,
     resources,
     async warmup() {
-      await loadModule((await loadIndex()).sqliteWasm.file);
-      await Promise.all([getDb('articles'), getDb('models')]);
-      await engine.search({ query: 'law', scope: 'all', limit: 1 });
+      // An explicit install verifies both databases. Searches only call their own executor.
+      const idx = await loadIndex();
+      for (const kind of ['articles', 'models'] as const) {
+        const exec = kind === 'articles' ? articlesExecutor : modelsExecutor;
+        const [row] = await exec("SELECT (SELECT v FROM pack_info WHERE k='schemaVersion') AS schemaVersion, COUNT(*) AS n FROM meta", []);
+        if (Number(row?.schemaVersion) !== FTS5_DDL_VERSION || Number(row?.n) !== idx[kind].count) {
+          throw new Error('SQLite 索引记录数或 schema 不一致。');
+        }
+      }
       return engine;
     },
     async close() {
       closed = true;
+      await Promise.allSettled(dbPromises.values());
       for (const db of openDbs.splice(0)) {
         try { db.close(); } catch { /* ignore close error */ }
       }
@@ -215,14 +222,4 @@ export function createSqliteFts5Runtime(opts: SqliteFts5RuntimeOptions): SqliteF
     },
   };
   return handle;
-}
-
-export function getSharedSqliteFts5Runtime(opts: SqliteFts5RuntimeOptions): Promise<SqliteFts5RuntimeHandle> {
-  const key = opts.dataBase ?? 'model-data';
-  const cacheKey = `${opts.resources.name}::${key}::${opts.expectedUpstreamCommit || ''}`;
-  const hit = runtimeCache.get(cacheKey);
-  if (hit) return hit;
-  const handle = createSqliteFts5Runtime(opts);
-  runtimeCache.set(cacheKey, Promise.resolve(handle));
-  return Promise.resolve(handle);
 }

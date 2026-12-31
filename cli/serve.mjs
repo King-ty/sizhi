@@ -132,9 +132,13 @@ export async function startSizhiServe(opts = {}) {
       || base === 'verification-vectors.json' || base.startsWith('precompute-');
   };
 
-  const getSearchGraphRt = sharedLoad(async () => createSearchGraphRuntime({
-    root, resources: await getResourceSource(), bridgeOpts, installDir: opts.installDir,
-  }));
+  let searchHost;
+  const getSearchGraphRt = sharedLoad(async () => {
+    searchHost = createSearchGraphRuntime({
+      root, resources: await getResourceSource(), bridgeOpts, installDir: opts.installDir, searchIdleMs: opts.searchIdleMs,
+    });
+    return searchHost;
+  });
 
   const token = opts.token || process.env.SIZHI_SERVE_TOKEN || crypto.randomBytes(24).toString('hex');
   const runtime = createNodeRuntime('wasm', root, bridgeOpts);
@@ -343,6 +347,7 @@ export async function startSizhiServe(opts = {}) {
         try { server.closeAllConnections(); } catch { /* older node */ }
         setTimeout(resolve, 1500).unref();
       });
+      await searchHost?.releaseSearch();
       if (sessionFile) {
         try { fs.rmSync(sessionFile, { force: true }); } catch { /* ignore */ }
       }

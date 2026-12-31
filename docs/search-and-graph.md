@@ -20,6 +20,12 @@
   - `SearchRequest`：`{ query, scope?: 'all'|'models'|'articles', lawTitle?, exactLawTitle?, includeGuidance?, limit? (1..200，默认20), offset? (默认0) }`（`exactLawTitle`/`includeGuidance` 只在宿主组装层处理，纯引擎 `search()` 仅消费 `exactLawTitle` 做过滤，返回原始 `SearchResponse`）；
   - `SearchResponse`：`{ engine, query, scope, articleHits: ArticleHit[], modelHits: ModelHit[], stats, guidance? }`，其中 `ArticleHit` 含 `ref/lawTitle/article/edition?/snippet/score/matchReason`，`ModelHit` 含 `modelId/lawTitle/article/snippet/score/matchReason`；`guidance` 仅在 `includeGuidance !== false` 时由 `applySearchGuidance` 附加（可为空数组），`includeGuidance === false` 时原样返回响应对象、绝不写入 `guidance` 键。
 
+### 检索内存与本地缓存
+
+每个长驻宿主按检索引擎复用已打开的数据。默认最后一次查询完成并连续空闲 15 分钟后，解除对索引、记录和运行时的引用，关闭 SQLite 数据库。使用中的查询不会被计时器打断。已下载文件和浏览器持久缓存保留，下次查询重新载入。SQLite 的完整安装验收单独检查两库，普通检索不做双库预热。
+
+本地服务和 MCP 可用环境变量 `SIZHI_SEARCH_IDLE_MS` 调整毫秒数，`0` 关闭自动释放。静态网页在「检索内存设置」调整。开发者可在独立进程执行 `node --expose-gc --experimental-strip-types scripts/measure-search-memory.mjs scan articles`，替换为 `sqlite-fts5` 以及 `models` 或 `all` 做对照。输出包含资源读取字节、进程 RSS、JS 堆使用量、可达 WASM 线性内存。进程分配器可能保留已释放页面，RSS 变化与对象生命周期分开观察。
+
 ### 按法条查正文与模型
 
 `sizhi search "《行政处罚法》第三十二条" --json`、`行政处罚法第32条` 和 `行政处罚法 第32条` 使用相同的条文定位规则。支持书名号、全称、省略“中华人民共和国”的简称、插条和款号。`location` 列出查过的范围及各自的记录数，可区分仅有正文、仅有候选模型和暂不可算。遇到 `choose-law` 时从候选中核实全称再查。
@@ -32,7 +38,7 @@
   - `articles-text.json.gz` 使用 `sizhi-search-text-pack` v3。每条记录有 `ref`、`lawTitle`、`article`、`edition`、`text` 和 `source`。`source.lawKey` 指向语料登记项，`sha256` 核对原始 UTF-8 文件，`[start,end)` 是原文 UTF-16 偏移。标题或专用文件可确认时 `level=article`，模糊来源和附录按 `document` 标明，不补造条号。
   - 例如 `sizhi search "试用期 竞业限制" --scope articles --law-title 中华人民共和国劳动合同法 --exact-law-title`。先查同一条，同条结果全集为空时才附 `crossArticleHints`。按同法同版分组，最多列 10 组，每个词展示前 20 个条号和条数。线索不计入命中、上位法提示或自证依据。去掉法名限定后，别的法律可能有同条命中。
   - `models-text.json.gz`（实测 gzip 约 2.90MB）：`kind: 'models'`，`records: [{ modelId, lawTitle, article, text }]`（`text` 为法名、条款号、结论说明 `conclusion`、`scopeNote` 与 `externalFacts` 拼接）。
-- **加载与校验**（`adapters/search-text-packs.ts`）：`ResourceSource.readBytes` 读字节 → 对照 `model-data/resource-hashes.json` 对 `.json.gz` 压缩字节做 SHA-256 校验（fail-closed）→ 标准 `DecompressionStream('gzip')` 解压（`lib/search/gzip.ts`，浏览器与 Node ≥18 原生支持）→ 核对 `format`/`version`/两包 `upstreamCommit` 一致 → 预归一化文本后缓存复用（懒加载 Promise 单例，失败自动清缓存允许重试）。若资源源未发布这两个包，抛出带 `code = 'SEARCH_PACK_UNAVAILABLE'` 的错误，网页自动优雅回退基础模型名检索，绝不白屏。
+- 为当前检索范围读取并核对相应分包，随后解压和规范化。`articles` 只读法条库，`models` 只读模型库，`all` 加载两库。并发查询只初始化一次，失败后允许重试。网页缺少旧站未发布的原文包时保留基础模型名检索。
 - **归一化**（`lib/search/normalize.ts`）：去除空白/全角空格/零宽字符，英文转小写；把 `第<中文数字或阿拉伯数字>条` 统一改写为 `第<阿拉伯整数>条`（如「第四十二条」「第一百零五条」与「第42条」「第105条」互配）。
 - **匹配规则**：按空格拆词（最多取前 20 个词），多词之间是 **AND** 关系；每个词若精确子串命中（归一化后的正文或法名任一）才算该条命中。`lawTitle` 参数默认限定法律名称子串；若同时传 `exactLawTitle: true`，则 `lawTitle` 按 `normalizeSearchText` 规范化后**全称精确相等**过滤（解决母法简称「档案法」子串匹配会把「档案法实施条例」一并搜入的问题）；`exactLawTitle: true` 而未给非空 `lawTitle` 时明确报错。`scan` 与 `sqlite-fts5` 两个引擎行为一致（SQLite 在 SQL 粗筛后于内存复核 `exactLawTitle` 全等）。
 - **透明打分公式**（可解释、跨环境无 ICU 漂移）：

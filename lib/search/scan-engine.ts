@@ -1,3 +1,4 @@
+import { sharedLoad } from '../bridge/shared-load.ts';
 import { acceptsSearchEdition, fullStats, pageWindow } from './page.ts';
 import { inMemoryLocator, locateArticle, type LocatorSource } from './locator.ts';
 import { CrossArticleCollector } from './cross-article.ts';
@@ -73,26 +74,32 @@ export class ScanSearchEngine implements SearchEngine {
   readonly kind = 'scan' as const;
   private articleIndex?: LocatorSource<ArticleTextRecord>;
   private modelIndex?: LocatorSource<ModelTextRecord>;
-  private readonly articles: PreparedItem<ArticleTextRecord>[];
-  private readonly models: PreparedItem<ModelTextRecord>[];
+  private readonly loadArticles: () => Promise<PreparedItem<ArticleTextRecord>[]>;
+  private readonly loadModels: () => Promise<PreparedItem<ModelTextRecord>[]>;
 
-  constructor(data: { articles: ArticleTextRecord[]; models: ModelTextRecord[] }) {
-    this.articles = data.articles.map((a) => {
-      const ntext = normalizeSearchText(a.text);
-      return { raw: a, ref: a.ref, lawTitle: a.lawTitle, article: a.article, edition: a.edition, ntext, ntitle: normalizeSearchText(a.lawTitle) };
+  constructor(data: { articles: ArticleTextRecord[] | (() => Promise<ArticleTextRecord[]>);
+    models: ModelTextRecord[] | (() => Promise<ModelTextRecord[]>) }) {
+    this.loadArticles = sharedLoad(async () => {
+      const rows = typeof data.articles === 'function' ? await data.articles() : data.articles;
+      return rows.map(a => ({ raw: a, ref: a.ref, lawTitle: a.lawTitle, article: a.article, edition: a.edition,
+        ntext: normalizeSearchText(a.text), ntitle: normalizeSearchText(a.lawTitle) }));
     });
-    this.models = data.models.map((m) => {
-      const ntext = normalizeSearchText(m.text);
-      return { raw: m, ref: m.modelId, lawTitle: m.lawTitle, article: m.article, ntext, ntitle: normalizeSearchText(m.lawTitle) };
+    this.loadModels = sharedLoad(async () => {
+      const rows = typeof data.models === 'function' ? await data.models() : data.models;
+      return rows.map(m => ({ raw: m, ref: m.modelId, lawTitle: m.lawTitle, article: m.article, edition: m.edition,
+        ntext: normalizeSearchText(m.text), ntitle: normalizeSearchText(m.lawTitle) }));
     });
   }
 
   async search(req: SearchRequest): Promise<SearchResponse> {
     const terms = splitQueryTerms(req.query);
     const scope = toScope(req.scope);
+    const [articles, models] = await Promise.all([
+      scope === 'models' ? [] : this.loadArticles(), scope === 'articles' ? [] : this.loadModels(),
+    ]);
     const direct = await locateArticle(req, scope, this.kind, {
-      articles: () => this.articleIndex ??= inMemoryLocator(this.articles.map(a => a.raw)),
-      models: () => this.modelIndex ??= inMemoryLocator(this.models.map(m => m.raw)),
+      articles: () => this.articleIndex ??= inMemoryLocator(articles.map(a => a.raw)),
+      models: () => this.modelIndex ??= inMemoryLocator(models.map(m => m.raw)),
     });
     if (direct) return direct;
     const { limit, offset } = pageWindow(req);
@@ -109,7 +116,7 @@ export class ScanSearchEngine implements SearchEngine {
     let scannedRecords = 0;
 
     if (scope !== 'models') {
-      for (const item of this.articles) {
+      for (const item of articles) {
         scannedRecords += 1;
         if (!lawMatches(item.ntitle) || !acceptsSearchEdition(req, item.raw)) continue;
         if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
@@ -128,13 +135,13 @@ export class ScanSearchEngine implements SearchEngine {
 
     const cross = new CrossArticleCollector(terms);
     if (scope !== 'models' && terms.length > 1 && !articleHits.some(h => h.article)) {
-      for (const item of this.articles) {
+      for (const item of articles) {
         if (lawMatches(item.ntitle) && acceptsSearchEdition(req, item.raw)) cross.add(item.raw, item.ntext, item.ntitle);
       }
     }
     const hints = cross.finish();
     if (scope !== 'articles') {
-      for (const item of this.models) {
+      for (const item of models) {
         scannedRecords += 1;
         if (!lawMatches(item.ntitle) || !acceptsSearchEdition(req, item.raw)) continue;
         if (!terms.every((t) => item.ntext.includes(t) || item.ntitle.includes(t))) continue;
