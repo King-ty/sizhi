@@ -1,7 +1,7 @@
 import { positionalArgs, type ModelArguments } from '../bridge/model-arguments.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import { UnknownModelError } from '../bridge/index-model-bridge.ts';
-import { validateParamValues } from '../bridge/schema-validate.ts';
+import { FormulaInputError, inspectArgument } from '../bridge/schema-validate.ts';
 import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
@@ -147,6 +147,7 @@ export async function runSelfCheck(
   const runs = verificationRuns(deps, checks);
 
   // ① 原版模型真值核对：所有论据用真实 Lean 模型重算，logic 代入也只使用真算输出。
+  const blocked = new Set<string>();
   const actualResults: Record<string, JsonValue> = Object.create(null);
   for (const [i, submitted] of input.claims.entries()) {
     const spec = specs.get(submitted.modelId) ?? await checkedStep('spec', 'spec-packs', checks, async () => {
@@ -163,24 +164,38 @@ export async function runSelfCheck(
     const c = { ...submitted, args };
     req.claims.push(c);
     specs.set(c.modelId, spec);
-    const argErrors = validateParamValues(spec.params, c.args);
-    const bad = argErrors.findIndex((err, index) => err &&
-      !(spec.params[index].kind === 'tri' && typeof c.args[index] === 'boolean'));
-    if (bad !== -1) {
-      const reason = argErrors[bad]!;
-      throw new SelfCheckFailure('input', `claims[${i}].args`, checks, new Error(reason));
-    }
     const label = `论据 ${c.id}（${spec.lawTitle || ''}第${spec.article || '?'}条 ${c.modelId.split('.').pop() || c.modelId}）`;
-    const result = await runs.model(c.modelId, c.args, `claims[${i}].model`, 'model');
 
     const expectedBox: Record<string, JsonValue> = {};
     if (c.expectedResult !== undefined) expectedBox.expectedResult = c.expectedResult;
     if (c.expectedConclusion !== undefined) expectedBox.expectedConclusion = c.expectedConclusion;
 
-    actualResults[c.id] = result;
 
     const { lawTitle, article, edition, editionLink, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 } = spec;
     const modelSource = { lawTitle, article, edition, editionLink, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 };
+    const argPath = `claims[${i}].args`;
+    let result: JsonValue;
+    try {
+      for (const [index, p] of spec.params.entries()) {
+        if (p.kind === 'tri' && typeof args[index] === 'boolean') continue;
+        const issue = inspectArgument(p, args[index], `${argPath}[${index}]`);
+        if (issue instanceof FormulaInputError) throw issue;
+        if (issue) throw new SelfCheckFailure('input', argPath, checks, new Error(issue));
+      }
+      result = await runs.model(c.modelId, c.args, `claims[${i}].model`, 'model');
+    } catch (error) {
+      const cause = error instanceof SelfCheckFailure ? error.cause : error;
+      if (!(cause instanceof FormulaInputError)) throw error;
+      blocked.add(c.id);
+      const reason = cause.message.replace(/^公式 \$/, argPath);
+      checks.push({
+        code: 'model-truth', title: '论据模型真值核对', modelSource, target: label, ok: false,
+        actual: { error: reason }, expected: expectedBox, reason,
+        help: '请按模型签名修正函数参数。该项未产生模型结论，引用它的计算将等待修正。',
+      });
+      continue;
+    }
+    actualResults[c.id] = result;
     const hasExpect = c.expectedResult !== undefined || c.expectedConclusion !== undefined;
     const problems: string[] = [];
     if (c.expectedResult !== undefined && canonicalKey(result) !== canonicalKey(c.expectedResult)) {
@@ -243,7 +258,7 @@ export async function runSelfCheck(
 
   // ② 连接公式由 Lean 编译代码求值，与 C 一致且不得为 undetermined。
   let computedConclusion: TriResult | null = null;
-  const plan = prepareLogic(req.logic, actualResults);
+  const plan = prepareLogic(req.logic, actualResults, blocked);
   const logicError = plan.ok ? '' : plan.reason;
   if (plan.ok) {
     computedConclusion = await runs.logic(req.logic, actualResults, 'logic');

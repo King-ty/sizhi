@@ -7,12 +7,13 @@ function err(path: string, msg: string): string {
   return `${path}: ${msg}`;
 }
 
-export function validateDslFormulaJson(v: unknown, numArgs: number, bound: string[] = [], path = '公式'): string | null {
+export function validateDslFormulaJson(v: unknown, numArgs: number, bound: string[] = [], path = '公式', depth = 0, budget = { left: 4096 }): string | null {
+  if (depth >= 96 || --budget.left < 0) return err(path, '公式超出 96 层或 4096 个节点的预算');
   if (!v || typeof v !== 'object' || Array.isArray(v)) return err(path, '公式节点须为含 op 字符串的 JSON 对象');
   const node = v as Record<string, unknown>;
   if (typeof node.op !== 'string') return err(path, '公式节点缺少字符串 op');
   if (!DSL_OPS.has(node.op)) return err(path, `未知公式算子: ${node.op}`);
-  const needExpr = (key: string) => validateDslFormulaJson(node[key], numArgs, bound, `${path}.${key}`);
+  const needExpr = (key: string) => validateDslFormulaJson(node[key], numArgs, bound, `${path}.${key}`, depth + 1, budget);
   switch (node.op) {
     case 'lit':
       return 'value' in node ? null : err(path, 'lit 缺少 value');
@@ -23,8 +24,8 @@ export function validateDslFormulaJson(v: unknown, numArgs: number, bound: strin
       return (typeof node.name === 'string' && bound.includes(node.name)) ? null : err(path, `未绑定变量: ${String(node.name)}`);
     case 'let': {
       if (typeof node.name !== 'string' || !node.name) return err(path, 'let 缺少 name');
-      return validateDslFormulaJson(node.value, numArgs, bound, `${path}.value`)
-        || validateDslFormulaJson(node.body, numArgs, [node.name, ...bound], `${path}.body`);
+      return validateDslFormulaJson(node.value, numArgs, bound, `${path}.value`, depth + 1, budget)
+        || validateDslFormulaJson(node.body, numArgs, [node.name, ...bound], `${path}.body`, depth + 1, budget);
     }
     case 'field':
       return typeof node.field !== 'string' ? err(path, 'field 缺少字段名字符串') : needExpr('arg');
@@ -40,7 +41,7 @@ export function validateDslFormulaJson(v: unknown, numArgs: number, bound: strin
     case 'div': {
       if (!Array.isArray(node.args) || node.args.length === 0) return err(path, `${node.op} 需要非空 args 数组`);
       for (let i = 0; i < node.args.length; i += 1) {
-        const e = validateDslFormulaJson(node.args[i], numArgs, bound, `${path}.args[${i}]`);
+        const e = validateDslFormulaJson(node.args[i], numArgs, bound, `${path}.args[${i}]`, depth + 1, budget);
         if (e) return e;
       }
       return null;
@@ -50,8 +51,8 @@ export function validateDslFormulaJson(v: unknown, numArgs: number, bound: strin
     case 'cmp': {
       if (!['==', '!=', '<', '<=', '>', '>='].includes(String(node.cmpOp))) return err(path, 'cmpOp 非法');
       if (!Array.isArray(node.args) || node.args.length !== 2) return err(path, 'cmp 需要 2 个 args');
-      return validateDslFormulaJson(node.args[0], numArgs, bound, `${path}.args[0]`)
-        || validateDslFormulaJson(node.args[1], numArgs, bound, `${path}.args[1]`);
+      return validateDslFormulaJson(node.args[0], numArgs, bound, `${path}.args[0]`, depth + 1, budget)
+        || validateDslFormulaJson(node.args[1], numArgs, bound, `${path}.args[1]`, depth + 1, budget);
     }
     case 'if':
       return needExpr('cond') || needExpr('then') || needExpr('else');
@@ -60,7 +61,68 @@ export function validateDslFormulaJson(v: unknown, numArgs: number, bound: strin
   }
 }
 
+export class FormulaInputError extends Error {}
+
+/** Early, signature-based diagnostics only. Query and self-check still run the Lean compiler. */
+function checkReturnTypes(node: unknown, spec: ParamFieldSpec, path: string): string | null {
+  const env = new Map<string, ParamFieldSpec | undefined>();
+  const fail = (at: string, why: string): never => { throw new FormulaInputError(err(at, why)); };
+  function visit(value: unknown, at: string, expected?: ParamFieldSpec): ParamFieldSpec | undefined {
+    const expr = value as Record<string, unknown>; // grammar checked before this pass
+    const child = (key: string, wanted?: ParamFieldSpec) => visit(expr[key], at + '.' + key, wanted);
+    switch (expr.op) {
+      case 'arg': return spec.args?.[Number(expr.index)];
+      case 'var': return env.get(String(expr.name));
+      case 'let': {
+        const name = String(expr.name);
+        const old = env.get(name);
+        env.set(name, child('value'));
+        const result = child('body', expected);
+        env.set(name, old);
+        return result;
+      }
+      case 'lit': {
+        if (!expected) return;
+        const literal = expr.value;
+        if (expected.kind === 'tri' && typeof literal === 'boolean') return expected;
+        if (expected.typeLabel === 'Prop' && (literal === 'established' || literal === 'negated')) return expected;
+        const issue = validateValueAgainstParam(expected, literal, at + '.value');
+        if (issue) fail(at + '.value', `期望 ${expected.typeLabel}，实际为 ${JSON.stringify(literal)?.slice(0, 120)}。${issue}`);
+        return expected;
+      }
+      case 'field': {
+        const parent = child('arg');
+        if (parent?.kind !== 'struct') return;
+        const field = parent.fields?.find(f => f.name === expr.field);
+        if (!field) fail(at + '.field', `不存在字段 ${String(expr.field)}，可用字段 ${parent.fields?.map(f => f.name).join('、')}`);
+        return field;
+      }
+      case 'if':
+        child('cond');
+        child('then', expected);
+        child('else', expected);
+        return;
+      case 'implies':
+        child('a');
+        child('b');
+        return;
+      case 'not': case 'toBool': case 'toTri':
+        child('arg');
+        return;
+      default:
+        if (Array.isArray(expr.args)) expr.args.forEach((arg, i) => visit(arg, at + '.args[' + i + ']'));
+    }
+  }
+  try { visit(node, path, spec.ret); return null; }
+  catch (e) { if (e instanceof FormulaInputError) return e.message; throw e; }
+}
+
 export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = p.name || '参数'): string | null {
+  const issue = inspectArgument(p, v, path);
+  return issue instanceof FormulaInputError ? issue.message : issue;
+}
+
+export function inspectArgument(p: ParamFieldSpec, v: unknown, path: string): string | FormulaInputError | null {
   switch (p.kind) {
     case 'tri':
       return (v === 'established' || v === 'negated' || v === 'undetermined') ? null : err(path, '应为三值之一：成立（established）/ 不成立（negated）/ 未知（undetermined）');
@@ -85,11 +147,11 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
       return typeof v === 'string' ? null : err(path, '应为字符串');
     case 'option':
       if (v === null) return null;
-      return validateValueAgainstParam(p.item || { name: 'item', kind: 'tri', typeLabel: 'FactStatus' }, v, `${path}.item`);
+      return inspectArgument(p.item || { name: 'item', kind: 'tri', typeLabel: 'FactStatus' }, v, `${path}.item`);
     case 'list': {
       if (!Array.isArray(v)) return err(path, '应为数组列表');
       for (let i = 0; i < v.length; i += 1) {
-        const e = validateValueAgainstParam(p.element || { name: 'item', kind: 'tri', typeLabel: 'FactStatus' }, v[i], `${path}[${i}]`);
+        const e = inspectArgument(p.element || { name: 'item', kind: 'tri', typeLabel: 'FactStatus' }, v[i], `${path}[${i}]`);
         if (e) return e;
       }
       return null;
@@ -98,7 +160,7 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
       const items = p.items || [];
       if (!Array.isArray(v) || v.length !== items.length) return err(path, `元组长度应为 ${items.length}`);
       for (let i = 0; i < items.length; i += 1) {
-        const e = validateValueAgainstParam(items[i], v[i], `${path}[${i}]`);
+        const e = inspectArgument(items[i], v[i], `${path}[${i}]`);
         if (e) return e;
       }
       return null;
@@ -110,7 +172,7 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
       if (unknown) return err(path, unknown);
       for (const f of p.fields || []) {
         if (!Object.hasOwn(obj, f.name)) return err(path, `缺少字段 ${f.name}`);
-        const e = validateValueAgainstParam(f, obj[f.name], `${path}.${f.name}`);
+        const e = inspectArgument(f, obj[f.name], `${path}.${f.name}`);
         if (e) return e;
       }
       return null;
@@ -135,7 +197,7 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
       if (unknownKey) return err(path, unknownKey);
       for (const f of cs.fields || []) {
         if (!Object.hasOwn(fv, f.name)) return err(path, `分支 ${cs.tag} 缺少字段 ${f.name}`);
-        const e = validateValueAgainstParam(f, fv[f.name], `${path}.${f.name}`);
+        const e = inspectArgument(f, fv[f.name], `${path}.${f.name}`);
         if (e) return e;
       }
       return null;
@@ -145,8 +207,8 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
       const o = v as { tag?: unknown; value?: unknown };
       const unknown = extraField(o, ['tag', 'value']);
       if (unknown) return err(path, unknown);
-      if (o.tag === 'inl') return validateValueAgainstParam(p.left || { name: 'value', kind: 'tri', typeLabel: 'FactStatus' }, o.value, `${path}.value`);
-      if (o.tag === 'inr') return validateValueAgainstParam(p.right || { name: 'value', kind: 'tri', typeLabel: 'FactStatus' }, o.value, `${path}.value`);
+      if (o.tag === 'inl') return inspectArgument(p.left || { name: 'value', kind: 'tri', typeLabel: 'FactStatus' }, o.value, `${path}.value`);
+      if (o.tag === 'inr') return inspectArgument(p.right || { name: 'value', kind: 'tri', typeLabel: 'FactStatus' }, o.value, `${path}.value`);
       return err(path, 'sum tag 应为 inl 或 inr');
     }
     case 'fun-table': {
@@ -156,13 +218,15 @@ export function validateValueAgainstParam(p: ParamFieldSpec, v: unknown, path = 
       if (unknown) return err(path, unknown);
       for (const k of p.domainKeys || []) {
         if (!Object.hasOwn(o, k)) return err(path, `真值表缺少定义域键 ${k}`);
-        const e = validateValueAgainstParam(p.ret || { name: 'item', kind: 'tri', typeLabel: 'FactStatus' }, o[k], `${path}[${k}]`);
+        const e = inspectArgument(p.ret || { name: 'item', kind: 'tri', typeLabel: 'FactStatus' }, o[k], `${path}[${k}]`);
         if (e) return e;
       }
       return null;
     }
-    case 'fn-expr':
-      return validateDslFormulaJson(v, (p.args || []).length, [], path);
+    case 'fn-expr': {
+      const issue = validateDslFormulaJson(v, (p.args || []).length, [], path) || checkReturnTypes(v, p, path);
+      return issue ? new FormulaInputError(issue) : null;
+    }
     case 'other':
       return null;
     default:

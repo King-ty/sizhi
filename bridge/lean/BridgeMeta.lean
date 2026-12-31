@@ -412,19 +412,74 @@ private partial def buildFlatJsonVal (t : TDesc) (valStr : String) (paramVars : 
       "match (" ++ valStr ++ ") with " ++ String.intercalate " " (buildCases cases paramVars [])
     | _ => "(" ++ genSerFnRef t table ++ " (" ++ valStr ++ "))"
 
-private partial def defaultLeanValFor (t : TDesc) : String :=
-  match t with
-  | .tri => "CnLaw.Organization.FactStatus.undetermined"
-  | .bool => "false"
-  | .nat | .int => "0"
-  | .stringD => "\"\""
-  | .enumD _ _ (c :: _) => c.2
-  | .optD _ => "none"
-  | .listD _ => "[]"
-  | .prodD a b => "(" ++ defaultLeanValFor a ++ ", " ++ defaultLeanValFor b ++ ")"
-  | .structD _ ctor _ fs _ =>
-    "(" ++ escapeNameForSource ctor ++ " " ++ String.intercalate " " (fs.map (fun p => "(" ++ defaultLeanValFor p.2 ++ ")")) ++ ")"
-  | _ => "PUnit.unit"
+-- Accessors are generated from the exact constructor field list. A field missing
+-- from that list cannot become a default value when the model calls the function.
+private partial def dslInputExpr (d ret : TDesc) (table : List (String × TDesc)) (value : String) : String :=
+  let get := "(fun input => " ++ value ++ ")"
+  let direct :=
+    if leanTypeStr d == leanTypeStr ret then "(some " ++ get ++ ")"
+    else match ret with
+      | .optD inner => if leanTypeStr inner == leanTypeStr d then "(some (fun input => some " ++ value ++ "))" else "none"
+      | _ => "none"
+  let source := fun (fields : List String) =>
+    "(.source (fun input => " ++ serFieldExprFor d value table ++ ") [" ++ String.intercalate ", " fields ++ "] " ++ direct ++ ")"
+  match d with
+  | .nat => "(.natural " ++ get ++ ")"
+  | .int => "(.integer " ++ get ++ ")"
+  | .bool => "(.flag " ++ get ++ ")"
+  | .tri => "(.status ⟨" ++ get ++ ", true⟩)"
+  | .structD stName _ _ fs _ =>
+    let children := (fs.filter (fun p => !isProofFieldD p.2)).map fun p =>
+      let v := "(" ++ escapeNameForSource (stName ++ p.1) ++ " " ++ value ++ ")"
+      "(" ++ (Json.str p.1.toString).compress ++ ", " ++ dslInputExpr p.2 ret table v ++ ")"
+    source children
+  | _ => source []
+
+private def dslTargetExpr (ret : TDesc) (table : List (String × TDesc)) : String :=
+  let label := match ret with
+    | .enumD _ ty cases => ty ++ "（" ++ String.intercalate "、" (cases.map Prod.fst) ++ "）"
+    | _ => leanTypeStr ret
+  let parse := match ret with
+    | .propD _ => "RuleSandbox.Bridge.parseDslProp"
+    | _ => genParseFnRef ret table
+  let conversions := match ret with
+    | .nat => ", natural := some id"
+    | .int => ", integer := some id"
+    | .bool => ", flag := some id"
+    | .tri => ", status := some id"
+    | .optD .nat => ", natural := some some"
+    | .optD .int => ", integer := some some"
+    | .optD .bool => ", flag := some some"
+    | .optD .tri => ", status := some some"
+    | .propD _ => ", flag := some (fun b => if b then True else False), proposition := true"
+    | _ => ""
+  "{ label := " ++ (Json.str (flattenOneLine label)).compress ++ ", parse := " ++ parse ++ conversions ++ " }"
+
+private def dslParserDef (idx : Nat) (doms : List TDesc) (ret : TDesc) (table : List (String × TDesc)) : String :=
+  let binders := doms.mapIdx (fun k d => "(x" ++ toString k ++ " : " ++ leanTypeStr d ++ ")")
+  let tupleTy := "(" ++ String.intercalate " × " (doms.map leanTypeStr) ++ ")"
+  let tuple := "(" ++ String.intercalate ", " (doms.mapIdx (fun k _ => "x" ++ toString k)) ++ ")"
+  let inputs := doms.mapIdx fun k d =>
+    let accessor := "input" ++ String.join (List.replicate k ".2") ++ (if k + 1 < doms.length then ".1" else "")
+    dslInputExpr d ret table ("(" ++ accessor ++ ")")
+  String.intercalate "\n" [
+    "private def parseFunExpr_" ++ toString idx ++ " (dslJ : RuleSandbox.BJson.Val) : Except String " ++ leanTypeStr (.funExprD doms ret) ++ " := do",
+    "  let inputs : Array (RuleSandbox.Bridge.DslTerm " ++ tupleTy ++ " " ++ leanTypeStr ret ++ ") := #[" ++ String.intercalate ", " inputs ++ "]",
+    "  let compiled ← RuleSandbox.Bridge.compileDsl dslJ inputs " ++ dslTargetExpr ret table,
+    "  pure (fun " ++ String.intercalate " " binders ++ " => compiled " ++ tuple ++ ")", ""]
+
+private partial def hasDsl : TDesc → Bool
+  | .funExprD .. => true
+  | .optD a | .listD a | .subD a .. | .subDepD a .. => hasDsl a
+  | .prodD a b | .sumD a b => hasDsl a || hasDsl b
+  | .structD _ _ _ fs _ => fs.any (fun p => hasDsl p.2)
+  | .adtD _ _ cs _ => cs.any (fun c => c.2.2.any (fun f => hasDsl f.2))
+  | .funTableD _ _ ret => hasDsl ret
+  | _ => false
+
+private def dslAt (t : TDesc) (piece parse : String) : String :=
+  if hasDsl t then "RuleSandbox.Bridge.withDslPath " ++ (Json.str piece).compress ++ " (" ++ parse ++ ")"
+  else parse
 
 private partial def fieldParseLines (pos : Nat) (fieldKey : String) (containerVar : String) (d : TDesc) (table : List (String × TDesc)) : List String :=
   let vName := "v" ++ toString pos
@@ -443,7 +498,7 @@ private partial def fieldParseLines (pos : Nat) (fieldKey : String) (containerVa
      "  let " ++ vName ++ " ← (" ++ "(" ++ genParseFnRef base table ++ " (j" ++ toString pos ++ ")).bind (fun rawV => ((if h : (" ++ predE ++ ") rawV then .ok (⟨rawV, h⟩ : " ++ fullE ++ ") else .error \"Subtype 谓词约束不满足\") : Except String " ++ fullE ++ ")))" ++ ")"]
   | _ =>
     ["  let j" ++ toString pos ++ " ← RuleSandbox.Bridge.objField " ++ containerVar ++ " \"" ++ fieldKey ++ "\"",
-     "  let " ++ vName ++ " ← " ++ genParseFnRef d table ++ " (j" ++ toString pos ++ ")"]
+     "  let " ++ vName ++ " ← " ++ dslAt d ((if containerVar == "fj" then ".fields." else ".") ++ fieldKey) (genParseFnRef d table ++ " (j" ++ toString pos ++ ")")]
 
 private def genOneTableDef (idx : Nat) (t : TDesc) (table : List (String × TDesc)) : String :=
   match t with
@@ -519,18 +574,7 @@ private def genOneTableDef (idx : Nat) (t : TDesc) (table : List (String × TDes
     let serEntries := domCases.map (fun c => "(\"" ++ c.1 ++ "\", " ++ genSerFnRef ret table ++ " (f " ++ c.2 ++ "))")
     let serDef := "private def serFunTable_" ++ toString idx ++ " (f : " ++ tyStr ++ ") : RuleSandbox.BJson.Val :=\n  RuleSandbox.BJson.Val.obj [" ++ String.intercalate ", " serEntries ++ "]\n"
     parseDef ++ serDef
-  | .funExprD doms ret =>
-    let tyStr := leanTypeStr t
-    let nArgs := doms.length
-    let binders := String.intercalate " " (doms.mapIdx (fun k d => "(x" ++ toString k ++ " : " ++ leanTypeStr d ++ ")"))
-    let fallback := defaultLeanValFor ret
-    let parseRet := genParseFnRef ret table
-    let serArgs := doms.mapIdx (fun k d => "(" ++ genSerFnRef d table ++ " x" ++ toString k ++ ")")
-    let argsArr := "#[" ++ String.intercalate ", " serArgs ++ "]"
-    let bodyExpr := match ret with
-      | .propD _ => "RuleSandbox.Bridge.evalDslPropVal validDsl " ++ argsArr
-      | _ => "RuleSandbox.Bridge.runDslInto (" ++ fallback ++ ") (" ++ parseRet ++ ") validDsl " ++ argsArr
-    "private def parseFunExpr_" ++ toString idx ++ " (dslJ : RuleSandbox.BJson.Val) : Except String " ++ tyStr ++ " :=\n  do\n  let validDsl ← RuleSandbox.Bridge.parseFnExprDsl dslJ " ++ toString nArgs ++ "\n  pure (fun " ++ binders ++ " => " ++ bodyExpr ++ ")\n"
+  | .funExprD doms ret => dslParserDef idx doms ret table
   | _ => ""
 
 private partial def finiteDomainCases (d : TDesc) : Option (List (String × String)) :=
@@ -1782,6 +1826,8 @@ private partial def paramFieldJson (fname : String) (d : TDesc) (ctx : String) :
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (flattenOneLine (leanTypeStr d))), ("kind", Json.str "fun-table"), ("unit", Json.str "none"), ("domainKeys", Json.arr (domCases.toArray.map (fun c => Json.str c.1))), ("ret", paramFieldJson "item" ret ctx)]
   | .funExprD doms ret =>
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str (flattenOneLine (leanTypeStr d))), ("kind", Json.str "fn-expr"), ("unit", Json.str "none"), ("args", Json.arr (doms.toArray.map (fun d => paramFieldJson "arg" d ctx))), ("ret", paramFieldJson "item" ret ctx)]
+  | .propD _ =>
+    Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Prop"), ("kind", Json.str "bool"), ("unit", Json.str "none")]
   | .finDepD _ =>
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "Fin(动态上界)"), ("kind", Json.str "int"), ("unit", Json.str "none")]
   | .subDepD base _ _ => paramFieldJson fname base ctx
@@ -1912,7 +1958,7 @@ private def topParamLetLines (topPlan : List TDesc) (table : List (String × TDe
         ])
       | _ =>
         let jName := "args[" ++ toString jsonIdx ++ "]!"
-        go tl (seq + 1) (jsonIdx + 1) (acc ++ ["    let v" ++ toString seq ++ " ← " ++ genParseFnRef p table ++ " (" ++ jName ++ ")"])
+        go tl (seq + 1) (jsonIdx + 1) (acc ++ ["    let v" ++ toString seq ++ " ← " ++ dslAt p ("[" ++ toString jsonIdx ++ "]") (genParseFnRef p table ++ " (" ++ jName ++ ")")])
   go topPlan 0 0 []
 
 private def generateBatchWrapperSource (nsName : String) (_importMods : List String) (entries : List ModelEntry) : String :=
