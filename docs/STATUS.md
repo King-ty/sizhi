@@ -49,7 +49,7 @@
 - **两种资源包与双资源模式**：
   - 小首包（macOS arm64 实测 tar.gz 约 38.41MB，不含模型 WASM）：首次按需从静态资源站拉取分包，按 `resource-hashes.json` 做 SHA-256 校验后原子写入磁盘缓存，支持 `--offline` 缓存复跑；
   - 全量离线包（macOS arm64 实测 tar.gz 约 130.52MB，内置同级 `resources/` 运行时资源）：断网 `--offline` 可直接自证、引文核验和启动 `serve`，适合内网/离线环境。
-- **`install` / `uninstall` / `serve`**：`install` 自动备份（`.sizhi-bak`）、合并 `mcpServers` 中的 `sizhi` 键并复制 Skill，卸载精准移除并保留用户其它条目；`serve` 强制绑定回环地址（`127.0.0.1`/`localhost`/`::1`），`/api/*` 与 `/mcp` 强制 token 鉴权（401），同时提供静态网页、HTTP JSON API 与 MCP Streamable HTTP 端点。
+- **`install` / `uninstall` / `report` / `serve`**：首次 `install` 默认只安装 CLI + Skill、不读写 MCP 配置；传 `--with-mcp` 或交互选择才合并注册 `mcpServers.sizhi`（`--no-skill` 保留仅注册 MCP 兼容），写配置前生成 `.sizhi-bak-<时间戳>` 备份并维护安装记录 `<配置>.sizhi-install.json`，升级保留已有组件选择、同名冲突默认拒绝覆盖，卸载按受管记录清理并保留用户其它配置；`selfcheck --summary` 输出分级摘要，配合 `config set save-reports on` 可将摘要报告写入本机专用目录并通过 `sizhi report list/show/clean` 跨进程回查与受管清理（完整直出不落盘；关闭保存时不能凭编号回查，详见 [`report-reading.md`](report-reading.md)）；`serve` 强制绑定回环地址（`127.0.0.1`/`localhost`/`::1`），`/api/*` 与 `/mcp` 强制 token 鉴权（401），同时提供静态网页、HTTP JSON API 与 MCP Streamable HTTP 端点。
 - **免装 exe CDN 模式**：`client/index.mjs`（或单文件二进制的 `sizhi remote`）支持在仅有 Node 的沙箱里直接连静态资源站 WASM，提供磁盘缓存模式与零落盘的纯内存模式（`data:` ESM URL 加载校验后的 glue）。公网使用前要求目标 Pages 已部署含 `model-data/models-index.json` 的新版运行时资源，否则客户端 fail-closed 报中文 404 提示。
 
 ## 5. 已执行的自动化验收与平台边界

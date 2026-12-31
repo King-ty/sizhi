@@ -83,9 +83,17 @@
 8. **在线/离线缓存口径**：
    - `small`：在线自证 pass 与离线（`--offline --base-url http://127.0.0.1:1`）缓存复跑 `reportHash` 完全一致；
    - `offline`：全程加 `--offline` 并配不可达 `--base-url http://127.0.0.1:1` 跑自证与 `serve`（证明零联网可用），两次自证 `reportHash` 一致。
-9. **`install` / `uninstall` 隔离闭环**：预置含 `mcpServers.other` 的临时配置 → 非交互环境传 `--yes`（未传 `--yes` 必须先拒绝写入）执行 `install --config <临时配置> --skill-dir <临时目录> --yes` → 生成带时间戳的 `.sizhi-bak-<时间戳>` 与安装记录 `<配置>.sizhi-install.json`、只合并 `sizhi` 键、写 `SKILL.md` 与全部 3 个示例（含 `selfcheck.elimination.example.json`）；二次 `install` 幂等不覆盖首次配置；用写出的 `command`/`args` 拉起 MCP Client 成功 `callTool legal_run_model`；`uninstall --config ... --skill-dir ... --yes` 移除未改动的 `sizhi` 与 `SKILL.md`、保留 `other`；若用户改过 `sizhi` 或 `SKILL.md`，默认保留并在输出中列出（`--force` 才清除），原有配置文件不删除，仅本次新建且清空的文件移除。
+9. **`install` / `uninstall` 隔离闭环（默认 CLI+Skill 与 `--with-mcp` 两条路径）**：全部使用临时 `--config`/`--skill-dir` 与隔离 `HOME`（或 `SIZHI_CONFIG_DIR`），严禁写真实用户目录：
+   - **默认只装 CLI+Skill**：预置含 `mcpServers.other` 的临时配置 → 非交互未传 `--yes` 必须拒绝写入且配置不变；传 `--yes` 执行 `install --config <临时配置> --skill-dir <临时目录> --yes` → 写入 `SKILL.md` 与全部 3 个示例（含 `selfcheck.elimination.example.json`），**不新增、不改动配置文件中的任何 MCP 条目**（全新目标可不创建配置文件）；
+   - **加装与升级保留**：再执行 `install --with-mcp ... --yes` 加装 MCP（此时合并 `mcpServers.sizhi` 并生成时间戳备份 `<配置>.sizhi-bak-<时间戳>` 与安装记录 `<配置>.sizhi-install.json`，只动 `sizhi` 键、保留 `other`）；随后不带 `--with-mcp` 再次 `install --yes` 升级须保留已装 MCP；仅装过 Skill 的回执再次升级不得自动加装 MCP；用写出的 `command`/`args` 拉起 MCP Client 成功 `callTool legal_run_model`；
+   - **冲突与卸载保护**：已有非本工具管理的同名 `mcpServers.sizhi` 时，默认 Skill 安装不读写配置，`--no-skill`/`--with-mcp` 注册遇同名冲突默认拒绝（`--yes` 不覆盖冲突，`--force` 才覆盖且先备份）；`--no-skill` 在无同名冲突时保留「仅注册 MCP、跳过 Skill」兼容；卸载 `uninstall --config ... --skill-dir ... --yes` 移除受管组件、保留 `other` 与非受管配置；若用户改过 `SKILL.md` 或配置条目，默认保留并在输出中列出（`--force` 才清除），原有配置文件不删除。
 10. **SHA-256 篡改拒绝**：本地临时 HTTP 源返回被篡改的 `.wasm` 字节，二进制 `run`/`selfcheck` 必须非零退出且输出含 `SHA-256`（fail-closed）。
 11. **发行包 `serve` 的 Playwright 浏览器测试**：直接用 Playwright 打开打包二进制 `serve` 地址（带 token），断言故事模式打回（`data-testid="story-report-root"` 的 `data-overall="rejected"`）、修正后通过、中文表单改参数结论翻转、上游模型说明原文展示、逻辑搭建页根结论计算，收集并断言 0 页面报错。
+12. **分级报告与本机保存/回查/清理闭环**（在隔离 `SIZHI_CONFIG_DIR` 下执行）：
+   - 未开启保存（默认或 `sizhi config set save-reports off`）时，`selfcheck <包> --summary` 退出码符合自证结果（正例 `0`）、输出 `storage === "none"`、不含 `reportId` 且 `nextCall === null`，专用报告目录不创建；不带 `--summary` 的普通/compact/deduplicate 完整直出也不写报告文件；
+   - `sizhi config set save-reports on` 后，`selfcheck <包> --summary` 输出 `storage === "file"` 与 32 位十六进制 `reportId`，专用目录 `reports-v1` 下生成对应文件；随后新起独立 CLI 进程 `sizhi report show <id>` 跨进程读回同一 `reportHash`、`sizhi report list` 列出该 ID；报告目录与文件权限仅属主可访问（POSIX 下组/其他用户权限位为 0）；
+   - 开启保存时普通非 `--summary` 完整直出不得另落盘孤儿文件；关闭 `save-reports` 后 `report list` 返回空数组、`report show <id>` 拒绝按编号读取（提示用 `--file` 查看自有文件），`report clean --dry-run` 仍列出受管待清理项且零删除；`delete <id>` 不带 `--yes` 拒绝，`clean --yes` 只删受管报告文件、不碰自有导出文件与目录内非报告文件；
+   - 设置校验：`sizhi config set report-limit <正整数>` 生效，`0`/负数/非整数拒绝，`report-limit` 控制会话内 LRU 保留数量；MCP `reportView: "full"` 不挤占会话摘要名额，不同 MCP 会话不能互查编号。
 
 ## 5. 虚拟机与桌面 CUA 实测要点（踩坑记录）
 
