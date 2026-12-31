@@ -1,3 +1,4 @@
+import { argumentFields, pathSuffix, type ArgumentPath } from '../bridge/argument-tree.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
 import { parseTriValue } from './claim-value.ts';
@@ -5,6 +6,8 @@ import type { FactPosition, JointElimination, KeyFactItem, SelfCheckKeyFacts, Se
 import type { TriResult, VerificationRuns } from './verification-runs.ts';
 
 const DEFAULT_JOINT_BUDGET = 128;
+// A single list can add thousands of independently editable elements.
+const MAX_FACT_GROUPS = 256;
 type Input = {
   req: SelfCheckRequest;
   specs: ReadonlyMap<string, ModelSpec>;
@@ -15,8 +18,35 @@ type Input = {
   orGroups: string[][];
   jointBudget?: number;
 };
-type Position = FactPosition & { unknownValue: JsonValue; evidence: VerifiedEvidence[] };
+type Position = FactPosition & { value: JsonValue; unknownValue: JsonValue; evidence: VerifiedEvidence[] };
 type Group = { id: string; positions: Position[] };
+
+function branchTags(value: JsonValue, path: ArgumentPath): (string | null)[] {
+  const tags: (string | null)[] = [];
+  for (const step of path) {
+    if (Array.isArray(value) && typeof step === 'number') value = value[step];
+    else if (value && typeof value === 'object' && !Array.isArray(value)) {
+      tags.push(typeof value.tag === 'string' ? value.tag : null);
+      value = value[step];
+    }
+  }
+  return tags;
+}
+
+function withUnknown(value: JsonValue, path: ArgumentPath, unknownValue: JsonValue, depth = 0): JsonValue {
+  if (depth === path.length) return unknownValue;
+  if (value === null) return null; // A containing option was already omitted.
+  const key = path[depth];
+  if (Array.isArray(value) && typeof key === 'number') {
+    const copy = value.slice();
+    copy[key] = withUnknown(value[key], path, unknownValue, depth + 1);
+    return copy;
+  }
+  if (typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, key)) {
+    return { ...value, [key]: withUnknown(value[key], path, unknownValue, depth + 1) };
+  }
+  throw new Error('消元路径不属于该参数 ' + pathSuffix(path));
+}
 
 function identifyFacts({ req, specs, verified }: Input) {
   const byIdentity = new Map<string, Group>();
@@ -25,30 +55,43 @@ function identifyFacts({ req, specs, verified }: Input) {
     const spec = specs.get(claim.modelId)!;
     for (const [argIndex, value] of claim.args.entries()) {
       const p = spec.params[argIndex];
-      const tri = p.kind === 'tri';
-      const ref = { claimId: claim.id, argIndex };
-      if (value === null || (tri && value === 'undetermined')) {
-        excluded.push({ ...ref, reason: 'already-unknown' });
-        continue;
-      }
-      if (!tri && p.kind !== 'option-int' && p.kind !== 'option') {
-        excluded.push({ ...ref, reason: 'unsupported' });
-        continue;
-      }
       const evidence = verified.get(claim.id)![argIndex];
-      // Require identical verified positions, value and parameter semantics. A shared material,
-      // number, or similarly spelled name alone is never sufficient.
       const anchors = [...new Set(evidence.map(e => JSON.stringify([e.materialId, e.start, e.end])))].sort();
       const semantic = p.originalName && p.originalType && spec.externalFacts
         ? [spec.lawId, spec.edition, spec.article, spec.paragraph, spec.externalFacts, p.originalName, p.originalType, p.kind, p.unit]
         : [claim.modelId, argIndex];
-      const key = JSON.stringify([anchors.length ? anchors : [ref], semantic, canonicalKey(tri ? parseTriValue(value) : value)]);
-      const group = byIdentity.get(key) ?? { id: `f${byIdentity.size + 1}`, positions: [] };
-      group.positions.push({ ...ref, evidence, unknownValue: tri ? 'undetermined' : null });
-      byIdentity.set(key, group);
+      for (const field of argumentFields(p, value)) {
+        // An optional scalar has one JSON position. The parent option already
+        // represents the only operation of omitting that position.
+        if (field.optionalPayload) continue;
+        const { path, spec: leaf, value: current } = field;
+        const tri = leaf.kind === 'tri';
+        const ref = { claimId: claim.id, argIndex, ...(path.length ? { path } : {}) };
+        if (current === null || ((tri || leaf.item?.kind === 'tri') && current === 'undetermined')) {
+          excluded.push({ ...ref, reason: 'already-unknown' });
+          continue;
+        }
+        if (!tri && leaf.kind !== 'option-int' && leaf.kind !== 'option') {
+          excluded.push({ ...ref, reason: 'unsupported' });
+          continue;
+        }
+        // Do not coalesce different fields (or different active constructors)
+        // merely because their truth values and quoted spans coincide.
+        const key = JSON.stringify([anchors.length ? anchors : [ref], semantic, path, branchTags(value, path),
+          leaf.kind, leaf.unit, canonicalKey(tri ? parseTriValue(current) : current)]);
+        const group = byIdentity.get(key) ?? { id: `f${byIdentity.size + 1}`, positions: [] };
+        group.positions.push({ ...ref, evidence, value: current, unknownValue: tri ? 'undetermined' : null });
+        byIdentity.set(key, group);
+      }
     }
   }
-  return { groups: [...byIdentity.values()], excluded };
+  const all = [...byIdentity.values()];
+  for (const group of all.slice(MAX_FACT_GROUPS)) {
+    for (const { claimId, argIndex, path } of group.positions) {
+      excluded.push({ claimId, argIndex, ...(path ? { path } : {}), reason: 'budget' });
+    }
+  }
+  return { groups: all.slice(0, MAX_FACT_GROUPS), excluded, truncated: all.length > MAX_FACT_GROUPS };
 }
 
 // Enumerate without materializing the powerset. Even a large request generates only budgeted rows.
@@ -120,7 +163,7 @@ function recommendations(ids: string[], attempts: JointElimination['attempts'], 
 
 export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
   const { req, specs, runs, actualResults, computedConclusion, orGroups } = input;
-  const { groups, excluded } = identifyFacts(input);
+  const { groups, excluded, truncated } = identifyFacts(input);
   const jointBudget = Number.isSafeInteger(input.jointBudget)
     ? Math.max(0, Math.min(DEFAULT_JOINT_BUDGET, input.jointBudget!)) : DEFAULT_JOINT_BUDGET;
   const attempts: JointElimination['attempts'] = [];
@@ -129,7 +172,7 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     const changes = new Map<string, JsonValue[]>();
     for (const i of indices) for (const p of groups[i].positions) {
       const args = changes.get(p.claimId) ?? [...claims.get(p.claimId)!.args];
-      args[p.argIndex] = p.unknownValue;
+      args[p.argIndex] = withUnknown(args[p.argIndex], p.path ?? [], p.unknownValue);
       changes.set(p.claimId, args);
     }
     const next = { ...actualResults };
@@ -146,14 +189,15 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
   for (const [i, group] of groups.entries()) {
     const row = await run([i]);
     if (row.unchanged) singles.push(i);
-    for (const { claimId, argIndex, evidence, unknownValue } of group.positions) {
+    for (const { claimId, argIndex, path, value, evidence, unknownValue } of group.positions) {
       const claim = claims.get(claimId)!;
       const spec = specs.get(claim.modelId)!;
       const p = spec.params[argIndex], ev = evidence[0];
       (row.unchanged ? irrelevant : critical).push({
         factId: group.id, claimId, argIndex, modelId: claim.modelId, lawTitle: spec.lawTitle, article: spec.article,
-        paramName: p.name, originalName: p.originalName, originalType: p.originalType,
-        value: claim.args[argIndex], unknownValue, evidence, excerpt: ev?.excerpt ?? '', materialId: ev?.materialId,
+        paramName: p.name + pathSuffix(path), originalName: p.originalName, originalType: p.originalType,
+        ...(path ? { path } : {}),
+        value, unknownValue, evidence, excerpt: ev?.excerpt ?? '', materialId: ev?.materialId,
         variantConclusion: row.conclusion, label: row.unchanged ? '单独缺失不影响结论' : '关键前提',
         reason: (group.positions.length > 1 ? '已同时替换同一事实的各处引用。' : '') + (row.unchanged
           ? '其余输入不变时，单独缺少这一项不影响结论。'
@@ -162,7 +206,7 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     }
   }
   const seen = new Set<string>();
-  const totalSets = groups.length <= 53 ? 2 ** groups.length - 1 : null;
+  const totalSets = !truncated && groups.length <= 53 ? 2 ** groups.length - 1 : null;
   for (const combination of candidates(groups, orGroups, singles)) {
     if (seen.size >= jointBudget || attempts.length === totalSets) break;
     const indices = [...combination].sort((a, b) => a - b);
@@ -173,7 +217,7 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
   }
   const untestedSets = totalSets === null ? null : totalSets - attempts.length;
   const joint: JointElimination = {
-    groups: groups.map(({ id, positions }) => ({ id, refs: positions.map(({ claimId, argIndex }) => ({ claimId, argIndex })) })),
+    groups: groups.map(({ id, positions }) => ({ id, refs: positions.map(({ claimId, argIndex, path }) => ({ claimId, argIndex, ...(path ? { path } : {}) })) })),
     excluded, attempts, jointBudget, totalSets, untestedSets,
     stop: !groups.length ? 'no-eligible' : untestedSets === 0 ? 'complete' : 'budget',
     ...recommendations(groups.map(g => g.id), attempts, new Set(singles.map(i => groups[i].id))),

@@ -1,3 +1,4 @@
+import type { ArgumentPath } from '../bridge/argument-tree.ts';
 import type { NumberMatch } from '../verify/numbers.ts';
 import type { JsonValue, ModelBridge, ModelSource } from '../bridge/types.ts';
 import type { LogicEvalFn } from '../bridge/logic-eval.ts';
@@ -47,6 +48,7 @@ export interface KeyFactItem {
   article?: string;
   argIndex: number;
   paramName: string;
+  path?: ArgumentPath;
   originalName?: string;
   originalType?: string;
   value: JsonValue;
@@ -60,10 +62,10 @@ export interface KeyFactItem {
   materialId?: string;
 }
 
-export interface FactPosition { claimId: string; argIndex: number }
+export interface FactPosition { claimId: string; argIndex: number; path?: ArgumentPath }
 export interface JointElimination {
   groups: { id: string; refs: FactPosition[] }[];
-  excluded: (FactPosition & { reason: 'already-unknown' | 'unsupported' })[];
+  excluded: (FactPosition & { reason: 'already-unknown' | 'unsupported' | 'budget' })[];
   attempts: { unknown: string[]; conclusion: string; unchanged: boolean }[];
   alternatives: { retain: string[]; omit: string[] }[];
   requireOneOf: string[][];
