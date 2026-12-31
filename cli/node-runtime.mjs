@@ -305,6 +305,7 @@ export function getNodeLogicEval(engine = 'wasm', root = REPO_ROOT, opts = {}) {
 }
 
 export const PARAM_FORMAT_HINT = [
+  '所有参数的 nameStatus 为 original 时也可将 args 写成以 originalName 为键的对象，不得混用 p0 等位置标签和原名；否则请用位置数组。argIndex 始终按原始位置从 0 起算。',
   'args 数组顺序对应 ModelSpec.params：tri 取 "established"/"negated"/"undetermined"（bool 也可作三值参数）；',
   'option-int / option 未知填 null，int（Nat）取非负整数（若 params 项带 allowedNumbers 则只能取其中整数），bool 取 true/false，string 取字符串；',
   'list 取 JSON 数组，tuple 取固定长度数组，struct 取按字段名组织的 JSON 对象；',

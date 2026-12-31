@@ -1790,10 +1790,43 @@ private partial def paramFieldJson (fname : String) (d : TDesc) (ctx : String) :
   | _ =>
     Lean.Json.mkObj [("name", Json.str fname), ("typeLabel", Json.str "other"), ("kind", Json.str "other"), ("unit", Json.str "none")]
 
-private def paramSpecJson (d : TDesc) (idx : Nat) (ctx : String) : Json :=
+-- Preserve the actual expected-function binders. A packed dependency, a proof, or a
+-- lifted result may change arity. Never shift a later binder into a guessed JSON slot.
+structure SourceBinder where
+  name : String
+  type : String
+  reliable : Bool
+  deriving Inhabited
+
+def sourceBinders (fn : Expr) : MetaM (Array SourceBinder) := do
+  let body ← withTransparency .all (whnf fn)
+  lambdaTelescope body fun xs _ => do
+    let mut args := #[]
+    for x in xs do
+      let localDecl ← getFVarLocalDecl x
+      if localDecl.binderInfo == .default then
+        let n := localDecl.userName
+        let reliable := match n with
+          | .str .anonymous value =>
+            !n.isInternal && !n.hasMacroScopes && !value.isEmpty && !value.startsWith "_"
+          | _ => false
+        args := args.push { name := n.toString, type := ← ppFullOneLine localDecl.type, reliable }
+    return args
+
+def binderFields (binders : Array SourceBinder) (idx : Nat) : List (String × Json) :=
+  match binders[idx]? with
+  | none => [("nameStatus", Json.str "unavailable")]
+  | some b =>
+    let status := if !b.reliable then "anonymous"
+      else if (binders.filter (fun x => x.name == b.name)).size != 1 then "duplicate"
+      else "original"
+    [("nameStatus", Json.str status), ("originalType", Json.str b.type)] ++
+      (if b.reliable then [("originalName", Json.str b.name)] else [])
+
+private def paramSpecJson (d : TDesc) (idx : Nat) (ctx : String) (binders : Array SourceBinder) : Json :=
   let base := paramFieldJson ("p" ++ toString idx) d ctx
   match base with
-  | .obj fields => Lean.Json.mkObj (("index", toJson idx) :: fields.toList)
+  | .obj fields => Lean.Json.mkObj (("index", toJson idx) :: (binderFields binders idx ++ fields.toList))
   | other => other
 
 private partial def resultSpecJson (d : TDesc) : Json :=
@@ -2189,7 +2222,16 @@ unsafe def extractOneModel (n : Name) (ci : ConstantInfo) (mname : String) : Ter
               topPlan := plan
               outDesc := outD
               allParamDescs := jsonDs
-              let pj := jsonDs.mapIdx (fun i d => paramSpecJson d i ctxText)
+              let binders ← try
+                  let expectedFn ← mkAppM ``CnLaw.LegalModel.expected #[mkConst n]
+                  let xs ← sourceBinders expectedFn
+                  if xs.size == plan.length && !plan.any (fun d => match d with
+                      | .packedDepD _ => true
+                      | _ => false) then
+                    pure <| (xs.zip plan.toArray).filterMap (fun (b, d) => if isProofFieldD d then none else some b)
+                  else pure #[]
+                catch _ => pure #[]
+              let pj := jsonDs.mapIdx (fun i d => paramSpecJson d i ctxText binders)
               paramsJson := Json.arr pj.toArray
               resultJson := resultSpecJson outDesc
   | _ => reason := "非标准 LegalModel 类型参数"

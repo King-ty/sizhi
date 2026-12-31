@@ -68,7 +68,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
               {report.keyFacts.critical.length === 0 && <p className="muted small">本次没有「改未知后会改变结论」的可消元参数。</p>}
               {report.keyFacts.critical.map((f, i) => (
                 <div key={`c-${i}`} className="fact-item fact-critical" data-testid="keyfact-critical" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
-                  <strong>关键前提</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}）当前值 <code>{JSON.stringify(f.value)}</code>，改未知后结论变为 <code>{String(f.variantConclusion)}</code>
+                  <strong>关键前提</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}{f.originalName && ` / ${f.originalName}`}）当前值 <code>{JSON.stringify(f.value)}</code>，改未知后结论变为 <code>{String(f.variantConclusion)}</code>
                   {f.evidence.map(ev => <div className="muted small" key={ev.evidenceIndex}>
                     原话「{ev.excerpt}」（出处 {ev.materialId} [{ev.start}, {ev.end})）
                   </div>)}
@@ -78,7 +78,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
               {report.keyFacts.irrelevant.length === 0 && <p className="muted small">本次没有「改未知后结论不变」的参数。</p>}
               {report.keyFacts.irrelevant.map((f, i) => (
                 <div key={`i-${i}`} className="fact-item fact-irrelevant" data-testid="keyfact-irrelevant" data-claim-id={f.claimId} data-arg-index={f.argIndex}>
-                  <strong>无需核对</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}）当前值 <code>{JSON.stringify(f.value)}</code> —— 改为未知后结论不变
+                  <strong>无需核对</strong> · 论据 <code>{f.claimId}</code> 参数#{f.argIndex + 1}（{f.paramName}{f.originalName && ` / ${f.originalName}`}）当前值 <code>{JSON.stringify(f.value)}</code> —— 改为未知后结论不变
                   {f.evidence.map(ev => <div className="muted small" key={ev.evidenceIndex}>
                     原话「{ev.excerpt}」（出处 {ev.materialId} [{ev.start}, {ev.end})）
                   </div>)}

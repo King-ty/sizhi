@@ -5,6 +5,8 @@ import { canonicalJson, sha256Hex } from './sha256.ts';
 
 export interface ReviewParamRow {
   name: string;
+  originalName?: string;
+  originalType?: string;
   typeLabel: string;
   kind?: string;
   unit?: string;
@@ -81,7 +83,7 @@ export function buildModelReviewPayload(input: ModelReviewInput) {
       assumptions: input.assumptions || [],
       scopeNote: input.scopeNote || '',
     },
-    params: input.params.map((p, i) => ({ index: i, name: p.name, typeLabel: p.typeLabel, unit: p.unit || 'none', value: p.value })),
+    params: input.params.map((p, i) => ({ index: i, name: p.name, originalName: p.originalName, originalType: p.originalType, typeLabel: p.typeLabel, unit: p.unit || 'none', value: p.value })),
     run: {
       status: input.runStatus,
       result: input.modelResult === undefined ? null : input.modelResult,
@@ -145,7 +147,8 @@ export function buildModelReviewMarkdown(input: ModelReviewInput): string {
     for (let i = 0; i < input.params.length; i += 1) {
       const p = input.params[i];
       const u = p.unit && p.unit !== 'none' ? (unitToZh(p.unit as UnitTag) || p.unit) : '—';
-      lines.push(`| ${i + 1} | ${p.name} | ${p.typeLabel.replace(/\|/g, '\\|')} | ${u} | ${fmtVal(p.value).replace(/\|/g, '\\|')} |`);
+      const key = p.originalName ? `${p.name} (${p.originalName})` : p.name;
+      lines.push(`| ${i + 1} | ${key.replace(/\|/g, '\\|')} | ${(p.originalType || p.typeLabel).replace(/\|/g, '\\|')} | ${u} | ${fmtVal(p.value).replace(/\|/g, '\\|')} |`);
     }
   }
   lines.push('');

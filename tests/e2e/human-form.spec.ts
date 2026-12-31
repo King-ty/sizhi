@@ -169,3 +169,25 @@ test('快速切换模型时最新选择生效，旧详情晚到不能覆盖当�
   await expect(page.getByTestId('lib-model-id')).toContainText('art42GeneralTimeLimit');
   await expect(page.getByTestId('locked-article-text')).toContainText('二十日');
 });
+
+test('原始签名与具名 JSON 同步到位置表单；错误名字清除原结果', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('nav-library').click();
+  await page.getByTestId('lib-search').fill('art42GeneralTimeLimit');
+  await page.locator('[data-testid="lib-model-item"][data-model-id$="art42GeneralTimeLimit"]').first().click();
+  await expect(page.getByTestId('original-param-0')).toContainText('value : Option Nat');
+  await expect(page.getByTestId('original-param-1')).toContainText('flag : CnLaw.Organization.FactStatus');
+  await page.getByTestId('trial-json-details').locator('summary').click();
+  const input = page.getByTestId('trial-args-json');
+  const run = page.getByTestId('run-model-trial-btn');
+  await input.fill('{"flag":"negated","value":35}');
+  await run.click();
+  await expect(page.getByTestId('trial-result')).toContainText('established');
+  await input.fill('{"flag":"negated","Value":35}');
+  await expect(run).toBeDisabled();
+  await expect(page.getByTestId('trial-json-error')).toContainText('Value');
+  await expect(page.getByTestId('trial-result')).toHaveCount(0);
+  await input.fill('[15,"negated"]');
+  await run.click();
+  await expect(page.getByTestId('trial-result')).toContainText('negated');
+});

@@ -10,7 +10,7 @@ export const MAX_MODELS_INDEX_BYTES = 8 * 1024 * 1024;
 export function modelToSpecExtra(m) {
   const efArr = Array.isArray(m.externalFactsArr)
     ? m.externalFactsArr.filter((s) => typeof s === 'string')
-    : (m.externalFacts ? String(m.externalFacts).split('；').filter(Boolean) : []);
+    : (m.externalFacts ? [String(m.externalFacts)] : []);
   const assumpArr = Array.isArray(m.assumptions) ? m.assumptions.filter((s) => typeof s === 'string') : [];
   const out = {
     params: Array.isArray(m.params) ? m.params : [],

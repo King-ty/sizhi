@@ -63,6 +63,8 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 ### 参数 `kind` 与 `args` JSON 格式速查
 
+先读取完整的 `conclusion`、`externalFacts`、`assumptions` 和 `scopeNote`，结合 Lean 参数顺序、原名、原类型、单位和嵌套字段理解含义。不要从整体说明拆出片段硬配给参数。`name` 仍是兼容标签（如 `p0`），`originalName` 与 `originalType` 来自 Lean 签名。仅当所有参数的 `nameStatus` 均为 `original` 时，`args` 也可以按原名写成对象，键顺序任意，不可缺键、重复、混用位置或自行改名。匿名、重复、不可可靠映射或旧包无原名时使用位置数组。`evidence[].argIndex` 一直按原位置从零开始。
+
 先用 `legal_get_model_spec` 读 `params` 数组（按 `index` 顺序对应 `args` 位置）。各 `kind` 的 JSON 值写法：
 
 | `kind` | `args` 元素格式 | 说明 |

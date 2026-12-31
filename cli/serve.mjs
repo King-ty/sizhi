@@ -5,6 +5,8 @@ import {
   emptySchema, gapsInput, httpListSchema, parseInput, queryInput, quotesSchema, RequestInputError,
   runSchema, searchInput, selfcheckSchema, specSchema,
 } from '../adapters/request-schema.ts';
+import { UnknownModelError } from '../lib/bridge/index-model-bridge.ts';
+import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import { ModelInputError } from '../lib/bridge/schema-validate.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
@@ -62,8 +64,11 @@ function readRawBody(req, maxBytes = 32 * 1024 * 1024) {
 
 async function readJson(req) {
   const raw = await readRawBody(req);
-  try { return JSON.parse(raw || '{}'); }
-  catch { throw new RequestInputError('请求体不是合法 JSON'); }
+  try { return parseExactJson(raw || '{}'); }
+  catch (err) {
+    if (err instanceof ModelInputError) throw err;
+    throw new RequestInputError('请求体不是合法 JSON');
+  }
 }
 
 function extractToken(req, urlObj) {
@@ -139,7 +144,7 @@ export async function startSizhiServe(opts = {}) {
         let parsedBody;
         if (method === 'POST') {
           const raw = await readRawBody(req);
-          try { parsedBody = raw ? JSON.parse(raw) : undefined; } catch {
+          try { parsedBody = raw ? parseExactJson(raw) : undefined; } catch {
             sendJson(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'JSON 解析失败' }, id: null });
             return;
           }
@@ -161,8 +166,8 @@ export async function startSizhiServe(opts = {}) {
         if (method !== 'GET' || pathname === '/api/health') parseInput(emptySchema, query);
         if (pathname === '/api/selfcheck' && method === 'POST') {
           let body;
-          try { body = JSON.parse(await readRawBody(req) || '{}'); } catch {
-            sendJson(res, 400, new SelfCheckFailure('input', 'request', [], new Error('请求体不是合法 JSON')).toJSON());
+          try { body = await readJson(req); } catch (err) {
+            sendJson(res, 400, new SelfCheckFailure('input', 'request', [], err instanceof ModelInputError ? err : new Error('请求体不是合法 JSON')).toJSON());
             return;
           }
           const request = body && typeof body === 'object' && Object.hasOwn(body, 'request')
@@ -274,7 +279,7 @@ export async function startSizhiServe(opts = {}) {
       return;
     } catch (e) {
       if (!res.headersSent) {
-        sendJson(res, e instanceof RequestInputError || e instanceof ModelInputError ? 400 : 500, { ok: false, error: e instanceof Error ? e.message : String(e) });
+        sendJson(res, e instanceof RequestInputError || e instanceof ModelInputError || e instanceof UnknownModelError ? 400 : 500, { ok: false, error: e instanceof Error ? e.message : String(e) });
       } else {
         try { res.end(); } catch { /* ignore */ }
       }

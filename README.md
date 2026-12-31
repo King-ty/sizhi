@@ -166,6 +166,12 @@ MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。共 6 个只读工�
 
 模型目录、参数、独立试算、核验、检索和图谱按需读取。独立试算返回 `sourceVerification: "not-checked"`，仅表示本次没有核验法源，不能把结果当成自证通过。语料登记表缺失时可继续试算，依赖原文的核验会报告错误。补齐同版文件后，在同一个 MCP 会话或本地服务中重新提交即可。网页可点击“重新读取语料”。并发操作共用加载，程序不会自动反复重试。更换发行版本时需切换整套资源。
 
+#### 具名调用模型
+
+`sizhi spec` 与 `legal_get_model_spec` 的 `params` 按原位置返回 `index`、兼容标签 `name`、上游原名 `originalName`、原类型 `originalType` 及可用性 `nameStatus`。当所有位置都标记为 `original` 时，网页 JSON、`run`、HTTP、MCP 和自证中的 `args` 可写成具名对象。参数识别区分大小写，不从注释猜参数名。
+
+以本版 `art42GeneralTimeLimit` 为例，`{"flag":"negated","value":35}` 等价于 `[35,"negated"]`。`value` 的证据仍用 `argIndex: 0`。请始终按当前版本签名提供参数。上游更名、缺少可靠原名、同名、匿名或未带新元数据的旧版模型包，仍可按位置调用。更名验收可在 `npm run build:models` 后运行 `node scripts/check-source-binders.mjs`，只在临时目录编译样本。
+
 #### 入口参数检查
 
 CLI 使用 `--law-title`，MCP 与 HTTP JSON 使用 `lawTitle`。例如 `sizhi search 赔偿 --law-title 劳动合同法`。未知字段如 `law_title` 会返回错误和拼写提示，即使请求同时含有正确字段也不会自动更名或扩大查询。HTTP GET 另保留 `q` 作为 `query` 的别名，不得同时传两者。GET 和命令行布尔值只认 `true/false/1/0`，JSON 和 MCP 只接受真正的布尔值。检索 `limit` 在 1 到 200 之间，`offset` 在 0 到 1000000 之间，均为整数。模型的结构体字段逐字匹配。输入错误返回 HTTP 400、MCP 工具错误或 CLI 退出码 2。

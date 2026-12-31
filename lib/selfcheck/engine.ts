@@ -1,3 +1,4 @@
+import { positionalArgs, type ModelArguments } from '../bridge/model-arguments.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import { UnknownModelError } from '../bridge/index-model-bridge.ts';
 import { validateParamValues } from '../bridge/schema-validate.ts';
@@ -72,7 +73,10 @@ function parseExtract(v: unknown, claimLabel: string): { field?: string; index?:
   throw new Error(`${claimLabel} 的 extract 须含非空 field 字符串或非负整数 index`);
 }
 
-export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
+type SubmittedClaim = Omit<SelfCheckClaimInput, 'args'> & { args: ModelArguments };
+type SubmittedRequest = Omit<SelfCheckRequest, 'claims'> & { claims: SubmittedClaim[] };
+
+export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
   if (!isObj(raw)) throw new Error('自证请求必须是 JSON 对象');
   checkFields(raw, ['format', 'claims', 'conclusion', 'logic', 'quotes', 'caseMaterials'], '自证请求');
   if (raw.format !== undefined && typeof raw.format !== 'string') throw new Error('format 字段若提供必须是字符串');
@@ -81,18 +85,18 @@ export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
   }
   if (!Array.isArray(raw.claims)) throw new Error('claims 必须是数组');
   const seenIds = new Set<string>();
-  const claims: SelfCheckClaimInput[] = raw.claims.map((c, i): SelfCheckClaimInput => {
+  const claims: SubmittedClaim[] = raw.claims.map((c, i): SubmittedClaim => {
     if (!isObj(c)) throw new Error(`claims[${i}] 必须是对象`);
     checkFields(c, ['id', 'modelId', 'args', 'expectedResult', 'expectedConclusion', 'extract', 'evidence'], `claims[${i}]`);
     if (typeof c.id !== 'string' || !c.id.trim()) throw new Error(`claims[${i}].id 必须是非空字符串`);
     if (seenIds.has(c.id)) throw new Error(`claims 中存在重复论据 id：${c.id}`);
     seenIds.add(c.id);
     if (typeof c.modelId !== 'string' || !c.modelId.trim()) throw new Error(`claims[${i}].modelId 必须是非空字符串`);
-    if (!Array.isArray(c.args)) throw new Error(`claims[${i}].args 必须是数组`);
-    const out: SelfCheckClaimInput = {
+    if (!Array.isArray(c.args) && !isObj(c.args)) throw new Error(`claims[${i}].args 必须是数组或具名对象`);
+    const out: SubmittedClaim = {
       id: c.id,
       modelId: c.modelId,
-      args: c.args as JsonValue[],
+      args: c.args as ModelArguments,
     };
     if (c.expectedResult !== undefined) out.expectedResult = c.expectedResult as JsonValue;
     if (c.expectedConclusion !== undefined) {
@@ -189,7 +193,8 @@ export async function runSelfCheck(
   source: SelfCheckDeps | (() => Promise<SelfCheckDeps>),
 ): Promise<SelfCheckReport> {
   const checks: SelfCheckItem[] = [];
-  const req = await checkedStep('input', 'request', checks, () => validateSelfCheckRequest(rawReq));
+  const input = await checkedStep('input', 'request', checks, () => validateSelfCheckRequest(rawReq));
+  const req: SelfCheckRequest = { ...input, claims: [] };
   const deps = await checkedStep('prepare', 'runtime', checks, () => typeof source === 'function' ? source() : source);
   const specs = new Map<string, ModelSpec>();
   let modelRuns = 0;
@@ -197,10 +202,10 @@ export async function runSelfCheck(
 
   // ① 原版模型真值核对：所有论据用真实 Lean 模型重算，logic 代入也只使用真算输出。
   const actualResults: Record<string, JsonValue> = Object.create(null);
-  for (const [i, c] of req.claims.entries()) {
-    const spec = specs.get(c.modelId) ?? await checkedStep('spec', 'spec-packs', checks, async () => {
+  for (const [i, submitted] of input.claims.entries()) {
+    const spec = specs.get(submitted.modelId) ?? await checkedStep('spec', 'spec-packs', checks, async () => {
       try {
-        return await deps.bridge.getModelSpec(c.modelId);
+        return await deps.bridge.getModelSpec(submitted.modelId);
       } catch (err) {
         if (err instanceof UnknownModelError) {
           throw new SelfCheckFailure('input', `claims[${i}].modelId`, checks, new Error('模型 ID 不在当前目录中'));
@@ -208,12 +213,15 @@ export async function runSelfCheck(
         throw err;
       }
     });
+    const args = await checkedStep('input', `claims[${i}].args`, checks, () => positionalArgs(spec.params, submitted.args));
+    const c = { ...submitted, args };
+    req.claims.push(c);
     specs.set(c.modelId, spec);
     const argErrors = validateParamValues(spec.params, c.args);
     const bad = argErrors.findIndex((err, index) => err &&
       !(spec.params[index].kind === 'tri' && typeof c.args[index] === 'boolean'));
-    if (c.args.length !== spec.params.length || bad !== -1) {
-      const reason = c.args.length !== spec.params.length ? `需要 ${spec.params.length} 个参数` : argErrors[bad]!;
+    if (bad !== -1) {
+      const reason = argErrors[bad]!;
       throw new SelfCheckFailure('input', `claims[${i}].args`, checks, new Error(reason));
     }
     const label = `论据 ${c.id}（${spec.lawTitle || ''}第${spec.article || '?'}条 ${c.modelId.split('.').pop() || c.modelId}）`;
@@ -412,6 +420,7 @@ export async function runSelfCheck(
           article: spec?.article,
           argIndex,
           paramName: pSpec?.name || `参数${argIndex + 1}`,
+          ...(pSpec?.originalName ? { originalName: pSpec.originalName, originalType: pSpec.originalType } : {}),
           value: origVal,
           unknownValue: unk.value,
           evidence,

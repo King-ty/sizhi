@@ -20,7 +20,7 @@ function shortId(id: string): string {
 }
 
 function formatFactLine(f: KeyFactItem, kind: 'critical' | 'irrelevant'): string {
-  const loc = `${f.claimId} 参数#${f.argIndex + 1}（${f.paramName}，${shortId(f.modelId)}）`;
+  const loc = `${f.claimId} 参数#${f.argIndex + 1}（${f.paramName}${f.originalName ? ` / ${f.originalName}` : ''}，${shortId(f.modelId)}）`;
   const sources = f.evidence.map(ev =>
     `原话「${ev.excerpt}」（出处 ${ev.materialId} [${ev.start}, ${ev.end})）`).join('，');
   const effect = kind === 'critical' ? `改未知后结论变为 ${String(f.variantConclusion)}` : '改为未知后结论不变';
