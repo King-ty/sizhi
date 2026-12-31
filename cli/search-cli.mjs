@@ -3,6 +3,7 @@
 // search-engine install|remove non-interactive without --yes exit 1 (zero writes), dry-run 0.
 
 import fs from 'node:fs';
+import { locationSummary } from '../lib/search/locator.ts';
 import { accessFailure } from '../adapters/node-network.ts';
 import { pendingDownload } from '../lib/resources/network.ts';
 import { unknownField } from '../lib/bridge/field-names.ts';
@@ -103,6 +104,10 @@ function formatSearchHuman(res) {
     `  查询：「${res.query}」  范围：${scopeLabel}`,
     `  本次返回：法条 ${res.articleHits.length} 条、模型 ${res.modelHits.length} 条（匹配统计见 stats：扫描候选 ${res.stats?.scannedRecords ?? 0}，匹配 ${res.stats?.matchedRecords ?? 0}）`,
   ];
+  if (res.location) {
+    lines.push(locationSummary(res.location));
+    for (const title of res.location.candidates ?? []) lines.push(`  《${title}》`);
+  }
   if (res.articleHits.length > 0) {
     lines.push('', '【法条命中】');
     res.articleHits.forEach((h, i) => {
@@ -116,10 +121,16 @@ function formatSearchHuman(res) {
   if (res.modelHits.length > 0) {
     lines.push('', '【模型说明命中】');
     res.modelHits.forEach((h, i) => {
-      lines.push(`  ${i + 1}. ${h.modelId}（《${h.lawTitle}》${h.article ? `第${h.article}条` : ''}）`);
+      lines.push(`  ${i + 1}. ${h.modelId}（《${h.lawTitle}》${formatArticleDisplay(h.article)}${h.paragraph ? ` 第${h.paragraph}款` : ''}）${h.supported === false ? ' 暂不可算' : ''}`);
       lines.push(`     片段：${h.snippet}`);
       lines.push(`     命中原因：${h.matchReason}（得分 ${h.score}）`);
     });
+  }
+  if (res.related) {
+    lines.push('', '【其他条款提及或同条其他款】不计入直接命中');
+    for (const h of [...res.related.articleHits, ...res.related.modelHits]) {
+      lines.push(`  《${h.lawTitle}》${formatArticleDisplay(h.article)} ${h.modelId || h.ref} · ${h.matchReason}`);
+    }
   }
   if (res.crossArticleHints?.length) {
     lines.push('', '【跨条线索】没有同条完整匹配，以下线索不计入命中或自证依据。');
@@ -127,7 +138,7 @@ function formatSearchHuman(res) {
       lines.push(`  《${hint.lawTitle}》 ${hint.edition}`);
       for (const t of hint.terms) lines.push(`     ${t.term} · ${t.articles.map(formatArticleDisplay).join('、')}（共 ${t.total} 条）`);
     }
-  } else if (res.articleHits.length === 0 && res.modelHits.length === 0) {
+  } else if (!res.location && res.articleHits.length === 0 && res.modelHits.length === 0) {
     lines.push('', '未检索到命中结果（0 命中属于正常结果，可换关键词或放宽 --law-title / --scope）。');
   }
   if (Array.isArray(res.guidance)) {

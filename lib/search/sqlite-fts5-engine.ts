@@ -1,3 +1,5 @@
+import { locateArticle, type LocatorSource } from './locator.ts';
+import type { ArticleTextRecord, ModelTextRecord } from './types.ts';
 import { CrossArticleCollector } from './cross-article.ts';
 import type { ArticleHit, ModelHit, SearchEngine, SearchRequest, SearchResponse } from './types.ts';
 import { findBestRawSnippet, normalizeSearchText, splitQueryTerms } from './normalize.ts';
@@ -18,7 +20,8 @@ export { bigramTokens, ftsMatchExpressionFromQuery };
 export const FTS5_DDL_SQL = `
 CREATE TABLE IF NOT EXISTS pack_info (k TEXT PRIMARY KEY, v TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(lawTitle, body, content='', tokenize='unicode61');
-CREATE TABLE IF NOT EXISTS meta (rowid INTEGER PRIMARY KEY, ref TEXT, lawTitle TEXT, article TEXT, edition TEXT, canonicalEdition TEXT, content TEXT, source TEXT);
+CREATE TABLE IF NOT EXISTS meta (rowid INTEGER PRIMARY KEY, ref TEXT, lawTitle TEXT, article TEXT, edition TEXT, canonicalEdition TEXT, content TEXT, source TEXT, paragraph TEXT, supported INTEGER);
+CREATE TABLE IF NOT EXISTS article_keys (number TEXT, title TEXT, doc INTEGER, PRIMARY KEY(number,title,doc)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_meta_law_title ON meta(lawTitle);
 `;
 
@@ -33,6 +36,7 @@ export class SqliteFts5Engine implements SearchEngine {
   private readonly modelsExec: FtsQueryExecutor;
   private readonly articlesExec: FtsQueryExecutor;
   private readonly expectedUpstreamCommit?: string;
+  private readonly knownTitles = new WeakMap<FtsQueryExecutor, string[]>();
   private readonly verifiedExecs = new WeakSet<object>();
 
   constructor(opts: SqliteFtsEngineOptions) {
@@ -59,6 +63,21 @@ export class SqliteFts5Engine implements SearchEngine {
     this.verifiedExecs.add(key);
   }
 
+  private async locator<T>(exec: FtsQueryExecutor, convert: (r: FtsRow) => T): Promise<LocatorSource<T>> {
+    await this.ensureVerified(exec);
+    let titles = this.knownTitles.get(exec);
+    if (!titles) {
+      titles = (await exec('SELECT DISTINCT lawTitle FROM meta ORDER BY lawTitle', [])).map(r => String(r.lawTitle));
+      this.knownTitles.set(exec, titles);
+    }
+    return { titles, load: async (number, names) => {
+      const filter = names ? ` AND k.title IN (${names.map(() => '?').join(',')})` : '';
+      const rows = await exec(`SELECT m.* FROM article_keys k JOIN meta m ON m.rowid=k.doc WHERE k.number=?${filter} ORDER BY k.doc`,
+        [number, ...(names ?? [])]);
+      return rows.map(convert);
+    } };
+  }
+
   private async crossArticleHints(req: SearchRequest, terms: string[]) {
     const law = normalizeSearchText(req.lawTitle);
     const cross = new CrossArticleCollector(terms);
@@ -83,6 +102,17 @@ export class SqliteFts5Engine implements SearchEngine {
 
   async search(req: SearchRequest): Promise<SearchResponse> {
     const scope = req.scope === 'models' || req.scope === 'articles' ? req.scope : 'all';
+    const direct = await locateArticle(req, scope, this.kind, {
+      articles: () => this.locator<ArticleTextRecord>(this.articlesExec, r => ({
+        ref: String(r.ref), lawTitle: String(r.lawTitle), article: String(r.article), edition: String(r.edition ?? ''),
+        text: String(r.content), source: r.source ? JSON.parse(String(r.source)) : undefined,
+      })),
+      models: () => this.locator<ModelTextRecord>(this.modelsExec, r => ({
+        modelId: String(r.ref), lawTitle: String(r.lawTitle), article: String(r.article), edition: String(r.edition ?? ''),
+        text: String(r.content), canonicalEdition: String(r.canonicalEdition ?? ''), paragraph: String(r.paragraph ?? ''), supported: !!r.supported,
+      })),
+    });
+    if (direct) return direct;
     const limit = Math.min(Math.max(1, Math.floor(req.limit ?? 20)), 200);
     const offset = Math.max(0, Math.floor(req.offset ?? 0));
     const rawParts = (String(req.query ?? '').split(/\s+/)).map((s) => s.trim()).filter(Boolean);
@@ -114,7 +144,7 @@ export class SqliteFts5Engine implements SearchEngine {
         params.push(lawFilter);
       }
       params.push(overfetch);
-      const sql = `SELECT m.ref, m.lawTitle, m.article, m.edition, m.canonicalEdition, m.content, m.source, ${matchExpr ? 'bm25(fts, 4.0, 1.0)' : '0'} AS rank FROM ${fromWhere} ORDER BY rank LIMIT ?`;
+      const sql = `SELECT m.ref, m.lawTitle, m.article, m.edition, m.canonicalEdition, m.content, m.source, m.paragraph, m.supported, ${matchExpr ? 'bm25(fts, 4.0, 1.0)' : '0'} AS rank FROM ${fromWhere} ORDER BY rank LIMIT ?`;
       const rows = await executor(sql, params);
       const filtered = rows.filter((r) => {
         const text = normalizeSearchText(r.content);
@@ -143,7 +173,7 @@ export class SqliteFts5Engine implements SearchEngine {
     }));
 
     const modelHits: ModelHit[] = modelGroup.items.slice(offset, offset + limit).map((it) => ({
-      modelId: String(it.row.ref ?? ''),
+      modelId: String(it.row.ref ?? ''), paragraph: String(it.row.paragraph ?? ''), supported: !!it.row.supported,
       edition: String(it.row.edition ?? ''), canonicalEdition: String(it.row.canonicalEdition ?? ''),
       lawTitle: it.title,
       article: String(it.row.article ?? ''),

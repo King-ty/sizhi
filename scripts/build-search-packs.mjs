@@ -11,6 +11,9 @@ import { canonicalEdition } from '../lib/bridge/catalog-editions.ts';
 import { bigramTokens } from '../lib/search/bigram.ts';
 import { FTS5_DDL_SQL, FTS5_DDL_VERSION } from '../lib/search/sqlite-fts5-engine.ts';
 import { SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
+import { articleKeys } from '../lib/search/locator.ts';
+import { formatArticleDisplay } from '../lib/graph/types.ts';
+import { parseArticleNumber, parseParagraph } from '../lib/verify/citation.ts';
 import { articleRecords } from '../lib/search/article-records.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,7 +45,11 @@ export function buildModelTextRows(models) {
     edition: m.edition, canonicalEdition: canonicalEdition(m),
     lawTitle: m.lawTitle || m.lawOfficialTitle || '',
     article: m.article !== undefined && m.article !== null ? String(m.article) : '',
-    text: [m.lawTitle || m.lawOfficialTitle || '', m.conclusion || '', m.scopeNote || '', m.externalFacts || ''].filter(Boolean).join('\n'),
+    paragraph: m.paragraph ?? '', supported: m.supported === true,
+    text: [m.lawTitle || m.lawOfficialTitle || '',
+      parseArticleNumber(m.article) ? formatArticleDisplay(parseArticleNumber(m.article).replace('之', '_')) : '',
+      parseParagraph(m.paragraph) ? `第${parseParagraph(m.paragraph).split('.')[0]}款` : '',
+      m.conclusion || '', m.scopeNote || '', m.externalFacts || ''].filter(Boolean).join('\n'),
   }));
 }
 
@@ -80,7 +87,8 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
     db.exec('PRAGMA temp_store = MEMORY;');
     db.exec(FTS5_DDL_SQL);
     const stFts = db.prepare('INSERT INTO fts(rowid, lawTitle, body) VALUES (?, ?, ?)');
-    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+    const stMeta = db.prepare('INSERT INTO meta(rowid, ref, lawTitle, article, edition, canonicalEdition, content, source, paragraph, supported) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const stAddress = db.prepare('INSERT INTO article_keys(number, title, doc) VALUES (?, ?, ?)');
     const stInfo = db.prepare('INSERT OR REPLACE INTO pack_info(k, v) VALUES (?, ?)');
     try {
       db.exec('BEGIN');
@@ -89,7 +97,12 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
         const title = String(r.lawTitle || '');
         stFts.bind([rowid, bigramTokens(title).join(' '), bigramTokens(r.text).join(' ')]).step();
         stFts.reset();
-        stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.canonicalEdition ?? r.edition ?? ''), String(r.text || ''), r.source ? JSON.stringify(r.source) : null]).step();
+        stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.canonicalEdition ?? r.edition ?? ''), String(r.text || ''), r.source ? JSON.stringify(r.source) : null,
+          String(r.paragraph ?? ''), r.supported ? 1 : 0]).step();
+        for (const number of articleKeys(r)) {
+          stAddress.bind([number, title, rowid]).step();
+          stAddress.reset();
+        }
         stMeta.reset();
       });
       stInfo.bind(['upstreamCommit', upstreamCommit]).step(); stInfo.reset();
@@ -101,6 +114,7 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
     } finally {
       stFts.finalize();
       stMeta.finalize();
+      stAddress.finalize();
       stInfo.finalize();
     }
 

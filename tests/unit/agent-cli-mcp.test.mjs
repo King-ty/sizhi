@@ -183,7 +183,7 @@ test('官方 MCP SDK stdio 客户端：6 个只读工具，pass/rejected 均正�
 
     // Real sqlite-fts5 path over MCP stdio after installing into isolated temp directory
     const installedDir = path.join(tmpRoot, 'installed-sqlite');
-    installSqliteFromSource({ installRoot: installedDir, source: new LocalFsSource(path.join(ROOT, 'public')) });
+    await installSqliteFromSource({ installRoot: installedDir, source: new LocalFsSource(path.join(ROOT, 'public')) });
     const transport2 = new StdioClientTransport({
       command: process.execPath,
       args: [...NODE_FLAGS, path.join(ROOT, 'cli/mcp-server.mjs')],

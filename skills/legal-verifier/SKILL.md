@@ -15,6 +15,10 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 仅在得到同意后，原参数重试原工具一次。单文件用 `resume.downloadGrant`，任务范围用 `taskScope.downloadGrant`，作为 MCP 参数 `downloadGrant` 或 HTTP 头 `X-Sizhi-Resource-Grant`。CLI 加上对应的 `cli` 两个参数。不要将授权保存在配置、后续对话或 Skill。若用户拒绝、返回 `download_declined` 或中断，则停止依赖该文件的操作，说明仍可使用已具备的资源，绝不能把等待或拒绝写成核验打回。
 
+## 查找指定法条
+
+向 `legal_search` 传入法名与条款号时，先看 `location`、`articleHits` 和 `modelHits`。若返回 `choose-law`，核对候选全称再查。核对版次，区分仅有原文、仅有候选模型与暂不可算。`related` 与 `crossArticleHints` 只提供线索，不能直接作为指定条文、模型归属或自证依据。
+
 ## 一、铁律（必须遵守）
 
 1. **先自证再答复，硬指标不过不能当通过**：结论报告 `overall` 只有 `"pass"`（验证通过）和 `"rejected"`（打回重写），没有中间模糊态。`rejected` 时严禁把该结论当作「已核验无误」发给用户。

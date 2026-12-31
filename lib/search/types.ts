@@ -81,6 +81,7 @@ export interface CrossArticleHint {
 }
 
 export interface ArticleHit {
+  paragraph?: string;
   source?: SearchOrigin;
   ref: string;
   lawTitle: string;
@@ -92,6 +93,8 @@ export interface ArticleHit {
 }
 
 export interface ModelHit {
+  paragraph?: string;
+  supported?: boolean;
   edition?: string;
   canonicalEdition?: string;
   modelId: string;
@@ -111,6 +114,18 @@ export interface SearchResponse {
   stats: { scannedRecords: number; matchedRecords: number };
   guidance?: SearchGuidanceItem[];
   crossArticleHints?: CrossArticleHint[];
+  location?: {
+    lawTitle?: string;
+    article: string;
+    paragraph?: string;
+    status: 'matched' | 'not-found' | 'choose-law';
+    candidates?: string[];
+    candidateCount?: number;
+    articles?: number;
+    models?: number;
+    runnable?: number;
+  };
+  related?: { articleHits: ArticleHit[]; modelHits: ModelHit[]; articleCount: number; modelCount: number };
 }
 
 export interface SearchEngine {
@@ -128,6 +143,8 @@ export interface ArticleTextRecord {
 }
 
 export interface ModelTextRecord {
+  paragraph?: string;
+  supported?: boolean;
   edition?: string;
   canonicalEdition?: string;
   modelId: string;
@@ -145,7 +162,7 @@ export interface ScanTextPack {
   records: unknown[];
 }
 
-export const SEARCH_INDEX_SQL_VERSION = 3;
-export const SEARCH_TEXT_PACK_VERSION = 2;
+export const SEARCH_INDEX_SQL_VERSION = 4;
+export const SEARCH_TEXT_PACK_VERSION = 3;
 export const LAW_BASIS_PACK_FORMAT = 'sizhi-law-basis-pack' as const;
 export const LAW_BASIS_PACK_VERSION = 1;
