@@ -1,6 +1,7 @@
 import { useRunGuard } from '../useRunGuard.ts';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
+import { SelfCheckFailure } from '../../lib/selfcheck/failure.ts';
 import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
 import type { DemoStory } from '../../lib/selfcheck/story-types.ts';
@@ -213,7 +214,9 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
       });
       if (current()) setManualReport(rep);
     } catch (e) {
-      if (current()) setManualErr(`核验执行出错（输入 schema 不合法时也会在此提示）：${e instanceof Error ? e.message : String(e)}`);
+      if (current()) setManualErr(e instanceof SelfCheckFailure
+        ? `${e.stage === 'input' ? '输入有误' : '运行异常'} · ${e.message} 已完成 ${e.completedChecks.length} 项检查，本次没有核验结论。`
+        : '运行异常，本次没有核验结论。');
     } finally {
       if (current()) setManualLoading(false);
     }

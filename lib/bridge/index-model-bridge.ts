@@ -68,6 +68,8 @@ export interface IndexModelBridgeOptions {
   maxCachedSpecPacks?: number;
 }
 
+export class UnknownModelError extends Error {}
+
 export class IndexModelBridge implements ModelBridge {
   private readonly source: ResourceSource;
   private readonly dataBase: string;
@@ -154,12 +156,15 @@ export class IndexModelBridge implements ModelBridge {
     const idx = await this.ensureIndex();
     const map = await this.ensureEntryMap();
     const entry = map.get(modelId);
-    if (!entry) throw new Error(`未找到模型：${modelId}`);
+    if (!entry) throw new UnknownModelError(`未找到模型：${modelId}`);
     const packFile = idx.specPacks[entry.specPackIndex];
     if (!packFile) throw new Error(`模型缺少参数分包索引：${modelId}（specPackIndex=${entry.specPackIndex}）`);
     const pack = await this.loadSpecPack(entry.specPackIndex, packFile);
     const extra = pack[modelId];
     if (!extra) throw new Error(`参数分包 ${packFile} 中未找到模型：${modelId}`);
+    if (!Array.isArray(extra.params) || extra.params.length !== entry.paramCount) {
+      throw new Error(`参数分包 ${packFile} 的签名与运行目录不一致`);
+    }
     const summary = modelIndexEntryToSummary(entry);
     const dot = modelId.lastIndexOf('.');
     const moduleName = extra.module || (dot > 0 ? modelId.slice(0, dot) : modelId);

@@ -1,5 +1,8 @@
+import { UnknownModelError } from '../bridge/index-model-bridge.ts';
+import { validateParamValues } from '../bridge/schema-validate.ts';
+import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
-import type { JsonValue } from '../bridge/types.ts';
+import type { JsonValue, ModelSpec } from '../bridge/types.ts';
 import { extractNumbersFromText } from '../verify/numbers.ts';
 import { runQuoteChecks } from '../verify/quote-check.ts';
 import { normWs } from '../verify/text.ts';
@@ -171,57 +174,59 @@ function computeCorpusContentHash(corpus: { upstreamCommit: string; files: { fil
   return hex;
 }
 
-export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promise<SelfCheckReport> {
-  const req = validateSelfCheckRequest(rawReq);
+export async function runSelfCheck(
+  rawReq: unknown,
+  source: SelfCheckDeps | (() => Promise<SelfCheckDeps>),
+): Promise<SelfCheckReport> {
   const checks: SelfCheckItem[] = [];
+  const req = await checkedStep('input', 'request', checks, () => validateSelfCheckRequest(rawReq));
+  const deps = await checkedStep('prepare', 'runtime', checks, () => typeof source === 'function' ? source() : source);
+  const specs = new Map<string, ModelSpec>();
   let modelRuns = 0;
   let logicEvals = 0;
 
   // ① 原版模型真值核对：所有论据用真实 Lean 模型重算，logic 代入也只使用真算输出。
-  const actualResults: Record<string, JsonValue> = {};
-  for (const c of req.claims) {
-    let spec = null;
-    try {
-      spec = await deps.bridge.getModelSpec(c.modelId);
-    } catch {
-      spec = null;
+  const actualResults: Record<string, JsonValue> = Object.create(null);
+  for (const [i, c] of req.claims.entries()) {
+    const spec = specs.get(c.modelId) ?? await checkedStep('spec', 'spec-packs', checks, async () => {
+      try {
+        return await deps.bridge.getModelSpec(c.modelId);
+      } catch (err) {
+        if (err instanceof UnknownModelError) {
+          throw new SelfCheckFailure('input', `claims[${i}].modelId`, checks, new Error('模型 ID 不在当前目录中'));
+        }
+        throw err;
+      }
+    });
+    specs.set(c.modelId, spec);
+    const argErrors = validateParamValues(spec.params, c.args);
+    const bad = argErrors.findIndex((err, index) => err &&
+      !(spec.params[index].kind === 'tri' && typeof c.args[index] === 'boolean'));
+    if (c.args.length !== spec.params.length || bad !== -1) {
+      const reason = c.args.length !== spec.params.length ? `需要 ${spec.params.length} 个参数` : argErrors[bad]!;
+      throw new SelfCheckFailure('input', `claims[${i}].args`, checks, new Error(reason));
     }
-    const label = `论据 ${c.id}（${spec?.lawTitle || ''}第${spec?.article || '?'}条 ${c.modelId.split('.').pop() || c.modelId}）`;
-    let runRes: { status: string; result?: JsonValue; message?: string };
+    const label = `论据 ${c.id}（${spec.lawTitle || ''}第${spec.article || '?'}条 ${c.modelId.split('.').pop() || c.modelId}）`;
     modelRuns += 1;
-    try {
-      runRes = await deps.bridge.run(c.modelId, c.args);
-    } catch (e) {
-      runRes = { status: 'error', message: e instanceof Error ? e.message : String(e) };
-    }
+    const result = await checkedStep('model', `claims[${i}].model`, checks, async () => {
+      const run = await deps.bridge.run(c.modelId, c.args);
+      if (run.status !== 'ok' || run.result === undefined) throw new Error(run.message || run.status);
+      return run.result;
+    });
 
     const expectedBox: Record<string, JsonValue> = {};
     if (c.expectedResult !== undefined) expectedBox.expectedResult = c.expectedResult;
     if (c.expectedConclusion !== undefined) expectedBox.expectedConclusion = c.expectedConclusion;
 
-    if (runRes.status !== 'ok' || runRes.result === undefined) {
-      checks.push({
-        code: 'model-truth',
-        title: '论据模型真值核对',
-        target: label,
-        actual: { status: runRes.status, message: runRes.message || '模型未返回结果' },
-        expected: Object.keys(expectedBox).length > 0 ? expectedBox : '原版模型可执行且返回三值/结构结果',
-        ok: false,
-        reason: `原版模型未能算出该输入的结果：${runRes.message || runRes.status}`,
-        help: '先用 legal_run_model（或 CLI run）单独运行该 modelId 与 args 查看参数是否合法、模型是否已接入；若使用了预计算引擎请改用 WASM 现场直调。',
-      });
-      continue;
-    }
-
-    actualResults[c.id] = runRes.result;
+    actualResults[c.id] = result;
 
     const hasExpect = c.expectedResult !== undefined || c.expectedConclusion !== undefined;
     const problems: string[] = [];
-    if (c.expectedResult !== undefined && canonicalKey(runRes.result) !== canonicalKey(c.expectedResult)) {
-      problems.push(`完整输出声称 ${JSON.stringify(c.expectedResult)}，实算为 ${JSON.stringify(runRes.result)}`);
+    if (c.expectedResult !== undefined && canonicalKey(result) !== canonicalKey(c.expectedResult)) {
+      problems.push(`完整输出声称 ${JSON.stringify(c.expectedResult)}，实算为 ${JSON.stringify(result)}`);
     }
     if (c.expectedConclusion !== undefined) {
-      const actualC = extractClaimTriValue(runRes.result, c.extract);
+      const actualC = extractClaimTriValue(result, c.extract);
       if (actualC !== c.expectedConclusion) {
         problems.push(`三值结论声称 ${c.expectedConclusion}，从实算结果提取为 ${actualC ?? '无法提取（请指定 extract）'}`);
       }
@@ -231,18 +236,18 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
         code: 'model-truth',
         title: '论据模型真值核对',
         target: label,
-        actual: runRes.result,
+        actual: result,
         expected: '至少提供 expectedResult 或 expectedConclusion 之一',
         ok: false,
         reason: '论据没有声明期望结果（expectedResult / expectedConclusion），无法核对 Agent 声称是否属实',
-        help: `为该论据填上声称值，例如 expectedConclusion: "${String(extractClaimTriValue(runRes.result, c.extract) ?? 'established')}"（须与你想要证明的方向一致）或 expectedResult。`,
+        help: `为该论据填上声称值，例如 expectedConclusion: "${String(extractClaimTriValue(result, c.extract) ?? 'established')}"（须与你想要证明的方向一致）或 expectedResult。`,
       });
     } else if (problems.length > 0) {
       checks.push({
         code: 'model-truth',
         title: '论据模型真值核对',
         target: label,
-        actual: runRes.result,
+        actual: result,
         expected: expectedBox,
         ok: false,
         reason: `声称与原版模型真算结果不一致：${problems.join('；')}`,
@@ -253,7 +258,7 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
         code: 'model-truth',
         title: '论据模型真值核对',
         target: label,
-        actual: runRes.result,
+        actual: result,
         expected: expectedBox,
         ok: true,
         reason: 'Agent 声称与原版 Lean 模型实算结果一致',
@@ -280,13 +285,11 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
   let logicError = '';
   if (req.claims.length > 0) {
     logicEvals += 1;
-    try {
+    computedConclusion = await checkedStep('logic', 'logic_eval', checks, async () => {
       const out = await deps.logicEval(req.logic, actualResults as JsonValue);
-      if (isTriStr(out)) computedConclusion = out;
-      else logicError = `Lean 公式求值返回非三值结果：${JSON.stringify(out)}`;
-    } catch (e) {
-      logicError = e instanceof Error ? e.message : String(e);
-    }
+      if (!isTriStr(out)) throw new Error('Lean 公式未返回三值');
+      return out;
+    });
   } else {
     logicError = '论据为空，未执行公式代入';
   }
@@ -333,11 +336,11 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
       help: '在 quotes 中至少附一条 { citation: "《法律名》第X条", text: "条文原文（连续逐字）" } 或 { lawTitle, article, text }。',
     });
   } else {
-    const qRes = await runQuoteChecks(req.quotes, {
+    const qRes = await checkedStep('quotes', 'corpus-packs', checks, () => runQuoteChecks(req.quotes, {
       bridge: deps.bridge,
       corpus: deps.corpus,
       ...(deps.corpusResolver ? { corpusResolver: deps.corpusResolver } : {}),
-    });
+    }));
     const feedbackQueue = [...qRes.feedback];
     req.quotes.forEach((q, i) => {
       const item = qRes.items[i];
@@ -358,12 +361,7 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
 
   // ④ 证据锚点核对：非 undetermined/null 参数必须有卷宗逐字摘录（去空白 ≥6 字），数值须命中摘录数字。
   for (const c of req.claims) {
-    let spec = null;
-    try {
-      spec = await deps.bridge.getModelSpec(c.modelId);
-    } catch {
-      spec = null;
-    }
+    const spec = specs.get(c.modelId)!;
     c.args.forEach((val, argIndex) => {
       const pSpec = spec?.params[argIndex];
       const pName = pSpec?.name || `参数${argIndex + 1}`;
@@ -480,12 +478,7 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
   // 通过后自动消元：逐个可把玩的参数改为未知，重跑原版模型与 Lean 连接公式。
   if (overall === 'pass' && computedConclusion !== null) {
     for (const c of req.claims) {
-      let spec = null;
-      try {
-        spec = await deps.bridge.getModelSpec(c.modelId);
-      } catch {
-        spec = null;
-      }
+      const spec = specs.get(c.modelId)!;
       for (let argIndex = 0; argIndex < c.args.length; argIndex += 1) {
         const pSpec = spec?.params[argIndex];
         const origVal = c.args[argIndex];
@@ -494,25 +487,20 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
         if (!unk.can) continue;
 
         const newArgs = c.args.map((v, i) => (i === argIndex ? unk.value : v));
-        let variantC: string | null = null;
         modelRuns += 1;
-        try {
+        const variantC = await checkedStep('elimination', 'model', checks, async () => {
           const rr = await deps.bridge.run(c.modelId, newArgs);
-          if (rr.status === 'ok' && rr.result !== undefined) {
-            const variantResults = { ...actualResults, [c.id]: rr.result };
-            logicEvals += 1;
-            try {
-              const lc = await deps.logicEval(req.logic, variantResults as JsonValue);
-              if (isTriStr(lc)) variantC = lc;
-            } catch {
-              variantC = null;
-            }
-          }
-        } catch {
-          variantC = null;
-        }
+          if (rr.status !== 'ok' || rr.result === undefined) throw new Error(rr.message || rr.status);
+          const variantResults = { ...actualResults, [c.id]: rr.result };
+          logicEvals += 1;
+          return checkedStep('elimination', 'logic_eval', checks, async () => {
+            const lc = await deps.logicEval(req.logic, variantResults as JsonValue);
+            if (!isTriStr(lc)) throw new Error('消元公式未返回三值');
+            return lc;
+          });
+        });
 
-        const unchanged = variantC !== null && variantC === computedConclusion;
+        const unchanged = variantC === computedConclusion;
         const ev = (c.evidence || []).find((e) => e.argIndex === argIndex);
         const base = {
           claimId: c.id,
@@ -537,7 +525,7 @@ export async function runSelfCheck(rawReq: unknown, deps: SelfCheckDeps): Promis
             ...base,
             label: '关键前提',
             variantConclusion: variantC,
-            reason: `把该参数改为未知后，结论由 ${computedConclusion} 变为 ${variantC ?? '无法确定（模型或公式报错）'}；该事实是结论成立的关键前提，须人工核对原话`,
+            reason: `把该参数改为未知后，结论由 ${computedConclusion} 变为 ${variantC}；该事实是结论成立的关键前提，须人工核对原话`,
           });
         }
       }

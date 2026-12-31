@@ -2,6 +2,7 @@
 // MCP server exposing upstream model lookup/execution, selfcheck, fulltext search and graph gap check tools (6 read-only tools).
 // Supports stdio (sizhi mcp / direct run) and Streamable HTTP (sizhi serve) via shared server factory.
 
+import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -156,11 +157,11 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     annotations: READ_ONLY_ANNOTATIONS,
   }, async ({ request }) => {
     try {
-      const deps = await ensureDeps();
-      const report = await selfCheckUseCase(deps, request);
+      const report = await selfCheckUseCase(ensureDeps, request);
       return textResult(report);
     } catch (e) {
-      return textResult({ ok: false, error: `请求格式或执行错误：${errText(e)}` }, true);
+      if (e instanceof SelfCheckFailure) return textResult(e.toJSON(), true);
+      return textResult({ ok: false, error: '自证未完成，请检查运行环境。' }, true);
     }
   });
 

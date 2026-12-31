@@ -2,6 +2,7 @@
 // Agent-friendly CLI for model lookup, model execution and selfcheck (论据自证).
 // Exit codes: 0 = pass (验证通过); 1 = rejected (打回重写); 2 = bad request / runtime error.
 
+import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -119,20 +120,28 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
   if (opts.stdinText !== undefined) rawText = opts.stdinText;
   else if (flags.stdin || rest.length === 0) rawText = await readStdin(opts.stdinStream || process.stdin);
   else rawText = fs.readFileSync(path.resolve(rest[0]), 'utf8');
-  if (!rawText.trim()) throw new Error('自证输入为空（请提供 JSON 文件路径或通过 --stdin 输入）');
+
   let parsed;
   try {
     parsed = JSON.parse(rawText);
-  } catch (e) {
-    throw new Error(`自证输入不是合法 JSON：${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    const issue = new SelfCheckFailure('input', 'request', [], new Error('自证输入不是合法 JSON'));
+    (opts.stderr || process.stderr).write(JSON.stringify(issue) + '\n');
+    return 2;
   }
 
   const modelEngine = flags.engine === 'native' ? 'native' : 'wasm';
-  const deps = await getNodeRuntimeDeps(modelEngine, ROOT, modelEngine === 'wasm' ? bridgeOpts : {});
-  const report = await selfCheckUseCase(deps, parsed);
-  if (flags.text) outStream.write(report.textDiagnostic + '\n');
-  else outStream.write(compactJson(report) + '\n');
-  return report.overall === 'rejected' ? 1 : 0;
+  try {
+    const load = () => getNodeRuntimeDeps(modelEngine, ROOT, modelEngine === 'wasm' ? bridgeOpts : {});
+    const report = await selfCheckUseCase(load, parsed);
+    if (flags.text) outStream.write(report.textDiagnostic + '\n');
+    else outStream.write(compactJson(report) + '\n');
+    return report.overall === 'rejected' ? 1 : 0;
+  } catch (error) {
+    if (!(error instanceof SelfCheckFailure)) throw error;
+    (opts.stderr || process.stderr).write(JSON.stringify(error.toJSON()) + '\n');
+    return 2;
+  }
 }
 
 if (!IS_BUNDLED && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

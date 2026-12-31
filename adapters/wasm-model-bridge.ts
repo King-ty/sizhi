@@ -16,8 +16,6 @@ export interface SharedWasmModelBridgeOptions {
   maxCachedPacks?: number;
 }
 
-const DEFAULT_PACK: WasmPackEntry = { mjs: 'bridge_models.mjs', wasm: 'bridge_models.wasm' };
-
 export function callModelOnModule(mod: EmscriptenBridgeModule, modelId: string, argsJson: string): string {
   const ptr = Number(mod.ccall('bridge_call_c', 'number', ['string', 'string'], [modelId, argsJson]));
   if (!ptr) return JSON.stringify({ ok: false, error: 'WASM 返回空指针' });
@@ -77,9 +75,10 @@ export class WasmModelBridge implements ModelBridge {
         if (j && Array.isArray(j.packs) && j.packs.length > 0) {
           return { packs: j.packs, modelToPack: j.modelToPack || null, upstreamCommit: j.upstreamCommit };
         }
-        return { packs: [DEFAULT_PACK], modelToPack: null };
-      }).catch(() => ({ packs: [DEFAULT_PACK], modelToPack: null }));
+        throw new Error('wasm-packs.json 缺少有效的 WASM 分包目录');
+      });
       this.indexPromise = p;
+      p.catch(() => { if (this.indexPromise === p) this.indexPromise = null; });
     }
     return this.indexPromise;
   }
@@ -93,7 +92,7 @@ export class WasmModelBridge implements ModelBridge {
     }
     const p = (async () => {
       const idx = await this.loadPackIndex();
-      const entry = idx.packs[packIndex] || idx.packs[0];
+      const entry = idx.packs[packIndex];
       if (!entry) throw new Error('wasm-packs.json 中没有可用分包');
       const factory = await this.loadGlue(entry.mjs, entry);
       const wasmBytes = await this.resources.readBytes(joinRelPath(this.wasmBase, entry.wasm || 'bridge_models.wasm'));

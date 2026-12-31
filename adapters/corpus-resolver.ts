@@ -1,3 +1,4 @@
+import { sha256Hex } from '../lib/selfcheck/sha256.ts';
 import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import { joinRelPath } from '../lib/bridge/resource-source.ts';
 import type { CorpusBundle, CorpusFileEntry } from '../lib/verify/types.ts';
@@ -29,6 +30,11 @@ export function buildCorpusResolverFromRegistry(
         const pack = j as { format?: string; files?: CorpusFileEntry[] };
         if (!pack || pack.format !== 'sizhi-corpus-pack' || !Array.isArray(pack.files)) {
           throw new Error(`语料分包格式错误：${packPath}`);
+        }
+        for (const file of pack.files) {
+          if (typeof file?.text !== 'string' || sha256Hex(file.text) !== file.sha256) {
+            throw new Error(`锁定语料内容摘要不符：${packPath}`);
+          }
         }
         return pack.files;
       });

@@ -43,14 +43,8 @@ export function runModelUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: stri
   return deps.bridge.run(modelId, args);
 }
 
-export function selfCheckUseCase(deps: RuntimeDeps, request: unknown): Promise<SelfCheckReport> {
-  return runSelfCheck(request, {
-    bridge: deps.bridge,
-    logicEval: deps.logicEval,
-    corpus: deps.corpus,
-    corpusResolver: deps.corpusResolver,
-    upstreamCommit: deps.upstreamCommit || deps.corpus.upstreamCommit,
-  });
+export function selfCheckUseCase(deps: RuntimeDeps | (() => Promise<RuntimeDeps>), request: unknown): Promise<SelfCheckReport> {
+  return runSelfCheck(request, deps);
 }
 
 export type VerifyQuoteDeps = Parameters<typeof runQuoteChecks>[1];
