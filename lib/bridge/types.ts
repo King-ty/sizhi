@@ -162,6 +162,7 @@ export interface RunResult {
 }
 
 export interface ModelBridge {
+  getUpstreamCommit?(): Promise<string>;
   listModels(filter?: { lawId?: string; text?: string; includeUnsupported?: boolean }): Promise<ModelSummary[]>;
   getModelSpec(modelId: string): Promise<ModelSpec>;
   run(modelId: string, args: JsonValue[]): Promise<RunResult>;

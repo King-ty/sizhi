@@ -1,17 +1,16 @@
 import { useRunGuard } from '../useRunGuard.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../../lib/bridge/types.ts';
-import type { DraftRule, Expr, Tri, VarDecl } from '../../lib/ir/types.ts';
-import { evalRule } from '../../lib/ir/eval.ts';
+import type { Binding, DraftRule, Expr, VarDecl } from '../../lib/ir/types.ts';
 import { ruleToZhLines, triToZh, unitToZh } from '../../lib/ir/print.ts';
 import type { ModelInputMapping, MappingBinding } from '../../lib/collide/mapping.ts';
 import { ResultConversionEditor, UnitSelect } from './ResultConversionEditor.tsx';
 import { describeConversion } from '../../lib/collide/result-conversion.ts';
-import { buildModelArgs, extractModelConclusion, mappingIssue } from '../../lib/collide/mapping.ts';
-import { isConflict, runCollisionBatch, type CollisionSummary, type ConflictMode, type CollisionCase } from '../../lib/collide/engine.ts';
-import { generateCandidateBindings } from '../../lib/collide/candidates.ts';
-import { minimizeBindingAsync } from '../../lib/collide/minimize.ts';
-import { buildReport, renderMarkdownReport, type CollisionReport } from '../../lib/collide/report.ts';
+import { mappingIssue } from '../../lib/collide/mapping.ts';
+import { cancelSummary, evaluateComparison, runCollisionBatch, type CollisionSummary, type ConflictMode } from '../../lib/collide/engine.ts';
+import { planRuleBindings, type CandidatePlan } from '../../lib/collide/candidates.ts';
+import { simplifyConfirmed } from '../../lib/collide/minimize.ts';
+import { buildReport, countLine, renderMarkdownReport, type CollisionReport } from '../../lib/collide/report.ts';
 import { generateZ3Bindings } from '../../lib/z3/generate.ts';
 import type { Z3WorkerClient } from '../../lib/z3/client.ts';
 import { buildStarterForModel } from '../starter.ts';
@@ -66,7 +65,7 @@ export function WorkbenchPage(props: Props) {
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState('');
   const [importOk, setImportOk] = useState(false);
-  const cancelRef = useRef(false);
+  const cancelRef = useRef<AbortController | null>(null);
   const beginRun = useRunGuard();
   useLayoutEffect(() => {
     beginRun();
@@ -77,6 +76,7 @@ export function WorkbenchPage(props: Props) {
     setProgressRatio(null);
     setProgress('尚未运行');
     setZ3UsedLast(false);
+    return () => cancelRef.current?.abort();
   }, [beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
 
   useEffect(() => {
@@ -115,17 +115,9 @@ export function WorkbenchPage(props: Props) {
     setDraft({ ...draft, vars: [...draft.vars, v] });
   };
 
-  const asyncCollisionCheck = async (input: Record<string, Tri | number>): Promise<{ ok: boolean; draftC: Tri; modelC: Tri | null }> => {
-    if (!mapping) return { ok: false, draftC: 'undetermined', modelC: null };
-    const draftC = evalRule(draft, input).conclusion;
-    if (draftC === 'undetermined') return { ok: false, draftC, modelC: null };
-    const args = buildModelArgs(mapping, input);
-    const r = await bridge.run(mapping.modelId, args);
-    if (r.status !== 'ok' || r.result === undefined) return { ok: false, draftC, modelC: null };
-    const modelC = extractModelConclusion(r.result, mapping.resultExtract, input, spec?.result);
-    if (modelC === null) return { ok: false, draftC, modelC: null };
-    const conflict = isConflict(draftC, modelC, conflictMode);
-    return { ok: conflict, draftC, modelC };
+  const cancelCheck = () => {
+    cancelRef.current?.abort();
+    setProgress('正在停止，整理已运行的结果…');
   };
 
   const runCheck = async () => {
@@ -138,74 +130,81 @@ export function WorkbenchPage(props: Props) {
     }
     setRunning(true);
     setRunError('');
-    cancelRef.current = false;
+    const controller = new AbortController();
+    cancelRef.current = controller;
+    const shouldCancel = () => !current() || controller.signal.aborted;
+    const yieldControl = () => new Promise<void>(resolve => setTimeout(resolve, 0));
     setProgress('准备输入场景…');
     setProgressRatio(null);
-    let z3Used = false;
+    const z3Used = runMode === 'z3';
     try {
-      let candidates: Record<string, Tri | number>[] = [];
+      let candidates: CandidatePlan | Binding[] = [];
       let isExhaustive = false;
       let methodLabel = '';
-
       if (runMode === 'z3') {
-        z3Used = true;
-        if (!z3ClientRef.current) z3ClientRef.current = new (await import('../../lib/z3/client.ts')).Z3WorkerClient();
-        const client = z3ClientRef.current;
-        const wasmBase = new URL(`${import.meta.env.BASE_URL || './'}wasm-z3/`.replace(/\/\.\//g, '/'), document.baseURI).href;
-        if (!z3InitRef.current) {
-          if (!current()) return;
-          setProgress('正在加载 Z3 WASM…');
-          await client.init(wasmBase);
-          z3InitRef.current = true;
+        methodLabel = `Z3 帮出题（目标为草案结论 ${z3Target === 'draft-yes' ? '成立' : '不成立'}，最多 60 组）+ 原版模型直调`;
+        const disposeWorker = () => {
+          z3ClientRef.current?.dispose();
+          z3ClientRef.current = null;
+          z3InitRef.current = false;
+        };
+        controller.signal.addEventListener('abort', disposeWorker, { once: true });
+        try {
+          const { Z3WorkerClient } = await import('../../lib/z3/client.ts');
+          if (!shouldCancel()) {
+            const client = z3ClientRef.current ??= new Z3WorkerClient();
+            if (!z3InitRef.current) {
+              setProgress('正在加载 Z3 WASM…');
+              const wasmBase = new URL(`${import.meta.env.BASE_URL || './'}wasm-z3/`.replace(/\/\.\//g, '/'), document.baseURI).href;
+              await client.init(wasmBase);
+              if (!shouldCancel()) z3InitRef.current = true;
+            }
+            if (!shouldCancel()) {
+              setProgress('Z3 正在生成测试场景…');
+              const numericBounds: Record<string, { lo: number; hi: number }> = {};
+              for (const v of draft.vars) if (v.type === 'int') numericBounds[v.id] = { lo: 0, hi: z3Max };
+              const gen = await generateZ3Bindings(draft, req => client.solve(req), { target: z3Target, count: 60, numericBounds, shouldCancel });
+              candidates = gen.bindings;
+            }
+          }
+        } catch (error) {
+          if (!shouldCancel()) {
+            disposeWorker();
+            throw error;
+          }
+        } finally {
+          controller.signal.removeEventListener('abort', disposeWorker);
         }
-        if (!current()) return;
-        setProgress('Z3 正在生成测试场景…');
-        const numericBounds: Record<string, { lo: number; hi: number }> = {};
-        for (const v of draft.vars) if (v.type === 'int') numericBounds[v.id] = { lo: 0, hi: z3Max };
-        const gen = await generateZ3Bindings(draft, (req) => client.solve(req), { target: z3Target, count: 60, numericBounds });
-        candidates = gen.bindings;
-        methodLabel = `Z3 帮出题（目标：草案结论 ${z3Target === 'draft-yes' ? '成立' : '不成立'}）+ 原版模型直调`;
-      } else if (runMode === 'exhaustive') {
-        const gen = generateCandidateBindings(draft.vars, 20_000);
-        candidates = gen.bindings;
-        isExhaustive = gen.exhaustive;
-        methodLabel = isExhaustive ? '三值输入全组合穷举' : '混合参数边界枚举（非全组合穷举）';
       } else {
-        const gen = generateCandidateBindings(draft.vars, 3000);
-        candidates = gen.bindings;
-        methodLabel = '预计算/参数阶梯样本对撞';
+        const plan = planRuleBindings(draft, runMode === 'sample' ? 3000 : 20_000);
+        candidates = plan;
+        isExhaustive = runMode === 'exhaustive' && plan.exhaustive;
+        methodLabel = isExhaustive ? '三值输入全组合穷举' : '参数阶梯与阈值抽样';
       }
 
       if (!current()) return;
-      setProgress(`开始对撞 0 / ${candidates.length}…`);
-      setProgressRatio({ done: 0, total: Math.max(1, candidates.length) });
+      const planned = Array.isArray(candidates) ? candidates.length : candidates.plannedCount;
+      setProgress(`开始对撞 0 / ${planned}…`);
+      setProgressRatio({ done: 0, total: Math.max(1, planned) });
       const rawSummary = await runCollisionBatch(draft, mapping, bridge, candidates, conflictMode, {
-        isExhaustive,
-        maxCases: 200,
-        shouldCancel: () => !current() || cancelRef.current,
+        isExhaustive, maxCases: 200, shouldCancel, yieldControl,
         onProgress: (done, total) => {
-          if (!current()) return;
+          if (shouldCancel() || (done % 64 !== 0 && done !== total)) return;
           setProgress(`已运行 ${done} / ${total}`);
           setProgressRatio({ done, total: Math.max(1, total) });
         },
       });
 
-      // Minimize top few counterexamples using live bridge checks.
       if (!current()) return;
-      const top: CollisionCase[] = rawSummary.cases.slice(0, 5);
-      const minimized: CollisionCase[] = [];
-      for (const c of top) {
-        const minInput = await minimizeBindingAsync(draft, c.input, async (b) => (await asyncCollisionCheck(b)).ok);
-        if (!current()) return;
-        const chk = await asyncCollisionCheck(minInput);
-        minimized.push({ input: minInput, modelArgs: buildModelArgs(mapping, minInput), draftConclusion: chk.draftC, modelConclusion: chk.modelC ?? c.modelConclusion });
-      }
-      const finalCases = [...minimized, ...rawSummary.cases.slice(top.length)];
-      const finalSummary: CollisionSummary = { ...rawSummary, cases: finalCases, notes: [...rawSummary.notes, '前几条展示的反例已做参数最小化精简'] };
-
+      if (!shouldCancel() && rawSummary.cases.length) setProgress('正在复核简化的反例…');
+      const simplified = await simplifyConfirmed(draft, rawSummary,
+        input => evaluateComparison(draft, mapping, bridge, spec, input), { shouldCancel, yieldControl });
+      const upstreamCommit = await bridge.getUpstreamCommit?.().catch(() => 'unknown') ?? 'unknown';
+      if (!current()) return;
+      const finalSummary = shouldCancel() ? cancelSummary(simplified) : simplified;
       const report = buildReport({
         generatedAt: new Date().toISOString(),
-        upstreamCommit: await getUpstreamCommit(),
+        upstreamCommit,
         draftTitle: draft.title,
         draftSummaryLines: ruleToZhLines(draft),
         modelId: spec.id,
@@ -228,7 +227,7 @@ export function WorkbenchPage(props: Props) {
       const md = renderMarkdownReport(report);
       setSummary(finalSummary);
       setZ3UsedLast(z3Used);
-      setProgress(`完成：测试 ${finalSummary.testedCount} 组，确认冲突 ${finalSummary.conflictCount} 处`);
+      setProgress(`${finalSummary.cancelled ? '已取消，分析未完成' : '运行结束'}。已测 ${finalSummary.completedCount} 组，确认冲突 ${finalSummary.conflictCount} 处。`);
       props.onReport(report, md);
     } catch (e) {
       if (!current()) return;
@@ -400,7 +399,7 @@ export function WorkbenchPage(props: Props) {
             <button type="button" className="btn-primary" data-testid="run-check-btn" disabled={running || !!issue} onClick={runCheck}>
               {running ? '运行中…' : '开始检查'}
             </button>
-            <button type="button" className="btn" data-testid="cancel-check-btn" disabled={!running} onClick={() => { cancelRef.current = true; }}>取消</button>
+            <button type="button" className="btn" data-testid="cancel-check-btn" disabled={!running} onClick={cancelCheck}>取消</button>
           </div>
           <div className="progress-text" data-testid="progress-text">{progress}</div>
           {progressRatio && <progress data-testid="run-progress-bar" value={progressRatio.done} max={progressRatio.total} style={{ width: '100%' }} />}
@@ -413,6 +412,8 @@ export function WorkbenchPage(props: Props) {
       {summary && spec && (
         <section className="panel" data-testid="results-section" data-z3-used={z3UsedLast ? 'true' : 'false'} data-engine={engine}>
           <h2>对撞结果</h2>
+          {summary.cancelled && <p role="status" className="warn-text">已取消，分析未完成</p>}
+          <p data-testid="run-counts">{countLine(summary)}</p>
           <div className="summary-cards">
             <div className="stat-box" data-testid="evidence-level" data-level={summary.evidenceLevel}>{LEVEL_TEXT[summary.evidenceLevel]}</div>
             <div className="stat-box">冲突处数：<strong data-testid="conflict-count">{summary.conflictCount}</strong></div>
@@ -425,7 +426,7 @@ export function WorkbenchPage(props: Props) {
           {summary.failures.length > 0 && <details data-testid="comparison-failures"><summary>查看未完成的输入示例</summary>
             <ul>{summary.failures.map(f => <li key={f.index}>输入 #{f.index} · {f.reason}</li>)}</ul>
           </details>}
-          {z3UsedLast && <div className="ok-text" data-testid="z3-status">Z3 WASM 出题与原版模型对撞已完成，报告已生成。</div>}
+          {z3UsedLast && !summary.cancelled && <div className="ok-text" data-testid="z3-status">Z3 WASM 出题与原版模型对撞已完成，报告已生成。</div>}
           <div className="conflict-cards" data-testid="conflict-cards">
             {summary.validCount > 0 && summary.cases.length === 0 && <div className="muted" data-testid="no-conflict-cards">该输入范围内未找到满足当前冲突口径的组合。</div>}
             {summary.cases.slice(0, 30).map((c, i) => (
@@ -441,6 +442,7 @@ export function WorkbenchPage(props: Props) {
                     ))}
                   </tbody>
                 </table>
+                {c.simplified && <details><summary>经实算复核的简化输入</summary><pre>{JSON.stringify(c.simplified.input, null, 2)}</pre></details>}
                 <details>
                   <summary>对应模型实际参数 JSON</summary>
                   <pre className="small mono">{JSON.stringify(c.modelArgs)}</pre>
@@ -550,15 +552,4 @@ function describeMappingLine(b: MappingBinding, vars: VarDecl[]): string {
   if (b.source === 'const') return `模型参数 ${b.argIndex + 1} = 固定值 ${JSON.stringify(b.constValue ?? null)}`;
   const v = vars.find((x) => x.id === b.varId);
   return `模型参数 ${b.argIndex + 1} ← 草案变量「${v?.label || b.varId}」${b.factor && b.factor !== 1 ? `（×${b.factor}）` : ''}`;
-}
-
-async function getUpstreamCommit(): Promise<string> {
-  // Read from manifest fetch through StaticRunner source or fallback marker fetched from static manifest.
-  try {
-    const resp = await fetch(`${import.meta.env.BASE_URL || './'}model-data/models-index.json`.replace(/([^:]\/)\/+/g, '$1'));
-    const j = await resp.json();
-    return String(j.upstreamCommit || 'unknown');
-  } catch {
-    return 'unknown';
-  }
 }
