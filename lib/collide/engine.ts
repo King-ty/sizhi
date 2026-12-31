@@ -4,14 +4,43 @@ import { generateCandidateBindings, uniqueCandidates, type CandidatePlan } from 
 import type { JsonValue, ModelBridge, ModelSpec } from '../bridge/types.ts';
 import { buildModelArgs, extractModelConclusion, mappingIssue, type ModelInputMapping } from './mapping.ts';
 
-export type ConflictMode = 'both-opposite' | 'draft-yes-model-no' | 'draft-no-model-yes';
+export const conflictLabels = {
+  'both-opposite': '双向相反即冲突',
+  'draft-yes-model-no': '草案成立而模型否定',
+  'draft-no-model-yes': '草案否定而模型成立',
+  'strict-equivalence': '严格等价检查（三值不同即冲突）',
+} as const;
+export type ConflictMode = keyof typeof conflictLabels;
+
+export const relationLabels = {
+  'same': '结论相同',
+  'draft-yes-model-no': '相反 · 草案成立，模型不成立',
+  'draft-no-model-yes': '相反 · 草案不成立，模型成立',
+  'more-certain': '草案更确定',
+  'less-certain': '草案更不确定',
+} as const;
+export type Relation = keyof typeof relationLabels;
+
+export function comparison(draft: Tri, model: Tri): Relation {
+  if (draft === model) return 'same';
+  if (draft === 'undetermined') return 'less-certain';
+  if (model === 'undetermined') return 'more-certain';
+  return draft === 'established' ? 'draft-yes-model-no' : 'draft-no-model-yes';
+}
+
+export function countsAsConflict(relation: Relation, mode: ConflictMode): boolean {
+  if (mode === 'strict-equivalence') return relation !== 'same';
+  if (mode === 'both-opposite') return relation === 'draft-yes-model-no' || relation === 'draft-no-model-yes';
+  return mode === relation;
+}
 
 export interface CollisionCase {
   input: Binding;
   modelArgs: JsonValue[];
   draftConclusion: Tri;
   modelConclusion: Tri;
-  simplified?: Omit<CollisionCase, "simplified">;
+  relation: Relation;
+  simplified?: Omit<CollisionCase, 'simplified'>;
 }
 
 export interface CollisionSummary {
@@ -24,6 +53,11 @@ export interface CollisionSummary {
   exhaustive: boolean;
   testedCount: number;
   conflictCount: number;
+  conflictMode: ConflictMode;
+  relationCounts: Record<Relation, number>;
+  oppositeCount: number;
+  differenceCount: number;
+  otherDifferences: CollisionCase[];
   uncoveredCount: number;
   cases: CollisionCase[];
   notes: string[];
@@ -35,15 +69,7 @@ export interface CollisionSummary {
 }
 
 export function isConflict(draft: Tri, model: Tri, mode: ConflictMode): boolean {
-  if (draft === 'undetermined' || model === 'undetermined') return false;
-  switch (mode) {
-    case 'both-opposite':
-      return draft !== model;
-    case 'draft-yes-model-no':
-      return draft === 'established' && model === 'negated';
-    case 'draft-no-model-yes':
-      return draft === 'negated' && model === 'established';
-  }
+  return countsAsConflict(comparison(draft, model), mode);
 }
 
 type Failure = Omit<CollisionSummary['failures'][number], 'index'>;
@@ -59,7 +85,7 @@ export async function evaluateComparison(
     if (res.status !== 'ok' || res.result === undefined) return { kind: 'execution', reason: '模型调用失败或没有返回值' };
     const modelConclusion = extractModelConclusion(res.result, mapping.resultExtract, input, spec.result);
     if (modelConclusion === null) return { kind: 'extraction', reason: '返回值不含指定字段或下标，或实际类型与声明不符' };
-    return { input, modelArgs, draftConclusion, modelConclusion };
+    return { input, modelArgs, draftConclusion, modelConclusion, relation: comparison(draftConclusion, modelConclusion) };
   } catch {
     return { kind: 'execution', reason: '模型参数映射或执行中断，请单独复查该输入' };
   }
@@ -85,6 +111,7 @@ export async function runCollisionBatch(
   mode: ConflictMode,
   opts: RunControl & { maxCases?: number; isExhaustive?: boolean; onProgress?: (done: number, total: number) => void } = {},
 ): Promise<CollisionSummary> {
+  if (!Object.hasOwn(conflictLabels, mode)) throw new Error('请选择有效的比较口径。');
   const spec = await bridge.getModelSpec(mapping.modelId);
   const issue = mappingIssue(rule, mapping, spec);
   if (issue) throw new Error(issue);
@@ -95,6 +122,10 @@ export async function runCollisionBatch(
   let validCount = 0, unknownCount = 0, extractionFailureCount = 0, executionFailureCount = 0;
   let startedCount = 0, completedCount = 0, conflictCount = 0, uncoveredCount = 0;
   const cases: CollisionCase[] = [];
+  const otherDifferences: CollisionCase[] = [];
+  const relationCounts: Record<Relation, number> = {
+    'same': 0, 'draft-yes-model-no': 0, 'draft-no-model-yes': 0, 'more-certain': 0, 'less-certain': 0,
+  };
   // A caller's request to exhaust a domain is not evidence that the domain was exhausted.
   let fullDomain = !!opts.isExhaustive && rule.vars.every(v => v.type === 'tri') && 3 ** rule.vars.length === plannedCount;
   const iterator = inputs[Symbol.iterator]();
@@ -115,9 +146,12 @@ export async function runCollisionBatch(
     } else {
       validCount++;
       if (c.modelConclusion === 'undetermined' || c.draftConclusion === 'undetermined') unknownCount++;
-      if (isConflict(c.draftConclusion, c.modelConclusion, mode)) {
+      relationCounts[c.relation]++;
+      if (countsAsConflict(c.relation, mode)) {
         conflictCount++;
         if (cases.length < maxCases) cases.push(c);
+      } else if (c.relation !== 'same' && relationCounts[c.relation] <= maxCases) {
+        otherDifferences.push(c);
       }
     }
     completedCount++;
@@ -131,7 +165,14 @@ export async function runCollisionBatch(
   if (!complete) notes.push('存在未完成的比较，不能给出全域无冲突结论。');
   if (failures.length) notes.push('错误示例最多列出 20 项，编号按独立输入顺序从零开始。');
   if (conflictCount > cases.length) notes.push(`已确认 ${conflictCount} 组冲突，仅列出前 ${cases.length} 组。`);
-  const summary: CollisionSummary = { evidenceLevel, exhaustive, testedCount: completedCount, validCount, unknownCount,
+  const oppositeCount = relationCounts['draft-yes-model-no'] + relationCounts['draft-no-model-yes'];
+  const differenceCount = validCount - relationCounts.same;
+  if (differenceCount > conflictCount + otherDifferences.length) {
+    notes.push(`其他差异按类别最多各列 ${maxCases} 组，统计包含所有有效比较。`);
+  }
+  if (!exhaustive && mode === 'strict-equivalence') notes.push('未穷举有效全域，不能由本轮结果推出三值等价。');
+  const summary: CollisionSummary = { conflictMode: mode, relationCounts, oppositeCount, differenceCount, otherDifferences,
+    evidenceLevel, exhaustive, testedCount: completedCount, validCount, unknownCount,
     plannedCount, startedCount, completedCount, notRunCount: plannedCount - startedCount, executionFailureCount,
     extractionFailureCount, failures, conflictCount, uncoveredCount, cases, notes, cancelled: false };
   return opts.shouldCancel?.() ? cancelSummary(summary) : summary;

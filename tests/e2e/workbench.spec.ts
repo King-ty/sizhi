@@ -292,3 +292,34 @@ test('Z3 加载期间取消仍可导出，下一次使用新 Worker', async ({ p
   await page.getByTestId('run-check-btn').click();
   await expect(page.getByTestId('z3-status')).toBeVisible({ timeout: 60_000 });
 });
+
+test('行政许可第 41 条，对照只取第一条件的草案。方向、确定性、严格等价与 Z3 一致', async ({ page }) => {
+  await page.goto('/#workbench');
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art41NationalEffect');
+  await page.getByTestId('add-when-btn').click();
+  await expect(page.getByTestId('when-trivar-0')).toHaveValue('x1');
+  for (const [mode, conflicts, useSolver] of [
+    ['both-opposite', 1, false], ['draft-no-model-yes', 0, false], ['strict-equivalence', 3, false], ['strict-equivalence', 3, true],
+  ] as const) {
+    if (useSolver) {
+      await page.getByTestId('run-mode').selectOption('z3');
+      await expect(page.getByTestId('z3-target')).toHaveValue('draft-any');
+    }
+    await page.getByTestId('conflict-mode').selectOption(mode);
+    await expect(page.getByTestId('report-json-text')).toHaveCount(0);
+    await page.getByTestId('run-check-btn').click();
+    await expect(page.getByTestId('conflict-count')).toHaveText(String(conflicts), { timeout: 60_000 });
+    await expect(page.getByTestId('tested-count')).toHaveText('9');
+    await expect(page.getByTestId('comparison-mode')).toContainText('相反 1 组，草案更确定 1 组，草案更不确定 1 组，相同 6 组');
+    const r = JSON.parse(await page.getByTestId('report-json-text').inputValue());
+    expect(r).toMatchObject({ conflictMode: mode, differenceCount: 3, oppositeCount: 1, conflictCount: conflicts, exhaustive: !useSolver });
+    const md = await page.getByTestId('report-md-text').inputValue();
+    expect(md).toContain(await page.getByTestId('report-comparison').innerText());
+    if (conflicts === 1) {
+      await page.getByTestId('other-differences').locator('summary').click();
+      await expect(page.getByTestId('other-differences')).toContainText('草案更不确定');
+      await expect(page.getByTestId('other-differences')).toContainText('undetermined');
+    }
+  }
+});

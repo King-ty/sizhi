@@ -1,11 +1,11 @@
 import type { DraftRule, VarValue } from '../ir/types.ts';
-import { blockingClause, buildZ3SolveRequest, smtIntToTri, type SmtTerm, type Z3SolveRequest, type Z3SolveResult } from './smt-term.ts';
+import { blockingClause, buildZ3SolveRequest, smtIntToTri, type SmtTerm, type Z3Target, type Z3SolveRequest, type Z3SolveResult } from './smt-term.ts';
 import type { Binding } from '../ir/types.ts';
 
 export type SolveFn = (req: Z3SolveRequest) => Promise<Z3SolveResult>;
 
 export interface GenerateOptions {
-  target: 'draft-yes' | 'draft-no';
+  target: Z3Target;
   count: number;
   shouldCancel?: () => boolean;
   extraConstraints?: SmtTerm[];
@@ -18,14 +18,7 @@ export async function generateZ3Bindings(rule: DraftRule, solve: SolveFn, opts: 
   let exhausted = false;
   for (let i = 0; i < opts.count; i += 1) {
     if (opts.shouldCancel?.()) break;
-    const req = buildZ3SolveRequest(rule, extra, opts.target);
-    if (opts.numericBounds) {
-      req.vars = req.vars.map((v) => {
-        if (v.sort !== 'int' || !opts.numericBounds?.[v.name]) return v;
-        const b = opts.numericBounds[v.name];
-        return { ...v, lo: b.lo, hi: b.hi };
-      });
-    }
+    const req = buildZ3SolveRequest(rule, extra, opts.target, opts.numericBounds);
     let res: Z3SolveResult;
     try { res = await solve(req); }
     catch (error) {

@@ -1,4 +1,4 @@
-import { cancelSummary, type CollisionCase, type CollisionSummary, type RunControl } from './engine.ts';
+import { cancelSummary, countsAsConflict, type CollisionCase, type CollisionSummary, type RunControl } from './engine.ts';
 import type { Binding, DraftRule, VarDecl } from '../ir/types.ts';
 
 export type IsCollisionFn = (input: Binding) => boolean;
@@ -91,7 +91,7 @@ export async function simplifyConfirmed(
     const check = async (input: Binding) => {
       const actual = await evaluate(input);
       if ('kind' in actual) throw new Error('无法复核简化输入');
-      return actual.draftConclusion === original.draftConclusion && actual.modelConclusion === original.modelConclusion
+      return countsAsConflict(actual.relation, summary.conflictMode) && actual.draftConclusion === original.draftConclusion && actual.modelConclusion === original.modelConclusion
         ? actual : null;
     };
     try {

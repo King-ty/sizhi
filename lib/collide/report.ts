@@ -1,7 +1,7 @@
 import type { ResultExtract } from './result-conversion.ts';
 import { triToZh } from '../ir/print.ts';
 import type { Tri } from '../ir/types.ts';
-import type { CollisionSummary } from './engine.ts';
+import { conflictLabels, relationLabels, type CollisionSummary } from './engine.ts';
 import { articleOrigin, type ReportSources } from './report-sources.ts';
 import type { JsonValue, ModelSource } from '../bridge/types.ts';
 
@@ -82,6 +82,11 @@ export function buildReport(input: CollisionReportInput): CollisionReport {
   };
 }
 
+export function comparisonLine(s: CollisionSummary): string {
+  const c = s.relationCounts;
+  return `${conflictLabels[s.conflictMode]}。相反 ${s.oppositeCount} 组，草案更确定 ${c['more-certain']} 组，草案更不确定 ${c['less-certain']} 组，相同 ${c.same} 组。`;
+}
+
 export function countLine(s: CollisionSummary): string {
   return `计划 ${s.plannedCount} 组，开始 ${s.startedCount} 组，完成 ${s.completedCount} 组，未执行 ${s.notRunCount} 组。`;
 }
@@ -96,6 +101,7 @@ export function renderMarkdownReport(r: CollisionReport): string {
   lines.push(`- 对撞方法：${r.methodLabel}${r.z3Used ? '（含 Z3 辅助出题）' : ''}`);
   if (r.cancelled) lines.push('- **已取消，分析未完成**');
   lines.push(`- ${countLine(r)}`);
+  lines.push(`- 比较口径 · ${comparisonLine(r)}`);
   lines.push(`- 证据等级：**${LEVEL_ZH[r.evidenceLevel]}**`);
   lines.push(`- 测试输入数：${r.testedCount}；确认冲突数：${r.conflictCount}；超出覆盖未计入数：${r.uncoveredCount}`);
   lines.push('');
@@ -135,7 +141,7 @@ export function renderMarkdownReport(r: CollisionReport): string {
     lines.push('## 冲突反例（具体输入参数）');
     lines.push('');
     r.cases.forEach((c, i) => {
-      lines.push(`### 反例 ${i + 1}`);
+      lines.push(`### 反例 ${i + 1} · ${relationLabels[c.relation]}`);
       lines.push('');
       lines.push('| 参数 | 取值 |');
       lines.push('| --- | --- |');
@@ -148,6 +154,13 @@ export function renderMarkdownReport(r: CollisionReport): string {
       if (c.simplified) lines.push('', `经实算复核的简化输入 ${JSON.stringify(c.simplified.input)}`);
       lines.push('');
     });
+  }
+  if (r.otherDifferences.length) {
+    lines.push('## 未计入冲突的其他差异', '');
+    for (const c of r.otherDifferences) {
+      lines.push(`- ${relationLabels[c.relation]} · 草案${triToZh(c.draftConclusion)} · 模型${triToZh(c.modelConclusion)} · 输入 ${JSON.stringify(c.input)}`);
+    }
+    lines.push('');
   }
   if (r.notes.length > 0) {
     lines.push('## 备注');

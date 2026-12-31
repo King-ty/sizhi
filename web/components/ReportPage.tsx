@@ -1,6 +1,7 @@
 import { articleOrigin } from '../../lib/collide/report-sources.ts';
 import { triToZh } from '../../lib/ir/print.ts';
-import { countLine, type CollisionReport } from '../../lib/collide/report.ts';
+import { relationLabels } from '../../lib/collide/engine.ts';
+import { comparisonLine, countLine, type CollisionReport } from '../../lib/collide/report.ts';
 
 interface Props {
   report: CollisionReport | null;
@@ -49,6 +50,7 @@ export function ReportPage({ report, markdown }: Props) {
       </div>
       {report.cancelled && <p role="status" className="warn-text">已取消，分析未完成</p>}
       <p data-testid="report-counts">{countLine(report)}</p>
+      <p data-testid="report-comparison">{comparisonLine(report)}</p>
       <div className="meta-grid">
         <div>上游固定版本：<code data-testid="report-commit">{report.upstreamCommit}</code></div>
         <div>对照模型：<code data-testid="report-model-id">{report.modelId}</code></div>
@@ -74,8 +76,10 @@ export function ReportPage({ report, markdown }: Props) {
         <h3>规则与映射</h3>
         {[...report.draftSummaryLines, ...report.mappingTextLines, ...report.modelParamLines].map((line, i) => <div key={i}>{line}</div>)}
         {report.cases.length > 0 && <h3>已确认的冲突</h3>}
-        {report.cases.map((c, i) => <p key={i}>#{i + 1} 草案{triToZh(c.draftConclusion)} · 模型{triToZh(c.modelConclusion)}<br />
+        {report.cases.map((c, i) => <p key={i}>#{i + 1} · {relationLabels[c.relation]} · 草案{triToZh(c.draftConclusion)} · 模型{triToZh(c.modelConclusion)}<br />
           输入 {JSON.stringify(c.input)} {c.simplified && <> · 复核简化输入 {JSON.stringify(c.simplified.input)}</>}</p>)}
+        {report.otherDifferences.length > 0 && <h3>未计入冲突的其他差异</h3>}
+        {report.otherDifferences.map((c, i) => <p key={i}>{relationLabels[c.relation]} · 草案{triToZh(c.draftConclusion)} · 模型{triToZh(c.modelConclusion)} · 输入 {JSON.stringify(c.input)}</p>)}
         {report.failures.map(f => <p key={f.index}>输入 #{f.index} · {f.reason}</p>)}
       </div>
       {report.notes.map((line, i) => <p className="small" key={i}>{line}</p>)}

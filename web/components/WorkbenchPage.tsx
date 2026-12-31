@@ -9,10 +9,11 @@ import type { ModelInputMapping, MappingBinding } from '../../lib/collide/mappin
 import { ResultConversionEditor, UnitSelect } from './ResultConversionEditor.tsx';
 import { describeConversion } from '../../lib/collide/result-conversion.ts';
 import { mappingIssue } from '../../lib/collide/mapping.ts';
-import { cancelSummary, evaluateComparison, runCollisionBatch, type CollisionSummary, type ConflictMode } from '../../lib/collide/engine.ts';
+import { conflictLabels, relationLabels, cancelSummary, evaluateComparison, runCollisionBatch, type CollisionSummary, type ConflictMode } from '../../lib/collide/engine.ts';
 import { planRuleBindings, type CandidatePlan } from '../../lib/collide/candidates.ts';
 import { simplifyConfirmed } from '../../lib/collide/minimize.ts';
-import { buildReport, countLine, renderMarkdownReport, type CollisionReport } from '../../lib/collide/report.ts';
+import { buildReport, comparisonLine, countLine, renderMarkdownReport, type CollisionReport } from '../../lib/collide/report.ts';
+import { z3Targets, type Z3Target } from '../../lib/z3/smt-term.ts';
 import { generateZ3Bindings } from '../../lib/z3/generate.ts';
 import type { Z3WorkerClient } from '../../lib/z3/client.ts';
 import { buildStarterForModel } from '../starter.ts';
@@ -56,7 +57,7 @@ export function WorkbenchPage(props: Props) {
   const issue = spec && mapping ? mappingIssue(draft, mapping, spec) : '请先选择模型并完成映射。';
   const [runMode, setRunMode] = useState<'exhaustive' | 'sample' | 'z3'>('exhaustive');
   const [conflictMode, setConflictMode] = useState<ConflictMode>('both-opposite');
-  const [z3Target, setZ3Target] = useState<'draft-yes' | 'draft-no'>('draft-yes');
+  const [z3Target, setZ3Target] = useState<Z3Target>('draft-any');
   const [z3Max, setZ3Max] = useState(120);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState('尚未运行');
@@ -147,7 +148,7 @@ export function WorkbenchPage(props: Props) {
       let isExhaustive = false;
       let methodLabel = '';
       if (runMode === 'z3') {
-        methodLabel = `Z3 帮出题（目标为草案结论 ${z3Target === 'draft-yes' ? '成立' : '不成立'}，最多 60 组）+ 原版模型直调`;
+        methodLabel = `Z3 帮出题（${z3Targets[z3Target]}，整数范围 0 到 ${z3Max}，最多 60 组）+ 原版模型直调`;
         const disposeWorker = () => {
           z3ClientRef.current?.dispose();
           z3ClientRef.current = null;
@@ -386,19 +387,16 @@ export function WorkbenchPage(props: Props) {
             </select>
             <label>冲突口径：</label>
             <select data-testid="conflict-mode" value={conflictMode} onChange={(e) => setConflictMode(e.target.value as ConflictMode)}>
-              <option value="both-opposite">双向相反即冲突</option>
-              <option value="draft-yes-model-no">草案成立而模型否定</option>
-              <option value="draft-no-model-yes">草案否定而模型成立</option>
+              {Object.entries(conflictLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
             </select>
             {runMode === 'z3' && (
               <>
                 <label>Z3 目标：</label>
                 <select data-testid="z3-target" value={z3Target} onChange={(e) => setZ3Target(e.target.value as typeof z3Target)}>
-                  <option value="draft-yes">草案结论成立</option>
-                  <option value="draft-no">草案结论不成立</option>
+                  {Object.entries(z3Targets).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
                 </select>
                 <label>数值上限：</label>
-                <input type="number" style={{ width: 80 }} data-testid="z3-max-input" value={z3Max} onChange={(e) => setZ3Max(Number(e.target.value) || 100)} />
+                <input type="number" style={{ width: 80 }} data-testid="z3-max-input" value={z3Max} onChange={(e) => setZ3Max(Number(e.target.value))} />
               </>
             )}
           </div>
@@ -421,6 +419,15 @@ export function WorkbenchPage(props: Props) {
           <h2>对撞结果</h2>
           {summary.cancelled && <p role="status" className="warn-text">已取消，分析未完成</p>}
           <p data-testid="run-counts">{countLine(summary)}</p>
+          <p data-testid="comparison-mode">{comparisonLine(summary)}</p>
+          {summary.otherDifferences.length > 0 && <details data-testid="other-differences">
+            <summary>未计入冲突的其他差异（{summary.differenceCount - summary.conflictCount} 组）</summary>
+            {summary.otherDifferences.slice(0, 30).map((c, i) => <p key={i}>
+              <strong>{relationLabels[c.relation]}</strong> · 草案{triToZh(c.draftConclusion)} · 模型{triToZh(c.modelConclusion)}
+              <br /><code>{JSON.stringify(c.input)}</code>
+            </p>)}
+            {summary.otherDifferences.length > 30 && <p>页面预览前 30 组，更多示例见导出报告。</p>}
+          </details>}
           <div className="summary-cards">
             <div className="stat-box" data-testid="evidence-level" data-level={summary.evidenceLevel}>{LEVEL_TEXT[summary.evidenceLevel]}</div>
             <div className="stat-box">冲突处数：<strong data-testid="conflict-count">{summary.conflictCount}</strong></div>
@@ -439,7 +446,7 @@ export function WorkbenchPage(props: Props) {
             {summary.cases.slice(0, 30).map((c, i) => (
               <article className="conflict-card" key={i} data-testid="conflict-card">
                 <div className="row-between">
-                  <strong>冲突场景 #{i + 1}</strong>
+                  <strong>冲突场景 #{i + 1} · {relationLabels[c.relation]}</strong>
                   <span className="tag">草案：{triToZh(c.draftConclusion)} ｜ 模型：{triToZh(c.modelConclusion)}</span>
                 </div>
                 <table className="kv-table" data-testid="case-inputs">
