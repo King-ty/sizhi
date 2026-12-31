@@ -3,6 +3,8 @@
 // search-engine install|remove non-interactive without --yes exit 1 (zero writes), dry-run 0.
 
 import fs from 'node:fs';
+import { accessFailure } from '../adapters/node-network.ts';
+import { pendingDownload } from '../lib/resources/network.ts';
 import { unknownField } from '../lib/bridge/field-names.ts';
 import { searchInput, gapsInput, readBoolean, readInteger, parseInput, gapsSchema } from '../adapters/request-schema.ts';
 import readline from 'node:readline';
@@ -198,6 +200,11 @@ export async function runSearchCli(argv = [], io = {}) {
     else writeOut(formatSearchHuman(res));
     return 0;
   } catch (e) {
+    const pending = pendingDownload(e) ?? accessFailure();
+    if (pending) {
+      writeErr(JSON.stringify(pending.toJSON()) + '\n');
+      return 2;
+    }
     const msg = e instanceof Error ? e.message : String(e);
     if (jsonMode) writeOut(JSON.stringify({ ok: false, error: msg }) + '\n');
     else writeErr(`搜索失败：${msg}\n`);
@@ -260,6 +267,11 @@ export async function runGapsCli(argv = [], io = {}) {
     else writeOut(formatGapsHuman(res));
     return request.strict ? (res.strictOk ? 0 : 1) : 0;
   } catch (e) {
+    const pending = pendingDownload(e) ?? accessFailure();
+    if (pending) {
+      writeErr(JSON.stringify(pending.toJSON()) + '\n');
+      return 2;
+    }
     const msg = e instanceof Error ? e.message : String(e);
     if (jsonMode) writeOut(JSON.stringify({ ok: false, error: msg }) + '\n');
     else writeErr(`查漏失败：${msg}\n`);
@@ -453,6 +465,11 @@ export async function runSearchEngineManageCli(argv = [], io = {}) {
     else writeOut(`移除完成：已删除 ${r.removedCount} 个已安装文件，${installDir} 内其他文件均已保留（现在可继续使用默认 scan 检索引擎）。\n`);
     return 0;
   } catch (e) {
+    const pending = pendingDownload(e) ?? accessFailure();
+    if (pending) {
+      writeErr(JSON.stringify(pending.toJSON()) + '\n');
+      return 2;
+    }
     const msg = e instanceof Error ? e.message : String(e);
     if (jsonMode) writeOut(JSON.stringify({ ok: false, error: msg }) + '\n');
     else writeErr(`search-engine 执行失败：${msg}\n`);

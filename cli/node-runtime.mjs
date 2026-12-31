@@ -13,7 +13,10 @@ import { IndexModelBridge } from '../lib/bridge/index-model-bridge.ts';
 import { joinRelPath } from '../lib/bridge/resource-source.ts';
 import { WasmModelBridge } from '../adapters/wasm-model-bridge.ts';
 import os from 'node:os';
-import { LocalFsSource, CachedHttpSource } from '../adapters/node-resource-sources.ts';
+import { CatalogSource } from '../adapters/node-catalog-source.ts';
+import { isOffline } from '../adapters/node-network.ts';
+import { inventoryPath } from '../lib/resources/manifest.ts';
+import { LocalFsSource } from '../adapters/node-resource-sources.ts';
 import { buildCorpusResolverFromRegistry, createCorpusResolverFromSource, loadCorpusBundleFromSource } from '../adapters/corpus-resolver.ts';
 
 import { DEFAULT_PUBLIC_BASE_URL } from '../lib/bridge/defaults.ts';
@@ -161,47 +164,30 @@ function getLocalFsSource(dir) {
 
 export function resolveNodeResourceSource(root = REPO_ROOT, opts = {}) {
   if (opts.resources) return opts.resources;
-  const offline = opts.offline !== undefined ? Boolean(opts.offline) : process.env.SIZHI_OFFLINE === '1';
-  const explicitBase = opts.baseUrl || process.env.SIZHI_BASE_URL || '';
-
-  // 显式 --base-url（非 offline）优先走 HTTP 按需拉取；其余情况若存在本地运行资源目录则直接用本地文件（天然零网络）
-  const preferHttpNow = opts.forceHttp || (explicitBase && !offline);
-  if (!preferHttpNow) {
-    const candidates = [
-      opts.resourcesDir || process.env.SIZHI_RESOURCES_DIR,
-      path.join(path.dirname(process.execPath), 'resources'),
-      path.join(path.dirname(process.execPath), '..', 'resources'),
-      path.join(path.dirname(process.execPath), '..', 'share', 'sizhi', 'resources'),
-      path.join(root, 'resources'),
-      path.join(root, 'public'),
-    ].filter(Boolean);
-    for (const cand of candidates) {
-      const dir = path.resolve(cand);
-      if (fs.existsSync(path.join(dir, 'model-data/models-index.json'))) {
-        return getLocalFsSource(dir);
-      }
+  const offline = isOffline(opts.offline);
+  const explicitDir = opts.resourcesDir || process.env.SIZHI_RESOURCES_DIR;
+  const candidates = explicitDir ? [explicitDir] : [
+    path.join(path.dirname(process.execPath), 'resources'),
+    path.join(path.dirname(process.execPath), '..', 'resources'),
+    path.join(path.dirname(process.execPath), '..', 'share', 'sizhi', 'resources'),
+    path.join(root, 'resources'),
+    path.join(root, 'public'),
+  ];
+  let localDir;
+  if (!opts.forceHttp) {
+    for (const candidate of candidates) {
+      const dir = path.resolve(candidate);
+      if (fs.existsSync(path.join(dir, inventoryPath))) { localDir = dir; break; }
+      // An unversioned developer directory must never be mixed with a different release.
+      if (fs.existsSync(path.join(dir, 'model-data/models-index.json'))) return getLocalFsSource(dir);
     }
   }
-
-  const resolvedBase = explicitBase || DEFAULT_PUBLIC_BASE_URL;
+  const baseUrl = opts.baseUrl || process.env.SIZHI_BASE_URL || DEFAULT_PUBLIC_BASE_URL;
   const cacheDir = path.resolve(opts.cacheDir || process.env.SIZHI_CACHE_DIR || path.join(os.homedir(), '.cache/sizhi/http-cache'));
-  const key = `${resolvedBase}::${cacheDir}::${offline ? 'offline' : 'online'}`;
-  if (!httpSourceCache.has(key)) {
-    httpSourceCache.set(key, new CachedHttpSource({
-      baseUrl: resolvedBase,
-      cacheDir,
-      offline,
-      loadHashes: async () => {
-        try {
-          const src = httpSourceCache.get(key);
-          const j = await src.readJson('model-data/resource-hashes.json');
-          return j && j.hashes ? j.hashes : {};
-        } catch {
-          return {};
-        }
-      },
-    }));
-  }
+  const source = { localDir, baseUrl, cacheDir, offline, identity: opts.identity };
+  if (opts.prompt || opts.fetchFn || opts.bypassCache) return new CatalogSource({ ...source, prompt: opts.prompt, fetchFn: opts.fetchFn });
+  const key = JSON.stringify(source);
+  if (!httpSourceCache.has(key)) httpSourceCache.set(key, new CatalogSource(source));
   return httpSourceCache.get(key);
 }
 
@@ -221,6 +207,11 @@ export function getNodeWasmBridge(root = REPO_ROOT, opts = {}) {
         const reg = opts.glueRegistry || bundledGlueRegistry;
         if (reg && reg[mjsRel]) return reg[mjsRel];
         if (opts.glueLoader) return opts.glueLoader(mjsRel);
+        if (resources instanceof CatalogSource) {
+          const bytes = await resources.readBytes(joinRelPath('wasm', mjsRel));
+          const moduleUrl = 'data:text/javascript;base64,' + Buffer.from(bytes).toString('base64');
+          return (await import(moduleUrl)).default;
+        }
         const mjsPath = await materializeMjsLocalPath(resources, mjsRel, root);
         const mod = await import(pathToFileURL(mjsPath).href);
         return mod.default;

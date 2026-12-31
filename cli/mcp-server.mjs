@@ -2,6 +2,8 @@
 // MCP server exposing upstream model lookup/execution, selfcheck, fulltext search and graph gap check tools (6 read-only tools).
 // Supports stdio (sizhi mcp / direct run) and Streamable HTTP (sizhi serve) via shared server factory.
 
+import { z } from 'zod';
+import { accessFailure, withAccess } from '../adapters/node-network.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import { buildInfo, currentRelease } from './build-info.mjs';
 import path from 'node:path';
@@ -57,7 +59,19 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     title: '程序版本与构建统计', mimeType: 'application/json',
   }, (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(buildInfo()) }] }));
 
-  server.registerTool('legal_list_models', {
+  const register = (name, config, call) => {
+    const inputSchema = config.inputSchema.extend({
+      downloadGrant: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('仅在用户明确同意后原样回传本次缺失资源的授权标识。'),
+    });
+    server.registerTool(name, { ...config, inputSchema }, ({ downloadGrant, ...args }) =>
+      withAccess({ grant: downloadGrant }, async () => {
+        const result = await call(args);
+        const waiting = accessFailure();
+        return waiting ? textResult(waiting.toJSON(), true) : result;
+      }));
+  };
+
+  register('legal_list_models', {
     title: '列出可算的上游法律模型',
     description: '列出已接入并可在本地用原版 Lean WASM 真算的上游 LegalModel 模型（默认只列可算项，含模型 ID、法律名称、条号、版次、原文、quoteVerbatim 是否逐字、sourceStatus 出处状态和 quoteLocation 实际命中位置，只有 verified 表示版次与条号也一致）。查不到时可设 includeUnsupported=true 搜索全库目录（含类型暂不支持或样本未通过的项及 skipReason）。凡需模型自证，先调它或 legal_get_model_spec 获取准确 modelId 与参数类型，不要凭记忆猜 modelId。',
     inputSchema: listSchema,
@@ -97,7 +111,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     }
   });
 
-  server.registerTool('legal_get_model_spec', {
+  register('legal_get_model_spec', {
     title: '读取模型参数签名与法源详情',
     description: `返回单个模型的完整参数列表（参数位置 index、兼容名 name（p0/p1）、Lean 原名 originalName、原类型 originalType、原名状态 nameStatus、类型 kind、typeLabel/leanType、单位 unit、结构体字段 fields（含字段名）与 Option/List/Tuple 子项）、返回类型 result（含 triField 提示）、quote 与 quoteVerbatim（false 表示模型自带引文非逐字原文，给用户展示原文时应以全语料核对器查到的原文为准），以及上游模型原文说明：conclusion 结论口径、externalFacts/externalFactsArr 需外部认定的事实（数组与拼接文本）、assumptions 建模约定数组、scopeNote 适用范围。理解参数含义时结合这些完整原文、参数类型/单位与字段名判断，不做逐参数片段硬贴。${PARAM_FORMAT_HINT}`,
     inputSchema: specSchema,
@@ -112,7 +126,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     }
   });
 
-  server.registerTool('legal_run_model', {
+  register('legal_run_model', {
     title: '原版模型真值计算',
     description: '用原版 Lean 编译模型（本地 WASM 模块）真实计算给定参数下的输出。独立试算未核验锁定法源。若结果非单一三值（如结构体），可在自证 logic 的 var 节点用 extract 指定三值字段。',
     inputSchema: runSchema,
@@ -132,7 +146,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     }
   });
 
-  server.registerTool('legal_selfcheck', {
+  register('legal_selfcheck', {
     title: '论据自证核验（模型真值 + Lean 公式代入 + 引文/证据核对 + 消元）',
     description: [
       '提交结构化论据包自证你的法律结论，返回机器可读 JSON 报告（overall 只有 "pass" 或 "rejected" 两态，无 partial）与预排版 textDiagnostic（也可直接展示给用户），并附 reportHash 与 reproducibility 复现信息（用于核对同版本同输入实算一致，不证明法律解释正确）。',
@@ -153,7 +167,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     }
   });
 
-  server.registerTool('legal_search', {
+  register('legal_search', {
     title: '法律全文检索（法条正文与模型说明，默认原文精确扫描）',
     description: [
       '在锁定全语料法条正文与上游模型说明中做全文检索，帮助从案情口语/法律概念找到相关法条原文和候选 modelId（再配 legal_get_model_spec 看参数、legal_selfcheck 自证）。',
@@ -176,7 +190,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     }
   });
 
-  server.registerTool('legal_check_gaps', {
+  register('legal_check_gaps', {
     title: '关系图查漏（检查论据包是否遗漏上游显式支撑条文/相关条文模型）',
     description: [
       '给定一组已选 modelIds（或含 claims[].modelId 的草稿论据包 bundle），基于上游 Reading.supporting 显式支撑关系、模型说明条文提及与法条引用图检查可能遗漏的关联条文并给出候选补充模型。',

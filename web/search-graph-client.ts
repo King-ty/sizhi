@@ -1,3 +1,4 @@
+import { sqliteResourceFetch, resourceFetch } from './resource-access.ts';
 import { modelIdIndex } from '../lib/bridge/model-id-index.ts';
 import type { ResourceSource } from '../lib/bridge/resource-source.ts';
 import type { ModelBridge } from '../lib/bridge/types.ts';
@@ -30,7 +31,7 @@ class BrowserSqliteCacheSource implements ResourceSource {
   private readonly mem = new Map<string, Promise<Uint8Array>>();
 
   constructor(baseUrl: string) {
-    this.inner = new FetchResourceSource({ baseUrl, name: 'web-fetch-sqlite-inner' });
+    this.inner = new FetchResourceSource({ fetchFn: sqliteResourceFetch, baseUrl, name: 'web-fetch-sqlite-inner' });
   }
 
   async readBytes(relPath: string): Promise<Uint8Array> {
@@ -86,7 +87,7 @@ function getWebLawBasisIndex(): Promise<LawBasisIndex | null> {
 
 function getBaseResources(): FetchResourceSource {
   if (!sharedBaseResources) {
-    sharedBaseResources = new FetchResourceSource({ baseUrl: webRootBaseUrl(), name: 'web-fetch-search-graph' });
+    sharedBaseResources = new FetchResourceSource({ fetchFn: resourceFetch, baseUrl: webRootBaseUrl(), name: 'web-fetch-search-graph' });
   }
   return sharedBaseResources;
 }

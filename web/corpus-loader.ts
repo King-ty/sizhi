@@ -1,3 +1,4 @@
+import { resourceFetch } from './resource-access.ts';
 import { useEffect, useState } from 'react';
 import { sharedLoad } from '../lib/bridge/shared-load.ts';
 import type { CorpusBundle } from '../lib/verify/types.ts';
@@ -7,7 +8,7 @@ import { createCorpusResolverFromSource, loadCorpusBundleFromSource } from '../a
 
 function webResources(): FetchResourceSource {
   const baseUrl = new URL(`${import.meta.env.BASE_URL || './'}`, document.baseURI).href;
-  return new FetchResourceSource({ baseUrl, name: 'web-corpus-fetch' });
+  return new FetchResourceSource({ fetchFn: resourceFetch, baseUrl, name: 'web-corpus-fetch' });
 }
 
 export const loadWebCorpusBundle = sharedLoad(() => loadCorpusBundleFromSource(webResources()));

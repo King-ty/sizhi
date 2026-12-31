@@ -4,6 +4,8 @@
 
 import { parseExactJson } from '../lib/bridge/model-arguments.ts';
 import { ModelInputError } from '../lib/bridge/schema-validate.ts';
+import { accessFailure, parseGrant, terminalPrompt, withAccess } from '../adapters/node-network.ts';
+import { pendingDownload } from '../lib/resources/network.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
 import { unknownField } from '../lib/bridge/field-names.ts';
@@ -23,7 +25,7 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   list [关键词] [--all] [--compact]                                     列出可算上游模型（--all 含暂不可算目录项）
   spec <modelId> [--compact]                                            查看模型参数签名、引文核验标记与口径说明
   run <modelId> <argsJson数组或具名对象> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
-  --offline                                                             仅使用本地缓存（配合 CachedHttpSource 缓存目录，不访问网络）
+  --offline                                                             优先使用本地文件，缺少必需资源先征求单次授权
   --base-url <url>                                                      从指定公网/静态资源基地址按需拉取 WASM/参数分包并缓存（默认 https://king-ty.github.io/sizhi/）
   --cache-dir <dir>                                                     指定 HTTP 资源缓存目录
 
@@ -152,6 +154,11 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
     else outStream.write(compactJson(report) + '\n');
     return report.overall === 'rejected' ? 1 : 0;
   } catch (error) {
+    const pending = pendingDownload(error) ?? accessFailure();
+    if (pending) {
+      (opts.stderr || process.stderr).write(JSON.stringify(pending.toJSON()) + '\n');
+      return 2;
+    }
     if (!(error instanceof SelfCheckFailure)) throw error;
     (opts.stderr || process.stderr).write(JSON.stringify(error.toJSON()) + '\n');
     return 2;
@@ -159,11 +166,12 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts = {}) {
 }
 
 if (!IS_BUNDLED && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  runVerifyCli().then((code) => {
+  const { args, grant } = parseGrant(process.argv.slice(2));
+  withAccess({ grant, prompt: args.includes('--stdin') ? undefined : terminalPrompt() }, () => runVerifyCli(args)).then((code) => {
     process.exitCode = code;
   }).catch((e) => {
     const msg = e instanceof Error ? e.message : String(e);
-    process.stderr.write(JSON.stringify({ ok: false, error: msg }) + '\n');
+    process.stderr.write(JSON.stringify(pendingDownload(e)?.toJSON() ?? { ok: false, error: msg }) + '\n');
     process.exitCode = 2;
   });
 }

@@ -2,6 +2,8 @@
 // Public remote client entry for Agents that do NOT want to install the sizhi binary:
 // loads runtime resources directly from a static site URL (public Pages or any static mirror) via WASM.
 
+import { parseGrant, terminalPrompt, withAccess } from '../adapters/node-network.ts';
+import { pendingDownload } from '../lib/resources/network.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -97,8 +99,9 @@ export async function runRemoteCli(argv = process.argv.slice(2), opts = {}) {
 }
 
 if (!globalThis.__SIZHI_BUNDLED__ && process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  runRemoteCli().then((code) => { process.exitCode = code; }).catch((e) => {
-    process.stderr.write(JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) }) + '\n');
+  const { args, grant } = parseGrant(process.argv.slice(2));
+  withAccess({ grant, prompt: args.includes('--stdin') ? undefined : terminalPrompt() }, () => runRemoteCli(args)).then((code) => { process.exitCode = code; }).catch((e) => {
+    process.stderr.write(JSON.stringify(pendingDownload(e)?.toJSON() ?? { ok: false, error: e instanceof Error ? e.message : String(e) }) + '\n');
     process.exitCode = 2;
   });
 }

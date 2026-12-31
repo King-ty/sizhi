@@ -1,3 +1,4 @@
+import { resourceFetch } from './resource-access.ts';
 import type { LogicEvalFn } from '../lib/bridge/logic-eval.ts';
 import type { EmscriptenBridgeModule, WasmModuleFactory } from '../lib/bridge/wasm-module.ts';
 import { FetchResourceSource } from '../adapters/resource-sources.ts';
@@ -15,16 +16,19 @@ let sharedBridge: WasmModelBridge | null = null;
 export function getWebWasmBridge(): WasmModelBridge {
   if (!sharedBridge) {
     const baseUrl = webRootBaseUrl();
-    const resources = new FetchResourceSource({ baseUrl, name: 'web-fetch' });
+    const resources = new FetchResourceSource({ fetchFn: resourceFetch, baseUrl, name: 'web-fetch' });
     sharedBridge = new WasmModelBridge({
       resources,
       wasmBase: 'wasm',
       dataBase: 'model-data',
       maxCachedPacks: 8,
       loadGlue: async (mjsRel): Promise<WasmModuleFactory> => {
-        const glueUrl = new URL(`wasm/${mjsRel}`, baseUrl).href;
-        const factoryMod = (await import(/* @vite-ignore */ glueUrl)) as { default: WasmModuleFactory };
-        return factoryMod.default;
+        const bytes = await resources.readBytes(`wasm/${mjsRel}`);
+        const glueUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'text/javascript' }));
+        try {
+          const factoryMod = (await import(/* @vite-ignore */ glueUrl)) as { default: WasmModuleFactory };
+          return factoryMod.default;
+        } finally { URL.revokeObjectURL(glueUrl); }
       },
     });
   }

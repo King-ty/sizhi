@@ -1,3 +1,4 @@
+import { pendingDownload } from '../resources/network.ts';
 import type { SelfCheckItem } from './types.ts';
 
 const recovery = {
@@ -34,6 +35,8 @@ export class SelfCheckFailure extends Error {
   }
 
   toJSON() {
+    const waiting = pendingDownload(this);
+    if (waiting) return { ...waiting.toJSON(), stage: this.stage, completedChecks: this.completedChecks };
     return { ok: false, kind: this.stage === 'input' ? 'invalid_request' : 'execution_error',
       stage: this.stage, resource: this.resource, error: this.message,
       help: this.help, completedChecks: this.completedChecks };
