@@ -5,7 +5,7 @@ import path from 'node:path';
 test.describe('方案 A 人类中文表单、四段原文与审阅报告（100% 接入，无跳过）', () => {
   test('中文表单试算翻转、schema 内联提示禁用、四段原文与审阅卡 Markdown/打印样式', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await expect(page.getByTestId('install-agent-card')).toBeVisible();
     await page.getByTestId('copy-install-cmd-btn').click();
     await expect(page.getByTestId('install-cmd-text')).toContainText('sizhi install');
@@ -80,7 +80,7 @@ test.describe('方案 A 人类中文表单、四段原文与审阅报告（100% 
     expect(enumTarget, '全库应含单参数 enum 可算模型').toBeTruthy();
 
     await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('nav-library').click();
     await page.getByTestId('lib-search').fill(enumTarget!.id);
     const eItem = page.locator(`[data-testid="lib-model-item"][data-model-id="${enumTarget!.id}"]`);
@@ -152,6 +152,7 @@ test('旧 WASM 任务在编辑后才完成，不能写回输出或审阅单，�
 
 test('快速切换模型时最新选择生效，旧详情晚到不能覆盖当前参数和法条', async ({ page }) => {
   await page.goto('/#library');
+  await page.getByTestId('lib-model-item').first().click();
   await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
   const first = 'CnLaw.Semantics.FirstHireDoubleWage.firstHireRule';
   let release!: () => void;
@@ -217,6 +218,7 @@ test('模型库补查结论时标明来源，切回直接查询后清除提示�
     if (request.url().includes('/spec-packs/')) packs.push(request.url());
   });
   await page.goto('/#library');
+  await page.getByTestId('lib-model-item').first().click();
   await expect(page.getByTestId('model-note-conclusion')).not.toBeEmpty();
   const previous = packs.length;
   await page.getByTestId('lib-search').fill('联合办理');

@@ -5,7 +5,7 @@ const GAPS_SEED_MODEL = 'CnLaw.Semantics.FirstHireDoubleWage.firstHireRule';
 test.describe('双引擎全文检索与内存图关系查漏（本地真实分包）', () => {
   test('默认 scan 全文检索「哺乳」命中法条/模型，原 lib-search 仍兼容，模型卡片可载入表单试算', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('nav-library').click();
 
     await page.getByTestId('ft-search-input').fill('哺乳');
@@ -80,6 +80,7 @@ test.describe('双引擎全文检索与内存图关系查漏（本地真实分�
   test('关联查漏：默认非严格仅提示 strictOk=null，开启 strict 后显示严格判定与未覆盖缺口/候选模型', async ({ page }) => {
     await page.goto('/#library');
     const field = page.getByTestId('gaps-model-input');
+    await page.getByTestId('lib-model-item').first().click();
     await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
     await expect(field).toHaveValue((await page.getByTestId('lib-model-id').innerText()).trim());
     await field.fill(GAPS_SEED_MODEL);
@@ -127,6 +128,7 @@ test('查漏跟随所选模型，手动列表不被覆盖，可恢复自动跟�
   await page.goto('/#library');
   const field = page.getByTestId('gaps-model-input');
   const current = page.getByTestId('lib-model-id');
+  await page.getByTestId('lib-model-item').first().click();
   await expect(current).not.toBeEmpty();
   await expect(field).toHaveValue((await current.innerText()).trim());
   const pick = async (name: string) => {

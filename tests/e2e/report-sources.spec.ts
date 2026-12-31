@@ -15,7 +15,7 @@ for (const [label, id, missing] of [
   test(`对撞报告的页面、打印、Markdown 与 JSON 同步 · ${label}`, async ({ page }) => {
     if (missing) await page.route('**/corpus-packs/*.json', route => route.abort());
     await page.goto('/#workbench');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('workbench-model-select').selectOption(id);
     await expect(page.getByTestId('workbench-model-quote')).not.toBeEmpty();
     if (id === periods) {

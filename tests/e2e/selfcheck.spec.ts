@@ -1,11 +1,12 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('司直新三画面：Agent 自证演示与法条模型库', () => {
-  test('首页默认 Agent 自证演示，4 个中文导航，故事一 5 步完整闭环（答错打回→按 help 改→通过→最终回答）', async ({ page }) => {
+  test('首页点击进入 Agent 自证演示，4 个中文导航，故事一 5 步完整闭环（答错打回→按 help 改→通过→最终回答）', async ({ page }) => {
     await page.goto('/');
+    await page.getByTestId('quick-go-demo').click();
     await expect(page.getByTestId('selfcheck-demo-page')).toBeVisible();
     await expect(page.locator('.nav-tabs button')).toHaveCount(4);
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await expect(page.getByTestId('story-btn-story-reject-fix')).toHaveAttribute('aria-selected', 'true');
 
     // Step 1
@@ -17,6 +18,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
     await page.getByTestId('demo-next-btn').click();
     await expect(page.getByTestId('demo-step-indicator')).toHaveAttribute('data-step', '2');
     await expect(page.getByTestId('story-report-root')).toHaveAttribute('data-overall', 'rejected', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready');
     await expect(page.getByTestId('story-report-banner')).toHaveText('打回重写');
     expect(await page.getByTestId('sc-check-help').count()).toBeGreaterThanOrEqual(2);
 
@@ -39,8 +41,8 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
   });
 
   test('故事二消元演示：真实分出无需核对与关键前提，改未知后再次验证通过，一键播放走完全程', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await page.goto('/#selfcheck');
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('story-btn-story-elimination').click();
     await expect(page.getByTestId('story-btn-story-elimination')).toHaveAttribute('aria-selected', 'true');
 
@@ -68,8 +70,8 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
   });
 
   test('手动 JSON 论据包自证：通过样例、打回样例与直接编辑 JSON 触发结论未定打回', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await page.goto('/#selfcheck');
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('manual-selfcheck-panel').scrollIntoViewIfNeeded();
 
     await page.getByTestId('manual-fill-pass').click();
@@ -99,7 +101,7 @@ test.describe('司直新三画面：Agent 自证演示与法条模型库', () =>
 
   test('法条与模型库：锁定原文展示、手动 WASM 试算、单句全语料核对通过与打回、非逐字不冒充原文', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
     await page.getByTestId('nav-library').click();
     await expect(page.getByTestId('library-page')).toBeVisible();
 
@@ -195,7 +197,7 @@ test('模型库：含 fn-expr JSON 公式参数的可算模型可在页面填入
   };
 
   await page.goto('/');
-  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
   await page.getByTestId('nav-library').click();
   await page.getByTestId('lib-search').fill(target.id);
   const item = page.locator(`[data-testid="lib-model-item"][data-model-id="${target.id}"]`);
@@ -225,7 +227,7 @@ test('修复语料后主动重试，保留草稿并成功自证', async ({ page 
     reads++;
     return broken ? route.fulfill({ status: 503, body: '' }) : route.continue();
   });
-  await page.goto('/');
+  await page.goto('/#selfcheck');
   const retry = page.getByTestId('retry-corpus');
   await expect(retry).toBeVisible();
   await expect(page.getByTestId('manual-run-btn')).toBeDisabled();
@@ -243,7 +245,7 @@ test('修复语料后主动重试，保留草稿并成功自证', async ({ page 
 });
 
 test('手动报告逐条显示已核实来源，混入假摘录后打回并移除关键前提', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#selfcheck');
   const field = page.getByTestId('manual-json-input');
   const report = page.getByTestId('manual-report-root');
   const request = JSON.parse(await field.inputValue());
@@ -263,7 +265,7 @@ test('手动报告逐条显示已核实来源，混入假摘录后打回并移�
 });
 
 test('中文法条号和结构化条号矛盾时显示提交值、原文定位与修正字段', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#selfcheck');
   const field = page.getByTestId('manual-json-input');
   const request = JSON.parse(await field.inputValue());
   request.quotes[0].article = '42';
@@ -279,7 +281,7 @@ test('中文法条号和结构化条号矛盾时显示提交值、原文定位�
 });
 
 test('未手交 quotes 时展示可展开的自动主条原文和模型', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#selfcheck');
   const field = page.getByTestId('manual-json-input');
   const request = JSON.parse(await field.inputValue());
   delete request.quotes;
@@ -295,7 +297,7 @@ test('未手交 quotes 时展示可展开的自动主条原文和模型', async 
 });
 
 test('正式自证显示使结论脱离模型的常量位置', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#selfcheck');
   const field = page.getByTestId('manual-json-input');
   const request = JSON.parse(await field.inputValue());
   request.logic = { op: 'or', args: [request.logic, { op: 'lit', value: true }] };

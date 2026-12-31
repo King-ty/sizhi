@@ -1,3 +1,4 @@
+import { trackModule } from './engine-status.ts';
 import { webResources } from './versioned-resources.ts';
 import type { LogicEvalFn } from '../lib/bridge/logic-eval.ts';
 import type { EmscriptenBridgeModule, WasmModuleFactory } from '../lib/bridge/wasm-module.ts';
@@ -5,12 +6,22 @@ import { WasmModelBridge } from '../adapters/wasm-model-bridge.ts';
 
 export type { EmscriptenBridgeModule };
 
+class WebModelBridge extends WasmModelBridge {
+  private observed = new WeakSet<Promise<EmscriptenBridgeModule>>();
+  override getPackModule(index = 0) {
+    const promise = super.getPackModule(index);
+    if (this.observed.has(promise)) return promise;
+    this.observed.add(promise);
+    return trackModule(promise);
+  }
+}
+
 let sharedBridge: WasmModelBridge | null = null;
 
 export function getWebWasmBridge(): WasmModelBridge {
   if (!sharedBridge) {
     const resources = webResources();
-    sharedBridge = new WasmModelBridge({
+    sharedBridge = new WebModelBridge({
       resources,
       wasmBase: 'wasm',
       dataBase: 'model-data',
