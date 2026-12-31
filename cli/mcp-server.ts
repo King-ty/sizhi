@@ -156,9 +156,8 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     try {
       const report = await selfCheckUseCase(runtime.forRequest(ensureDeps, proveDependence,
         { mode: proofMode, resume: proofResume, signal: extra.signal, receipts }), request);
-      const summary = reports.remember(report, proofResume);
       const full = reportView === 'full' || (!reportView && includeTextDiagnostic !== undefined);
-      return textResult(full ? projectReport(report, includeTextDiagnostic ?? true) : summary);
+      return textResult(full ? projectReport(report, includeTextDiagnostic ?? true) : reports.remember(report, proofResume));
     } catch (e) {
       if (e instanceof SelfCheckFailure) return textResult(e.toJSON(), true);
       return textResult({ ok: false, error: '自证未完成，请检查运行环境。' }, true);
@@ -167,7 +166,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
 
   server.registerTool('legal_read_report', {
     title: '读取本会话核验结果',
-    description: '原样传入摘要或清单的 nextCall。可按 category、status 查询，或用 itemId 直接读取 detail 或 proof。full 返回完整原报告，compact 为可还原的去重格式。本会话只保留最近四份结果，不重算、不写盘。',
+    description: '原样传入摘要或清单的 nextCall。可按 category、status 查询，或用 itemId 直接读取 detail 或 proof。full 返回完整原报告，compact 为可还原的去重格式。仅限本会话，内存默认保留最近使用的四份，已授权保存的结果可从本机回读。',
     inputSchema: readReportSchema,
     annotations: READ_ONLY_ANNOTATIONS,
   }, input => {

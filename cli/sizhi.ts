@@ -11,6 +11,8 @@ import { resolveNodeResourceSource } from './node-runtime.ts';
 import { runSnapshotCli } from './snapshot.ts';
 import { runProofCli } from './prove.ts';
 import { runCollideCli } from './collide.ts';
+import { runReportCli } from './report-cli.ts';
+import { setReportPolicy } from '../adapters/node-network.ts';
 import { runVerifyCli } from './verify.ts';
 import { runInstallCli } from './install-cli.ts';
 import { runServeCli } from './serve.ts';
@@ -52,10 +54,13 @@ export async function runSizhiMain(argv = process.argv.slice(2)) {
 
   const { args, grant } = parseGrant(argv);
   if (args[0] === '--offline' && args.length > 1) args.push(...args.splice(0, 1));
+  if (args[0] === 'report') return runReportCli(args.slice(1));
   if (args[0] === 'config') {
     if (args.at(-1) === '--json') args.pop();
     if (args.length === 1 || (args.length === 2 && args[1] === 'get')) {
       process.stdout.write(JSON.stringify(readPreferences()) + '\n');
+    } else if (args.length === 4 && args[1] === 'set' && ['save-reports', 'report-limit'].includes(args[2])) {
+      process.stdout.write(JSON.stringify(setReportPolicy(args[2], args[3])) + '\n');
     } else if (args.length === 4 && args[1] === 'set' && args[2] === 'network') {
       if (args[3] !== 'online' && args[3] !== 'offline') throw new Error('网络设置仅支持 online 或 offline。');
       process.stdout.write(JSON.stringify(setNetworkMode(args[3])) + '\n');

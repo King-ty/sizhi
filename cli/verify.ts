@@ -11,6 +11,10 @@ import { unknownField } from '../lib/bridge/field-names.ts';
 import { getModelSpecUseCase, listModelsUseCase, runModelUseCase, selfCheckUseCase } from '../lib/app/usecases.ts';
 import { getNodeBridge, createNodeRuntime, PARAM_FORMAT_HINT, REPO_ROOT } from './node-runtime.ts';
 
+import { readPreferences } from '../adapters/node-network.ts';
+import { reportFiles } from '../adapters/node-report-files.ts';
+import { reportReader } from '../lib/selfcheck/report-reader.ts';
+
 const ROOT = REPO_ROOT;
 
 const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离线，不调用外部大模型）
@@ -29,6 +33,9 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   --prove-dependence                                                    自证时可选 Lean 证明，首批最多 32 个命题
   --prove-dependence=all                                                尝试本案全部适用命题，仍遵守离线授权
   --resume-dependence <report.json>                                    按原输入和本机凭据继续全部剩余项
+  --summary      单份报告摘要。关闭本地保留时命令退出后无法按编号回查
+  sizhi report list | show <id> | show --file <路径> | clean --dry-run
+  sizhi config set save-reports on|off 或 sizhi config set report-limit <正整数>
   --deduplicate                                                         单份自证输出无损去重 JSON，可用于续跑
   --proof-progress                                                      逐项向标准错误流输出进度。Ctrl+C 停止并保留结果
   --no-prove-dependence                                                 本次仅实算，覆盖 SIZHI_DEPENDENCE_PROOF=auto
@@ -62,7 +69,7 @@ interface VerifyFlags extends Pick<BridgeOptions, 'cacheDir' | 'baseUrl'> {
   resumeFile?: string;
   proofProgress?: boolean;
   deduplicate?: boolean;
-  engine: string; compact: boolean; stdin: boolean; help: boolean; text: boolean; all: boolean; offline: boolean;
+  summary?: boolean; engine: string; compact: boolean; stdin: boolean; help: boolean; text: boolean; all: boolean; offline: boolean;
 }
 
 function parseArgs(argv: string[]) {
@@ -91,6 +98,7 @@ function parseArgs(argv: string[]) {
       if (a.endsWith('=all')) flags.proofMode = 'all';
     }
     else if (a === '--offline') flags.offline = true;
+    else if (a === '--summary') flags.summary = true;
     else if (a === '--compact') flags.compact = true;
     else if (a === '--stdin') flags.stdin = true;
     else if (a === '--text') flags.text = true;
@@ -132,6 +140,9 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
     cmd = 'selfcheck';
   }
 
+  if (flags.summary && (flags.deduplicate || flags.text || rest.length > 1 || !['selfcheck', 'verify'].includes(cmd))) {
+    throw new Error('--summary 仅用于单份核验。');
+  }
   if (flags.deduplicate && (flags.text || rest.length > 1 || !['selfcheck', 'verify'].includes(cmd))) {
     throw new Error('--deduplicate 仅适用于单份自证的 JSON 输出。');
   }
@@ -205,7 +216,15 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
     const request = rest.length ? await readBundle(rest[0])
       : parseBundle(opts.stdinText ?? await readStdin(opts.stdinStream || process.stdin));
     const report = await selfCheckUseCase(getDeps, request);
-    if (flags.deduplicate) outStream.write(JSON.stringify(packReport(report)) + '\n');
+    const save = readPreferences().saveReports === true;
+    const summary = flags.summary || save ? reportReader(report).summary : undefined;
+    if (save && summary) reportFiles().put(summary.reportId, report);
+    if (flags.summary && summary) {
+      const response = save ? { ...summary, storage: 'file' } : {
+        ...summary, storage: 'none', reportId: undefined, nextCall: null, note: '未保存，退出后无法凭编号回查。请保留关键前提。',
+      };
+      outStream.write(JSON.stringify(response) + '\n');
+    } else if (flags.deduplicate) outStream.write(JSON.stringify(packReport(report)) + '\n');
     else if (!flags.text && (flags.compact || report.keyFacts.dependence?.proofBatch)) {
       for (const chunk of reportChunks(report)) outStream.write(chunk);
       outStream.write('\n');

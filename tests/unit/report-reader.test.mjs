@@ -156,3 +156,34 @@ test('状态查询不继承首页范围，非法状态与合法空结果分开',
   assert.equal(r.page(undefined, 0, 20, 'fault').total, 0);
   assert.throws(() => r.page(undefined, 0, 20, 'unproven'), /unproved/);
 });
+
+test('LRU 按成功读取刷新，非法查询不更新顺序', () => {
+  const store = reportSession({ network: 'offline', reportLimit: 2 });
+  const add = () => ({ reportId: store.remember(fixture()).reportId, view: 'summary' });
+  const a = add(), b = add();
+  store.read(a);
+  assert.throws(() => store.read({ ...b, view: 'detail', itemId: 'p999' }));
+  const c = add();
+  assert.throws(() => store.read(b), /失效/);
+  assert.equal(store.read(a).reportId, a.reportId);
+  assert.equal(store.read(c).reportId, c.reportId);
+});
+
+test('本机文件读回、跨会话拒绝和删除失效', async t => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { reportFiles } = await import('../../adapters/node-report-files.ts');
+  const { createReportStore } = await import('../../lib/app/report-store.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'reports-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = reportFiles(dir), store = createReportStore(1, files);
+  const first = store.remember(fixture());
+  store.remember(fixture());
+  assert.equal(files.list().length, 2);
+  assert.throws(() => createReportStore(1, files).read(first.reportId, { view: 'summary' }));
+  assert.equal(store.read(first.reportId, { view: 'summary' }).reportId, first.reportId);
+  files.remove(first.reportId);
+  assert.throws(() => store.read(first.reportId, { view: 'summary' }));
+  assert.throws(() => files.remove('../example'));
+});
