@@ -1853,6 +1853,7 @@ private partial def resultSpecJson (d : TDesc) : Json :=
       ("typeLabel", Json.str "struct"),
       ("kind", Json.str "struct"),
       ("fields", Json.arr (visFs.toArray.map (fun p => Json.str p.1.toString))),
+      ("members", Json.mkObj (visFs.map (fun p => (p.1.toString, resultSpecJson p.2)))),
       ("triFields", Json.arr (triNames.toArray.map Json.str)),
       ("triField", hint)
     ]

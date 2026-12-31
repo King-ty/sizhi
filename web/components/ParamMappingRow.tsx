@@ -21,7 +21,7 @@ function compatibleVars(p: ParamSpec, vars: VarDecl[]): VarDecl[] {
 
 function isJsonTextParam(kind: ParamSpec['kind']): boolean {
   return kind === 'struct' || kind === 'list' || kind === 'tuple' || kind === 'option'
-    || kind === 'adt' || kind === 'sum' || kind === 'fun-table';
+    || kind === 'adt' || kind === 'sum' || kind === 'fun-table' || kind === 'fn-expr';
 }
 
 export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) {
@@ -33,10 +33,10 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
   const [constError, setConstError] = useState<string>('');
 
   useEffect(() => {
-    if (isJsonTextParam(param.kind)) {
-      setRawConst(JSON.stringify(binding.constValue ?? defaultArgForParam(param), null, 0));
-    }
-  }, [binding.constValue, param]);
+    if (binding.source !== 'const' || binding.constValue === undefined) return;
+    setConstError('');
+    setRawConst(isJsonTextParam(param.kind) ? JSON.stringify(binding.constValue) : String(binding.constValue));
+  }, [binding.source, binding.constValue, param]);
 
   const handleConstText = (text: string) => {
     setRawConst(text);
@@ -64,6 +64,7 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
           onChange({ ...binding, constValue: null });
           return;
         }
+        if (!text.trim()) throw new Error('请填写整数');
         const n = Number(text);
         if (!Number.isFinite(n)) throw new Error('请输入有效数字');
         onChange({ ...binding, constValue: n });
@@ -72,6 +73,7 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
       const parsed: JsonValue = JSON.parse(text);
       onChange({ ...binding, constValue: parsed });
     } catch (e) {
+      onChange({ ...binding, constValue: undefined });
       setConstError(e instanceof Error ? e.message : String(e));
     }
   };
@@ -88,12 +90,13 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
           data-testid={`map-source-${param.index}`}
           value={canBindVar ? binding.source : 'const'}
           onChange={(e) => {
+            setConstError('');
             const src = e.target.value as 'var' | 'const';
             if (src === 'var') {
               const firstVar = compat[0];
               onChange({ ...binding, source: 'var', varId: binding.varId || firstVar?.id, constValue: undefined, factor: binding.factor ?? 1 });
             } else {
-              onChange({ ...binding, source: 'const', constValue: binding.constValue ?? 'negated', varId: undefined });
+              onChange({ ...binding, source: 'const', constValue: defaultArgForParam(param), varId: undefined });
             }
           }}
         >
@@ -105,7 +108,7 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
           <>
             <select
               data-testid={`map-var-${param.index}`}
-              value={binding.varId || compat[0]?.id || ''}
+              value={binding.varId ?? ''}
               onChange={(e) => onChange({ ...binding, varId: e.target.value })}
             >
               {compat.map((v) => (
@@ -120,8 +123,8 @@ export function ParamMappingRow({ param, binding, draftVars, onChange }: Props) 
                   step="any"
                   style={{ width: 90 }}
                   data-testid={`map-factor-${param.index}`}
-                  value={binding.factor ?? 1}
-                  onChange={(e) => onChange({ ...binding, factor: Number(e.target.value) || 1 })}
+                  value={binding.factor === 0 ? '' : binding.factor ?? 1}
+                  onChange={(e) => onChange({ ...binding, factor: Number(e.target.value) })}
                 />
               </label>
             )}

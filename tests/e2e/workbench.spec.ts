@@ -102,8 +102,8 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     await expect(page.getByTestId('run-check-btn')).toBeEnabled({ timeout: 60_000 });
     expect(Number(await page.getByTestId('tested-count').innerText())).toBeGreaterThan(0);
 
-    const manifestQa = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'qa-data/manifest.json'), 'utf8')) as { models: Array<{ id: string; precomputeMode?: string }> };
-    const exIds = manifestQa.models.filter((m) => m.precomputeMode === 'exhaustive').map((m) => m.id);
+    const manifestQa = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'qa-data/manifest.json'), 'utf8')) as { models: Array<{ id: string; precomputeMode?: string; paramCount: number; result: { kind: string } }> };
+    const exIds = manifestQa.models.filter((m) => m.precomputeMode === 'exhaustive' && m.result.kind === 'tri' && m.paramCount > 0).map((m) => m.id);
     expect(exIds.length).toBeGreaterThan(0);
 
     let foundConflict = false;
@@ -200,4 +200,34 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
       await srv.close();
     }
   });
+});
+
+test('列表选择位置、数值变量、单位和方向。越界失败不宣称已穷举', async ({ page }) => {
+  await page.goto('/#workbench');
+  await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.ActiveOfficers.Service.direct3');
+  await expect(page.getByTestId('mapping-issue')).toBeVisible();
+  const run = page.getByTestId('run-check-btn');
+  await expect(run).toBeDisabled();
+  await page.getByTestId('add-int-var-btn').click();
+  const row = page.getByTestId('draft-var-row').last();
+  await row.locator('input').first().fill('实际年龄');
+  await row.locator('select').selectOption('year');
+  await page.getByTestId('result-extract').selectOption('0');
+  await page.getByTestId('result-list-index').fill('1');
+  await expect(page.getByTestId('result-expression')).toContainText('实际年龄 <= 返回值[1][1]（年）');
+  await page.getByLabel('返回项单位').selectOption('day');
+  await expect(run).toBeDisabled();
+  await page.getByLabel('返回项单位').selectOption('year');
+  await page.getByTestId('run-mode').selectOption('sample');
+  await run.click();
+  await expect(page.getByTestId('report-page')).toBeVisible({ timeout: 30_000 });
+  const report = JSON.parse(await page.getByTestId('report-json-text').inputValue());
+  expect(report.conversion.path).toEqual([1, 1]);
+  expect(report.conflictCount).toBeGreaterThan(0);
+  await page.getByTestId('result-list-index').fill('5');
+  await run.click();
+  await expect(page.getByTestId('evidence-level')).toHaveAttribute('data-level', 'no-valid-comparison');
+  await expect(page.getByTestId('comparison-counts')).toContainText('有效比较 0 组');
+  await expect(page.getByTestId('report-evidence-level')).toContainText('没有有效比较');
 });

@@ -1,0 +1,43 @@
+import { isTri } from './eval.ts';
+import type { DraftRule, Expr, UnitTag } from './types.ts';
+
+export const unitChoices: UnitTag[] = ['none', 'year', 'month', 'day', 'workday', 'hour', 'yuan', 'fen'];
+
+/** Preserve an imported draft for editing, but don't silently coerce unknown references or incompatible units. */
+export function draftIssue(rule: DraftRule): string | null {
+  if (!rule || !Array.isArray(rule.vars) || !Array.isArray(rule.when) || !Array.isArray(rule.unless)
+    || !isTri(rule.then)) return '草案需要变量、适用条件、例外条件与三值结论。';
+  const vars = new Map<string, 'tri' | UnitTag>();
+  for (const v of rule.vars) {
+    if (!v || typeof v.id !== 'string' || !v.id.trim() || vars.has(v.id)
+      || ['__proto__', 'constructor', 'prototype'].includes(v.id)) return '草案变量名无效或重复。';
+    if ((v.type !== 'tri' && v.type !== 'int') || !unitChoices.includes(v.unit ?? 'none')
+      || (v.type === 'tri' && v.unit && v.unit !== 'none')) return `变量 ${v.id} 的类型或单位不支持。`;
+    vars.set(v.id, v.type === 'tri' ? 'tri' : v.unit ?? 'none');
+  }
+  let size = 0;
+  function valid(e: Expr, depth: number): boolean {
+    if (!e || depth > 64 || ++size > 4096) return false;
+    const child = (c: Expr) => valid(c, depth + 1);
+    switch (e.kind) {
+      case 'const': return isTri(e.value);
+      case 'var': return vars.get(e.name) === 'tri';
+      case 'not': return child(e.arg);
+      case 'and': case 'or': return Array.isArray(e.args) && e.args.length > 0 && e.args.every(child);
+      case 'implies': return child(e.left) && child(e.right);
+      case 'cmp': {
+        const type = (x: Expr) => x?.kind === 'int' && Number.isSafeInteger(x.value)
+          ? 'literal' : x?.kind === 'var' ? vars.get(x.name) : undefined;
+        const a = type(e.left), b = type(e.right);
+        return !!a && !!b && a !== 'tri' && b !== 'tri' && (a === 'literal' || b === 'literal' || a === b)
+          && ['<=', '<', '==', '>=', '>'].includes(e.op);
+      }
+      default: return false;
+    }
+  }
+  for (const side of ['when', 'unless'] as const) {
+    const n = rule[side].findIndex(e => !valid(e, 1));
+    if (n >= 0) return `${side}[${n}] 条件无效，请检查运算、变量类型、计量单位与整数范围。`;
+  }
+  return null;
+}

@@ -18,6 +18,8 @@ export function downloadTextFile(filename: string, content: string, mime: string
 }
 
 const LEVEL_LABEL: Record<string, string> = {
+  incomplete: '分析未完成',
+  'no-valid-comparison': '本轮没有有效比较',
   exhaustive: '已穷举全域',
   'counterexample-confirmed': '反例已确认',
   'no-conflict-found': '本轮未发现冲突',
@@ -37,7 +39,7 @@ export function ReportPage({ report, markdown }: Props) {
     <section className="panel" data-testid="report-page">
       <div className="row-between">
         <h2>对撞报告：{report.draftTitle}</h2>
-        <span className="tag tag-ok" data-testid="report-evidence-level" data-level={report.evidenceLevel}>
+        <span className={report.evidenceLevel === 'exhaustive' ? 'tag tag-ok' : 'tag tag-warn'} data-testid="report-evidence-level" data-level={report.evidenceLevel}>
           {LEVEL_LABEL[report.evidenceLevel] || report.evidenceLevel}
         </span>
       </div>
@@ -47,6 +49,7 @@ export function ReportPage({ report, markdown }: Props) {
         {report.quoteFileSha256 && <div>语料 SHA-256：<code className="small" data-testid="report-sha256">{report.quoteFileSha256}</code></div>}
         <div>测试方法：{report.methodLabel}{report.z3Used ? '（Z3 WASM 辅助出题）' : ''}</div>
         <div>已测 {report.testedCount} 组 · 冲突 {report.conflictCount} 处 · 超出覆盖 {report.uncoveredCount} 组</div>
+        <div>有效比较 {report.validCount} 组 · 含未确定 {report.unknownCount} 组 · 执行失败 {report.executionFailureCount} 组 · 提取失败 {report.extractionFailureCount} 组</div>
       </div>
       <blockquote className="law-quote" data-testid="report-quote">{report.modelQuote}</blockquote>
       <div className="toolbar">

@@ -86,7 +86,7 @@ function parseDecimal(token: string): Fraction | null {
   return { numerator: sign * factor * (integer * denominator + BigInt(decimal || '0')), denominator };
 }
 
-const labels = { none: '无量纲', yuan: '元', fen: '分', day: '日', workday: '工作日', month: '月', hour: '小时' };
+const labels = { none: '无量纲', yuan: '元', fen: '分', day: '日', workday: '工作日', month: '月', year: '年', hour: '小时' };
 type Unit = UnitTag | 'unknown';
 type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null };
 export type NumberMatch = {
