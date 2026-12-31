@@ -6,6 +6,14 @@ function fmtVal(v: JsonValue): string {
   return JSON.stringify(v);
 }
 
+export function displayCheckValue(check: SelfCheckReport['checks'][number]): string {
+  const { actual } = check;
+  if (check.code !== 'quote-verbatim' || !actual || typeof actual !== 'object' || Array.isArray(actual)) return fmtVal(actual);
+  const { matchedLawTitle, matchedArticle, matchedParagraph, matchedEdition, matchedFile } = actual;
+  return [matchedLawTitle && `《${matchedLawTitle}》`, matchedArticle && `第 ${matchedArticle} 条`,
+    matchedParagraph && `第 ${matchedParagraph} 款`, matchedEdition, matchedFile].filter(Boolean).join(' · ') || '未定位到唯一出处';
+}
+
 function shortId(id: string): string {
   const parts = id.split('.');
   return parts[parts.length - 1] || id;
@@ -30,7 +38,7 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
   report.checks.forEach((c, idx) => {
     const mark = c.ok ? '✓' : '✗';
     lines.push(`[${idx + 1}] ${mark} ${c.title} · ${c.target}`);
-    lines.push(`  ↳ 实得：${fmtVal(c.actual)}`);
+    lines.push(`  ↳ 实得：${displayCheckValue(c)}`);
     lines.push(`  ↳ 期望：${fmtVal(c.expected)}`);
     lines.push(`  ↳ ${c.reason}`);
     if (!c.ok) {

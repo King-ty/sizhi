@@ -1,3 +1,4 @@
+import { displayCheckValue } from '../../lib/selfcheck/diagnostic.ts';
 import { useState } from 'react';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
 import { downloadTextFile } from './ReportPage.tsx';
@@ -49,7 +50,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
                 <strong><span className="mono">{c.ok ? '✓' : '✗'}</span> {c.title}</strong>
                 <span className="muted small">{c.target}</span>
               </div>
-              <div className="small mono loc-line">↳ 实得：{typeof c.actual === 'string' ? c.actual : JSON.stringify(c.actual)}</div>
+              <div className="small mono loc-line">↳ 实得：{displayCheckValue(c)}</div>
               <div className="small mono loc-line">↳ 期望：{typeof c.expected === 'string' ? c.expected : JSON.stringify(c.expected)}</div>
               <div className="small reason-line">↳ {c.reason}</div>
               {!c.ok && (

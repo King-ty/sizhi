@@ -125,7 +125,7 @@ export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
   if (!Array.isArray(raw.quotes)) throw new Error('quotes 必须是数组（每项含 text 与 citation 或 lawTitle+article）');
   const quotes: QuoteInput[] = raw.quotes.map((q, i): QuoteInput => {
     if (!isObj(q) || typeof q.text !== 'string' || !q.text.trim()) throw new Error(`quotes[${i}].text 必须是非空字符串`);
-    checkFields(q, ['text', 'lawId', 'lawTitle', 'article', 'edition', 'citation'], `quotes[${i}]`);
+    checkFields(q, ['text', 'lawId', 'lawTitle', 'article', 'paragraph', 'edition', 'citation'], `quotes[${i}]`);
     const item: QuoteInput = { text: q.text };
     if (q.lawId !== undefined) { if (typeof q.lawId !== 'string') throw new Error(`quotes[${i}].lawId 须为字符串`); item.lawId = q.lawId; }
     if (q.lawTitle !== undefined) { if (typeof q.lawTitle !== 'string') throw new Error(`quotes[${i}].lawTitle 须为字符串`); item.lawTitle = q.lawTitle; }
@@ -133,6 +133,10 @@ export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
     if (q.article !== undefined) {
       if (typeof q.article !== 'string' && typeof q.article !== 'number') throw new Error(`quotes[${i}].article 须为字符串或数字`);
       item.article = String(q.article);
+    }
+    if (q.paragraph !== undefined) {
+      if (typeof q.paragraph !== 'string' && typeof q.paragraph !== 'number') throw new Error(`quotes[${i}].paragraph 须为字符串或数字`);
+      item.paragraph = String(q.paragraph);
     }
     if (q.edition !== undefined) { if (typeof q.edition !== 'string') throw new Error(`quotes[${i}].edition 须为字符串`); item.edition = q.edition; }
     return item;
@@ -356,7 +360,7 @@ export async function runSelfCheck(
         code: 'quote-verbatim',
         title: '法条引文逐字核对',
         target,
-        actual: item.message,
+        actual: { ...item },
         expected: '逐字命中锁定语料且法律名称、条号与版次一致',
         ok: item.status === 'pass',
         reason: item.status === 'pass' ? item.message : (item.expectedTextForTarget ? `${item.message}。目标条锁定原文：「${item.expectedTextForTarget.trim().slice(0, 200)}」` : item.message),
