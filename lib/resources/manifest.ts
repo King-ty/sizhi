@@ -63,6 +63,7 @@ export interface BuildStats {
   models: number;
   laws: number;
   corpusFiles: number;
+  articleRecords?: number;
   wasmPacks: number;
   linked?: number;
 }
@@ -89,7 +90,7 @@ export function readInventory(raw: unknown, expected?: { identity?: string; upst
   if (m.identity !== inventoryIdentity(m) || (expected?.identity && m.identity !== expected.identity)) throw new Error('资源清单摘要不匹配。');
   if (expected?.upstreamCommit && m.upstreamCommit !== expected.upstreamCommit) throw new Error('资源清单与预期上游版本不同。');
   if (Object.keys(m.files).length !== Object.keys(m.hashes).length) throw new Error('校验摘要与资源数量不一致。');
-  if (![m.stats.models, m.stats.laws, m.stats.corpusFiles, m.stats.wasmPacks, m.stats.linked ?? 0]
+  if (![m.stats.models, m.stats.laws, m.stats.corpusFiles, m.stats.wasmPacks, m.stats.linked ?? 0, m.stats.articleRecords ?? 0]
     .every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error('资源统计无效。');
   const actual = componentDetails(m.files);
   if (canonicalJson(actual) !== canonicalJson(m.components)) throw new Error('组件声明与实际清单不同。');

@@ -97,7 +97,9 @@ test('SqliteFts5Engine：参数化 ? 绑定 MATCH、lawTitle 绑定转义、字�
   const injRes = await eng.search({ query: "' OR 1=1 --", lawTitle: "100%_\\", scope: 'articles' });
   assert.equal(injRes.engine, 'sqlite-fts5');
   const injCalls = calls.filter((c) => c.sql.includes('WHERE'));
-  const lastCall = injCalls[injCalls.length - 1];
+  // The cross-article fallback may issue an additional paged read of meta.
+  assert.ok(injCalls.every(c => !c.sql.includes('1=1') && !c.sql.includes('100%_')));
+  const lastCall = injCalls.filter(c => c.sql.includes('MATCH ?') || c.sql.includes('LIKE ?')).at(-1);
   assert.ok(lastCall.sql.includes('MATCH ?') || lastCall.sql.includes('LIKE ?'), '注入型输入只能作为 ? 参数值传入，不得拼接进 SQL 语法');
   assert.ok(!lastCall.sql.includes('1=1'), 'SQL 语句文本中绝不允许出现用户注入片段');
   assert.ok(lastCall.params.some((p) => typeof p === 'string' && p.includes('100\\%\\_\\\\')), 'lawTitle LIKE 参数须转义 %/_ 与反斜杠');

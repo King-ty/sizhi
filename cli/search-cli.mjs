@@ -106,10 +106,11 @@ function formatSearchHuman(res) {
   if (res.articleHits.length > 0) {
     lines.push('', '【法条命中】');
     res.articleHits.forEach((h, i) => {
-      lines.push(`  ${i + 1}. 《${h.lawTitle}》${h.article ? `第${h.article}条` : ''}${h.edition ? `（版次 ${h.edition}）` : ''}`);
+      lines.push(`  ${i + 1}. 《${h.lawTitle}》${h.article ? formatArticleDisplay(h.article) : '（文档级来源）'}${h.edition ? `（版次 ${h.edition}）` : ''}`);
       lines.push(`     片段：${h.snippet}`);
       lines.push(`     命中原因：${h.matchReason}（得分 ${h.score}）`);
       lines.push(`     语料文件：${h.ref}`);
+      if (h.source) lines.push(`     原件 SHA-256 ${h.source.sha256} · UTF-16 [${h.source.start}, ${h.source.end})`);
     });
   }
   if (res.modelHits.length > 0) {
@@ -120,7 +121,13 @@ function formatSearchHuman(res) {
       lines.push(`     命中原因：${h.matchReason}（得分 ${h.score}）`);
     });
   }
-  if (res.articleHits.length === 0 && res.modelHits.length === 0) {
+  if (res.crossArticleHints?.length) {
+    lines.push('', '【跨条线索】没有同条完整匹配，以下线索不计入命中或自证依据。');
+    for (const hint of res.crossArticleHints) {
+      lines.push(`  《${hint.lawTitle}》 ${hint.edition}`);
+      for (const t of hint.terms) lines.push(`     ${t.term} · ${t.articles.map(formatArticleDisplay).join('、')}（共 ${t.total} 条）`);
+    }
+  } else if (res.articleHits.length === 0 && res.modelHits.length === 0) {
     lines.push('', '未检索到命中结果（0 命中属于正常结果，可换关键词或放宽 --law-title / --scope）。');
   }
   if (Array.isArray(res.guidance)) {

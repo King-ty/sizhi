@@ -1,3 +1,4 @@
+import { CrossArticleCollector } from './cross-article.ts';
 import type {
   ArticleHit,
   ArticleTextRecord,
@@ -108,7 +109,7 @@ export class ScanSearchEngine implements SearchEngine {
         const { score, reasons } = transparentScore(item.ntext, item.ntitle, terms, fullNormQuery);
         matchedRecords += 1;
         articleHits.push({
-          ref: item.ref,
+          ref: item.ref, source: item.raw.source,
           lawTitle: item.lawTitle,
           article: item.article,
           edition: item.edition,
@@ -119,6 +120,13 @@ export class ScanSearchEngine implements SearchEngine {
       }
     }
 
+    const cross = new CrossArticleCollector(terms);
+    if (scope !== 'models' && terms.length > 1 && !articleHits.some(h => h.article)) {
+      for (const item of this.articles) {
+        if (lawMatches(item.ntitle)) cross.add(item.raw, item.ntext, item.ntitle);
+      }
+    }
+    const hints = cross.finish();
     if (scope !== 'articles') {
       for (const item of this.models) {
         scannedRecords += 1;
@@ -139,11 +147,12 @@ export class ScanSearchEngine implements SearchEngine {
     }
 
     const sortFn = <T extends { score: number }>(a: T, b: T, ka: string, kb: string) => (b.score - a.score) || ka.localeCompare(kb, 'en');
-    articleHits.sort((a, b) => sortFn(a, b, `${a.lawTitle}#${a.ref}`, `${b.lawTitle}#${b.ref}`));
+    articleHits.sort((a, b) => sortFn(a, b, `${a.lawTitle}#${a.ref}#${a.source?.start}`, `${b.lawTitle}#${b.ref}#${b.source?.start}`));
     modelHits.sort((a, b) => sortFn(a, b, a.modelId, b.modelId));
 
     return {
       engine: 'scan',
+      ...(hints.length ? { crossArticleHints: hints } : {}),
       query: req.query,
       scope,
       articleHits: articleHits.slice(offset, offset + limit),
