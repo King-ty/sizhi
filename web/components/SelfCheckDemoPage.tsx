@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRunGuard } from '../useRunGuard.ts';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
 import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
@@ -179,7 +180,16 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
     }
   };
 
+  const beginManual = useRunGuard();
+  useLayoutEffect(() => {
+    beginManual();
+    setManualReport(null);
+    setManualErr('');
+    setManualLoading(false);
+  }, [manualJson, story.id, beginManual]);
+
   const handleManualRun = async () => {
+    const current = beginManual();
     setManualErr('');
     setManualReport(null);
     if (!wasmBridge || !corpus || !resolver) {
@@ -201,11 +211,11 @@ export function SelfCheckDemoPage({ wasmBridge, wasmReady }: Props) {
         corpus,
         corpusResolver: resolver,
       });
-      setManualReport(rep);
+      if (current()) setManualReport(rep);
     } catch (e) {
-      setManualErr(`核验执行出错（输入 schema 不合法时也会在此提示）：${e instanceof Error ? e.message : String(e)}`);
+      if (current()) setManualErr(`核验执行出错（输入 schema 不合法时也会在此提示）：${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setManualLoading(false);
+      if (current()) setManualLoading(false);
     }
   };
 

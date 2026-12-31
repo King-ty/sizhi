@@ -1,3 +1,4 @@
+import { useRunGuard } from './useRunGuard.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge } from '../lib/bridge/types.ts';
 import type { DraftRule } from '../lib/ir/types.ts';
@@ -53,6 +54,13 @@ export function App() {
   const [modelOptions, setModelOptions] = useState<{ id: string; title: string }[]>([]);
   const [lastReport, setLastReport] = useState<CollisionReport | null>(null);
   const [lastMarkdown, setLastMarkdown] = useState('');
+  const [switchError, setSwitchError] = useState('');
+  const [switchingTo, setSwitchingTo] = useState('');
+  const beginSelection = useRunGuard();
+  const onReport = useCallback((report: CollisionReport | null, markdown: string) => {
+    setLastReport(report);
+    setLastMarkdown(markdown);
+  }, []);
   const [installCopyHint, setInstallCopyHint] = useState('');
   const [installCmdOpen, setInstallCmdOpen] = useState(false);
 
@@ -68,18 +76,30 @@ export function App() {
   }, [wasmBridge]);
 
   const initStarterFor = useCallback(async (id: string) => {
-    const spec = await wasmBridge.getModelSpec(id);
-    const st = buildStarterForModel(spec);
-    setDraft(st.rule);
-    setMapping(st.mapping);
-  }, [wasmBridge]);
+    const current = beginSelection();
+    setSwitchError('');
+    setSwitchingTo(id);
+    onReport(null, '');
+    try {
+      const spec = await wasmBridge.getModelSpec(id);
+      if (!current()) return;
+      const st = buildStarterForModel(spec);
+      setSelectedModelId(id);
+      setDraft(st.rule);
+      setMapping(st.mapping);
+    } catch (error) {
+      if (current()) setSwitchError(String(error));
+    } finally {
+      if (current()) setSwitchingTo('');
+    }
+  }, [wasmBridge, onReport, beginSelection]);
 
   useEffect(() => {
     if (modelOptions.length === 0) return;
     if (!selectedModelId || !modelOptions.some((m) => m.id === selectedModelId)) {
       const preferred = modelOptions.find((m) => m.id.endsWith('art41NationalEffect')) || modelOptions[0];
-      setSelectedModelId(preferred.id);
       if (!savedRef.current) void initStarterFor(preferred.id);
+      else setSwitchError('原草案的目标模型已不在当前目录，请先核对模型和映射。');
     }
   }, [modelOptions, selectedModelId, initStarterFor]);
 
@@ -92,18 +112,16 @@ export function App() {
     window.location.hash = tab === 'selfcheck' ? '' : `#${tab}`;
   }, [tab]);
 
-  const handleUseModel = async (id: string) => {
-    setSelectedModelId(id);
-    await initStarterFor(id);
+  const handleUseModel = (id: string) => {
     setTab('workbench');
-  };
-
-  const handleSelectModelInWorkbench = async (id: string) => {
-    setSelectedModelId(id);
-    await initStarterFor(id);
+    void initStarterFor(id);
   };
 
   const handleImportSnapshot = (snap: WorkspaceSnapshot) => {
+    beginSelection();
+    setSwitchError('');
+    setSwitchingTo('');
+    onReport(null, '');
     setSelectedModelId(snap.selectedModelId);
     setDraft(snap.rule);
     setMapping(snap.mapping);
@@ -178,22 +196,22 @@ export function App() {
           </section>
         )}
         {tab === 'selfcheck' && <SelfCheckDemoPage wasmBridge={wasmBridge} wasmReady={wasmStatus === 'ready'} />}
+        {tab === 'workbench' && switchError && <p role="alert" className="error-text">{switchError}</p>}
+        {tab === 'workbench' && switchingTo && <p role="status" className="muted">正在载入模型及映射…</p>}
         {tab === 'workbench' && selectedModelId && (
           <>
             <WorkbenchPage
               bridge={activeBridge}
               engine="wasm"
               selectedModelId={selectedModelId}
-              onSelectModel={handleSelectModelInWorkbench}
+              onSelectModel={initStarterFor}
+              switchingTo={switchingTo}
               onImportSnapshot={handleImportSnapshot}
               draft={draft}
               setDraft={setDraft}
               mapping={mapping}
               setMapping={setMapping}
-              onReport={(r, md) => {
-                setLastReport(r);
-                setLastMarkdown(md);
-              }}
+              onReport={onReport}
               z3ClientRef={z3ClientRef}
               z3InitRef={z3InitRef}
               modelOptions={modelOptions}

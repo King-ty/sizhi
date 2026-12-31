@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRunGuard } from '../useRunGuard.ts';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../../lib/bridge/types.ts';
 import type { DraftRule, Expr, Tri, VarDecl } from '../../lib/ir/types.ts';
 import { evalRule } from '../../lib/ir/eval.ts';
@@ -23,13 +24,14 @@ interface Props {
   bridge: ModelBridge;
   engine: 'precompute' | 'wasm';
   selectedModelId: string;
+  switchingTo: string;
   onSelectModel: (id: string) => void;
   onImportSnapshot: (snap: WorkspaceSnapshot) => void;
   draft: DraftRule;
   setDraft: (d: DraftRule) => void;
   mapping: ModelInputMapping | null;
   setMapping: (m: ModelInputMapping) => void;
-  onReport: (r: CollisionReport, markdown: string) => void;
+  onReport: (r: CollisionReport | null, markdown: string) => void;
   z3ClientRef: { current: Z3WorkerClient | null };
   z3InitRef: { current: boolean };
   modelOptions: { id: string; title: string }[];
@@ -43,7 +45,9 @@ const LEVEL_TEXT: Record<string, string> = {
 
 export function WorkbenchPage(props: Props) {
   const { bridge, engine, selectedModelId, draft, setDraft, mapping, setMapping, z3ClientRef, z3InitRef } = props;
-  const [spec, setSpec] = useState<ModelSpec | null>(null);
+  const { switchingTo, onReport } = props;
+  const [loadedSpec, setSpec] = useState<ModelSpec | null>(null);
+  const spec = !switchingTo && loadedSpec?.id === selectedModelId ? loadedSpec : null;
   const [runMode, setRunMode] = useState<'exhaustive' | 'sample' | 'z3'>('exhaustive');
   const [conflictMode, setConflictMode] = useState<ConflictMode>('both-opposite');
   const [z3Target, setZ3Target] = useState<'draft-yes' | 'draft-no'>('draft-yes');
@@ -58,6 +62,17 @@ export function WorkbenchPage(props: Props) {
   const [importError, setImportError] = useState('');
   const [importOk, setImportOk] = useState(false);
   const cancelRef = useRef(false);
+  const beginRun = useRunGuard();
+  useLayoutEffect(() => {
+    beginRun();
+    setSummary(null);
+    onReport(null, '');
+    setRunning(false);
+    setRunError('');
+    setProgressRatio(null);
+    setProgress('尚未运行');
+    setZ3UsedLast(false);
+  }, [beginRun, onReport, switchingTo, selectedModelId, draft, mapping, runMode, conflictMode, z3Target, z3Max, bridge]);
 
   useEffect(() => {
     let cancelled = false;
@@ -113,7 +128,10 @@ export function WorkbenchPage(props: Props) {
   };
 
   const runCheck = async () => {
-    if (!mapping || !spec) {
+    const current = beginRun();
+    setSummary(null);
+    onReport(null, '');
+    if (!mapping || !spec || mapping.modelId !== spec.id) {
       setRunError('请先选择模型并完成映射');
       return;
     }
@@ -134,10 +152,12 @@ export function WorkbenchPage(props: Props) {
         const client = z3ClientRef.current;
         const wasmBase = new URL(`${import.meta.env.BASE_URL || './'}wasm-z3/`.replace(/\/\.\//g, '/'), document.baseURI).href;
         if (!z3InitRef.current) {
+          if (!current()) return;
           setProgress('正在加载 Z3 WASM…');
           await client.init(wasmBase);
           z3InitRef.current = true;
         }
+        if (!current()) return;
         setProgress('Z3 正在生成测试场景…');
         const numericBounds: Record<string, { lo: number; hi: number }> = {};
         for (const v of draft.vars) if (v.type === 'int') numericBounds[v.id] = { lo: 0, hi: z3Max };
@@ -155,23 +175,27 @@ export function WorkbenchPage(props: Props) {
         methodLabel = '预计算/参数阶梯样本对撞';
       }
 
+      if (!current()) return;
       setProgress(`开始对撞 0 / ${candidates.length}…`);
       setProgressRatio({ done: 0, total: Math.max(1, candidates.length) });
       const rawSummary = await runCollisionBatch(draft, mapping, bridge, candidates, conflictMode, {
         isExhaustive,
         maxCases: 200,
-        shouldCancel: () => cancelRef.current,
+        shouldCancel: () => !current() || cancelRef.current,
         onProgress: (done, total) => {
+          if (!current()) return;
           setProgress(`已运行 ${done} / ${total}`);
           setProgressRatio({ done, total: Math.max(1, total) });
         },
       });
 
       // Minimize top few counterexamples using live bridge checks.
+      if (!current()) return;
       const top: CollisionCase[] = rawSummary.cases.slice(0, 5);
       const minimized: CollisionCase[] = [];
       for (const c of top) {
         const minInput = await minimizeBindingAsync(draft, c.input, async (b) => (await asyncCollisionCheck(b)).ok);
+        if (!current()) return;
         const chk = await asyncCollisionCheck(minInput);
         minimized.push({ input: minInput, modelArgs: buildModelArgs(mapping, minInput), draftConclusion: chk.draftC, modelConclusion: chk.modelC ?? c.modelConclusion });
       }
@@ -194,17 +218,21 @@ export function WorkbenchPage(props: Props) {
         methodLabel,
         z3Used,
       });
+      if (!current()) return;
       const md = renderMarkdownReport(report);
       setSummary(finalSummary);
       setZ3UsedLast(z3Used);
       setProgress(`完成：测试 ${finalSummary.testedCount} 组，确认冲突 ${finalSummary.conflictCount} 处`);
       props.onReport(report, md);
     } catch (e) {
+      if (!current()) return;
       setRunError(e instanceof Error ? e.message : String(e));
       setProgress('运行失败');
     } finally {
-      setRunning(false);
-      setProgressRatio(null);
+      if (current()) {
+        setRunning(false);
+        setProgressRatio(null);
+      }
     }
   };
 
@@ -235,7 +263,7 @@ export function WorkbenchPage(props: Props) {
         <section className="panel">
           <h2>1. 上游模型与法源原文</h2>
           <div className="toolbar">
-            <select data-testid="workbench-model-select" value={selectedModelId} onChange={(e) => props.onSelectModel(e.target.value)}>
+            <select data-testid="workbench-model-select" value={switchingTo || selectedModelId} onChange={(e) => props.onSelectModel(e.target.value)}>
               {props.modelOptions.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
             </select>
             {spec && (
@@ -371,7 +399,7 @@ export function WorkbenchPage(props: Props) {
             )}
           </div>
           <div className="toolbar">
-            <button type="button" className="btn-primary" data-testid="run-check-btn" disabled={running || !spec} onClick={runCheck}>
+            <button type="button" className="btn-primary" data-testid="run-check-btn" disabled={running || !spec || mapping?.modelId !== spec.id} onClick={runCheck}>
               {running ? '运行中…' : '开始检查'}
             </button>
             <button type="button" className="btn" data-testid="cancel-check-btn" disabled={!running} onClick={() => { cancelRef.current = true; }}>取消</button>
@@ -467,7 +495,16 @@ function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: 
   const [errText, setErrText] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const beginManual = useRunGuard();
+  useLayoutEffect(() => {
+    beginManual();
+    setBusy(false);
+    setOutText('');
+    setErrText('');
+  }, [beginManual, argsText, spec]);
   const runManual = async () => {
+    const current = beginManual();
+    setOutText('');
     setBusy(true);
     setErrText('');
     try {
@@ -475,6 +512,7 @@ function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: 
       if (!Array.isArray(parsed)) throw new Error('请输入 JSON 数组，每个元素对应一个上游模型参数');
       if (parsed.length !== spec.params.length) throw new Error(`参数个数须为 ${spec.params.length} 个，当前为 ${parsed.length} 个`);
       const r = await bridge.run(spec.id, parsed as JsonValue[]);
+      if (!current()) return;
       if (r.status !== 'ok') {
         setOutText('');
         setErrText(r.message || '模型未返回结果（预计算模式下超出覆盖范围；可切换到 WASM 现场直调）');
@@ -482,10 +520,11 @@ function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: 
         setOutText(JSON.stringify(r.result, null, 2));
       }
     } catch (e) {
+      if (!current()) return;
       setOutText('');
       setErrText(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 

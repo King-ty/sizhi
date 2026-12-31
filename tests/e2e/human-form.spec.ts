@@ -42,7 +42,11 @@ test.describe('方案 A 人类中文表单、四段原文与审阅报告（100% 
 
     // 改数字参数翻转为 negated
     await page.getByTestId('param-input-0').fill('15');
+    for (const id of ['trial-result', 'model-review-card', 'copy-review-md-btn', 'review-md-text', 'print-review-btn', 'review-hash']) {
+      await expect(page.getByTestId(id)).toHaveCount(0);
+    }
     await page.getByTestId('run-model-trial-btn').click();
+    await expect(page.getByTestId('review-params-summary')).toContainText('p0=15');
     await expect(page.getByTestId('trial-result')).toContainText('negated', { timeout: 30_000 });
     await expect(page.getByTestId('review-result-line')).toContainText('negated');
 
@@ -112,4 +116,56 @@ test.describe('方案 A 人类中文表单、四段原文与审阅报告（100% 
     await page.getByTestId('run-model-trial-btn').click();
     await expect(page.getByTestId('trial-result')).toHaveAttribute('data-status', 'ok', { timeout: 90_000 });
   });
+});
+
+test('旧 WASM 任务在编辑后才完成，不能写回输出或审阅单，无效 JSON 也不能沿用旧值', async ({ page }) => {
+  const id = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit';
+  const packs = JSON.parse(fs.readFileSync('public/wasm/wasm-packs.json', 'utf8'));
+  const wasmUrl = '**/' + packs.packs[packs.modelToPack[id]].wasm;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.goto('/#library');
+  await page.getByTestId('lib-search').fill('art42GeneralTimeLimit');
+  await page.locator('[data-model-id="' + id + '"][data-testid="lib-model-item"]').click();
+  await expect(page.getByTestId('lib-model-id')).toHaveText(id);
+  await page.getByTestId('param-input-0').fill('35');
+  await page.getByTestId('param-input-1').selectOption('negated');
+  await page.route(wasmUrl, async (route) => { await held; await route.continue(); });
+  const request = page.waitForRequest(wasmUrl);
+  await page.getByTestId('run-model-trial-btn').click();
+  await request;
+  await page.getByTestId('param-input-0').fill('15');
+  const response = page.waitForResponse(wasmUrl);
+  release();
+  await response;
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('trial-result')).toHaveCount(0);
+  await expect(page.getByTestId('model-review-card')).toHaveCount(0);
+  await page.getByTestId('run-model-trial-btn').click();
+  await expect(page.getByTestId('trial-result')).toContainText('negated');
+  await page.getByTestId('trial-json-details').locator('summary').click();
+  await page.getByTestId('trial-args-json').fill('[');
+  await expect(page.getByTestId('trial-json-error')).toBeVisible();
+  await expect(page.getByTestId('model-review-card')).toHaveCount(0);
+  await expect(page.getByTestId('run-model-trial-btn')).toBeDisabled();
+});
+
+test('快速切换模型时最新选择生效，旧详情晚到不能覆盖当前参数和法条', async ({ page }) => {
+  await page.goto('/#library');
+  await expect(page.getByTestId('lib-model-id')).not.toBeEmpty();
+  const first = 'CnLaw.Semantics.FirstHireDoubleWage.firstHireRule';
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/spec-packs/*.json', async (route) => { await gate; await route.continue(); }, { times: 1 });
+  const loading = page.waitForRequest('**/spec-packs/*.json');
+  await page.getByTestId('lib-search').fill('firstHireRule');
+  await page.locator('[data-testid="lib-model-item"][data-model-id="' + first + '"]').click();
+  await loading;
+  await page.getByTestId('lib-search').fill('art42GeneralTimeLimit');
+  await page.locator('[data-testid="lib-model-item"][data-model-id$=".art42GeneralTimeLimit"]').first().click();
+  await expect(page.getByTestId('lib-model-id')).toContainText('art42GeneralTimeLimit');
+  release();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('lib-model-id')).toContainText('art42GeneralTimeLimit');
+  await expect(page.getByTestId('locked-article-text')).toContainText('二十日');
 });
