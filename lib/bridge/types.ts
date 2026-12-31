@@ -1,4 +1,5 @@
 import type { InputRule, UnitSelection } from './quantity.ts';
+import type { PrimarySource } from '../verify/primary-source.ts';
 import type { EditionLink } from '../verify/edition.ts';
 import type { Tri, UnitTag } from '../ir/types.ts';
 
@@ -107,6 +108,7 @@ export interface QuoteLocation {
 }
 
 export interface ModelSource {
+  primarySource?: PrimarySource;
   editionLink?: EditionLink;
   /** Text equality is independent of the source claimed by the model. */
   sourceStatus?: 'verified' | 'different-source' | 'unverified';

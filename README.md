@@ -14,7 +14,7 @@
 - **四项硬指标（任一不过即整体 `rejected` 打回重写，每项附中文 `reason` 与可执行 `help`，没有 `partial` 模糊态）**：
   1. **模型真值一致**：每条论据用原版 Lean 模型真算，输出与 `expectedResult`/`expectedConclusion` 一致（公式代入也只使用模型实算值）。
   2. **Lean 公式代入**：`logic` 由纯 Lean 实现的 `evalLogic`（编译进 WASM 与原生程序）代入各论据实算值求值，结果 `== conclusion` 且不为 `undetermined`（未定不算成立）。
-  3. **主法条与引文**。按模型声明自动读取唯一匹配的锁定条文并核对摘要。能自动定位时可省略 `quotes` 或传 `[]`。不能定位时须提交与模型对应且可核实的原文。另附的引文逐条核对，不能替代缺失的主条。报告以 `origin` 分开标明自动来源、提交来源与待补主条。
+  3. **主法条与引文**。按模型声明自动读取唯一匹配的锁定条文并核对摘要。能自动定位时可省略 `quotes` 或传 `[]`。选模型时先看 `primarySource` 给出的状态和下一步。`quoteVerbatim` 只记录模型原有的逐字比对。仅在 `needs-quote` 时补交同版引文，缺原文、缺同版或正文为空时可独立试算，自证须待补齐重验。历史重建稿列明底本、修正材料和摘要，并注明尚未与独立整合本核对。另附的引文逐条核对，不能替代缺失的主条。报告以 `origin` 分开标明自动来源、提交来源与待补主条。
   4. **卷宗证据锚点**：非 `undetermined`/`null` 参数必须有证据摘录在卷宗原文去空白逐字存在（≥6 字），数值参数的值须出现在摘录数字（含中文数字解析）中。证据不足的参数显式标 `undetermined`/`null` 可豁免原话并进入消元。
 - **通过后自动消元**。`keyFacts.critical` 列出关键前提和原话。`irrelevant` 仅表示其余输入不变时，单独缺少这一项不影响结论。`joint` 按来源位置、值和参数语义识别重复事实，记录已重算的组合、替代方案和未覆盖范围。验证完每个单项后，默认另算最多 128 个联合组合。可以选择一个实算方案，不可合并多个方案中的可省略项。
 - **双格式输出**：机器可读 JSON 报告（含 `checks`、`keyFacts`、`help`）+ 预排版编译器风文本 `textDiagnostic`（含 `↳` 定位、`^` 标记、`help`、`note` 关键前提区），MCP/CLI 原样返回。
@@ -24,7 +24,7 @@
 - 桥接扫描上游全库 `CnLaw` 与 `CnLawNational` 源码模块（非白名单、按 100 模块分片提取、支持断点续跑），用 Lean 元程序读取真实类型并自动生成 JSON 编解码与调用 wrapper：支持 `FactStatus`/`Bool`/`Nat`/`Int`/`String`/`Option`/`List`/元组/结构体、无参枚举（`enum` 字符串）、多分支带字段类型（`adt` `{tag,fields}`）、带类型参数结构体/归纳类型实例化、`Fin n`（`fin`）、`Sum`（`sum`）、`Subtype`（筛出合法枚举/数值子集，运行时 `parseSub` 仍把关）、`optParam`/`autoParam` 默认参数剥离、证明字段自动生成（`checkPropWith` 携带提取期合成的显式 `Decidable` 实例）与依赖字段/顶层依赖分支打包；支持有限可枚举定义域函数真值表（`fun-table`）与无限定义域函数公式 DSL（`fn-expr`，纯 Lean `evalDsl` 求值还原真实 Lean 闭包）、返回值函数参数外提与字段点求值、`Prop` 命题输出判定为三值（`kind:"tri"`, `fromProp:true`）；参数总数上限 64（含外提参数），隐式参数由 Lean 推断，0 参常量模型支持。全部映射类别、DSL 算子语义、Prop 判定与样本合法域规则详见 [`docs/bridge-mapping.md`](docs/bridge-mapping.md)；同类规则即代码、法律形式化语言与 Agent 核验工具横向对比见 [`docs/competitive-analysis.md`](docs/competitive-analysis.md)。
 - 模型自带 `quote` 是否逐字不再作为能否接入的条件，统一标 `quoteVerbatim`；给用户看的原文一律由全语料核验器查锁定语料。所有类型可转换模型必须通过通用 schema 样本与预计算组合的原生真跑才标 `supported: true`；wrapper 编译失败子批会自动二分隔离重生成兜底，隔离仍失败或样本运行报错的模型会如实标 `supported: false` 并写明具体原因，不靠跳过失败对拍样本凑数。
 - 运行目录与开发验收数据严格分离：`public/model-data/` 只放运行时资源——精简检索索引 `models-index.json`（v2 按法名、版次及模块建字典，含上游结论和日期依据约 4.16 MiB，gzip 约 1.33 MiB，上限 8 MiB）与 123 个 `spec-packs/spec-pack-*.json`（含完整 `params`/`result` 与上游说明原文 `conclusion`/`scopeNote`/`externalFacts`/`externalFactsArr`/`assumptions`），外加锁定语料注册表与分包。参数 `name` 为位置名 `p0/p1`，网页表单上方与 `legal_get_model_spec` 完整展示模型说明原文（不做逐参数位置硬贴）。全量 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json` 统一放在根目录独立 `qa-data/`（gitignore，仅供开发者显式 `precompute` 调试与 CI/验收脚本读取）；`dist-web` 与用户运行包**不含任何 `qa-data` 或胖清单文件**（由 `npm run verify` 反向断言把关）。
-- 当前构建实测（上游锁定 `c1f95ab18…`，本轮原生 `build:models` 与映射提取实测）可算模型为 **24,503 个**、占全库扫描到的 24,503 个公开 `LegalModel` 常量的 **100%**（`catalog.json` 中 `supported:false` 数量为 **0**，wrapper 首轮编译失败批 0、隔离剔除 0，样本/预计算原生真跑排除 0；每模型 8 组 schema 样本共 196,024 条向量连同预计算组合在 `bridge_native` 上全部 `ok:true`），覆盖 **444** 个法律 ID。法条逐字核对语料覆盖上游 428 个法律/规范实体、21,082 个语料 `.md` 文件。
+- 当前构建实测（上游锁定 `c1f95ab18…`，本轮原生 `build:models` 与映射提取实测）可算模型为 **24,503 个**、占全库扫描到的 24,503 个公开 `LegalModel` 常量的 **100%**（`catalog.json` 中 `supported:false` 数量为 **0**，wrapper 首轮编译失败批 0、隔离剔除 0，样本/预计算原生真跑排除 0；每模型 8 组 schema 样本共 196,024 条向量连同预计算组合在 `bridge_native` 上全部 `ok:true`），覆盖 **444** 个法律 ID。当前锁定版本有 23,400 个模型可自动定位主条，另有 1,073 个缺对应原文、29 个缺同版原文及 1 个仅有条文标题。构建阶段与实际提交分别核对。
 
 ### 2. 草案对撞与自动证明
 
@@ -168,7 +168,7 @@ node --experimental-strip-types client/index.mjs selfcheck <bundle.json> --base-
 
 ## 开发者从源码全量构建与验证
 
-环境：Node.js ≥ 22.13（在 Node 24 上开发验证）、与上游一致的 Lean 4 工具链（`third_party/lean-cn-law/lean-toolchain`），交叉编译 WASM 还需 Emscripten。
+环境：Node.js ≥ 22.13（在 Node 24 上开发验证）、与上游一致的 Lean 4 工具链（`third_party/lean-cn-law/lean-toolchain`），历史原文重建需要 Python 3.10 或更新版本（可设置 `PYTHON` 指定解释器），交叉编译 WASM 还需 Emscripten。
 
 ```sh
 git submodule update --init third_party/lean-cn-law

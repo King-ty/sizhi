@@ -66,8 +66,12 @@ test('不相干的真引文仅作补充，不能代替另一模型缺失的主�
   assert.deepEqual(only.checks.find(c => c.origin === 'submitted').modelIds, []);
   const missing = { ...spec, edition: '' };
   assert.equal((await sourceChecks([missing], [unrelated])).at(-1).ok, false);
-  const fixed = await sourceChecks([missing], [{ ...req.quotes[0], edition: spec.edition }]);
-  assert.deepEqual(fixed.map(c => [c.origin, c.ok, c.modelIds]), [['submitted', true, [spec.id]]]);
+  // An authentic quotation cannot establish which edition an undated model requires.
+  const stillMissing = await sourceChecks([missing], [{ ...req.quotes[0], edition: spec.edition }]);
+  assert.deepEqual(stillMissing.map(c => [c.origin, c.ok, c.modelIds]), [
+    ['submitted', true, []], ['required', false, [spec.id]],
+  ]);
+  assert.equal(stillMissing.at(-1).actual.primarySource.kind, 'unknown-edition');
 });
 
 test('整合本按原版次精确定位，修正案不补成整合本。民法典分编仍按整部法律和精确条号检查', async () => {

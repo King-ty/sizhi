@@ -1,3 +1,4 @@
+import type { PrimaryKind, PrimarySource } from '../verify/primary-source.ts';
 export type SearchEngineKind = 'scan' | 'sqlite-fts5';
 export type SearchScope = 'all' | 'models' | 'articles';
 
@@ -66,6 +67,7 @@ export interface LawBasisPack {
 }
 
 export interface SearchOrigin {
+  reconstruction?: import('../verify/types.ts').Reconstruction;
   lawKey: string;
   lawId?: string;
   level: 'article' | 'document';
@@ -95,6 +97,8 @@ export interface ArticleHit {
 }
 
 export interface ModelHit {
+  primarySource?: PrimarySource;
+  quoteVerbatim?: boolean;
   paragraph?: string;
   supported?: boolean;
   edition?: string;
@@ -154,6 +158,8 @@ export interface ArticleTextRecord {
 }
 
 export interface ModelTextRecord {
+  primaryKind?: PrimaryKind;
+  quoteVerbatim?: boolean;
   paragraph?: string;
   supported?: boolean;
   edition?: string;

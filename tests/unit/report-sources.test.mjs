@@ -74,3 +74,21 @@ test('缺失、语料版本不符、文件篡改和读包异常均降级为可�
     assert.doesNotMatch(md, /internal-detail/);
   }
 });
+
+test('重建稿与无条号原文可独立复核，导出明确说明版本来源', async () => {
+  const list = await bridge.listModels({ includeUnsupported: true });
+  for (const kind of ['reconstructed', 'amendment', 'preamble', 'unnumbered', 'attachment']) {
+    const spec = await bridge.getModelSpec(list.find(m => m.primarySource?.kind === kind).id);
+    const { lockedArticle, md } = await report(spec);
+    assert.equal(lockedArticle.status, 'verified');
+    assert.equal(lockedArticle.primarySource.kind, kind);
+    assert.equal(lockedArticle.textSha256, hash(lockedArticle.text));
+    if (kind === 'reconstructed') {
+      assert.match(md, /尚未与独立整合本核对/);
+      for (const part of [lockedArticle.reconstruction.base, ...lockedArticle.reconstruction.amendments]) {
+        assert.ok(md.includes(part.sha256));
+      }
+    }
+    if (kind === 'preamble') assert.ok(md.includes('序言第 ' + spec.paragraph + ' 段'));
+  }
+});

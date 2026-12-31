@@ -62,6 +62,7 @@ export function modelToIndexEntry(m, specPackIndex) {
     quoteVerbatim: Boolean(m.quoteVerbatim),
   };
   if (m.editionLink) entry.editionLink = m.editionLink;
+  if (m.primarySource) entry.primarySource = m.primarySource;
   if (m.sourceStatus) entry.sourceStatus = m.sourceStatus;
   // The declaration already identifies an exact hit. Keep alternative locations visible in list results.
   if (m.quoteLocation && (m.sourceStatus !== 'verified' || m.quoteLocation.lawKey !== m.lawId

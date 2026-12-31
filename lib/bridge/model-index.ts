@@ -1,3 +1,4 @@
+import { primarySource } from '../verify/primary-source.ts';
 import { validEditionLink, type EditionLink } from '../verify/edition.ts';
 import type { ModelSource, ModelSummary, QuoteLocation } from './types.ts';
 
@@ -64,6 +65,7 @@ export function encodeModelsIndex(upstreamCommit: string, specPacks: string[], m
   });
   return { format: 'sizhi-models-index', version: 2, upstreamCommit, specPacks,
     laws: laws.entries, prefixes: prefixes.entries, attributes: attrs.entries, rows,
+    ...(models.some(m => m.primarySource) ? { primary: models.map(m => m.primarySource?.kind ?? null) } : {}),
     conclusions: models.map(m => m.conclusion ?? '') } as const;
 }
 
@@ -87,6 +89,7 @@ export function parseModelsIndex(raw: unknown): ModelsIndexFile {
         || !(tuple[3] === null || string(tuple[3])) || !(tuple[4] === null || string(tuple[4]))
         || ![null, 'exhaustive', 'sample', 'unsupported'].includes(tuple[5] ?? null)) invalid();
   }
+  if (data.primary !== undefined && (!Array.isArray(data.primary) || data.primary.length !== data.rows.length)) invalid();
   const seen = new Set<string>();
   const models = data.rows.map((row, i): ModelsIndexEntry => {
     if (!Array.isArray(row) || (row.length !== 8 && row.length !== 9)) invalid();
@@ -102,6 +105,11 @@ export function parseModelsIndex(raw: unknown): ModelsIndexFile {
     const [supported, quoteVerbatim, sourceStatus, sourceEdition, skipReason, precomputeMode] = data.attributes[attr];
     const entry: ModelsIndexEntry = { id, lawId, lawTitle, article, paragraph, edition, supported, paramCount,
       specPackIndex, quoteVerbatim, conclusion };
+    const kind = data.primary?.[i];
+    if (kind !== undefined && kind !== null) {
+      if (typeof kind !== 'string') invalid();
+      entry.primarySource = primarySource(kind);
+    }
     const link = data.attributes[attr][6];
     if (link) {
       if (sourceStatus !== 'verified' || !link.dates.includes(edition)) invalid();

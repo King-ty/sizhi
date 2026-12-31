@@ -1,3 +1,4 @@
+import { primarySource } from '../verify/primary-source.ts';
 import { emptyCandidates, readCandidates } from './sqlite-candidates.ts';
 import { acceptsSearchEdition, searchStats } from './page.ts';
 import { locateArticle, type LocatorSource } from './locator.ts';
@@ -26,6 +27,15 @@ CREATE TABLE IF NOT EXISTS meta (rowid INTEGER PRIMARY KEY, ref TEXT, lawTitle T
 CREATE TABLE IF NOT EXISTS article_keys (number TEXT, title TEXT, doc INTEGER, PRIMARY KEY(number,title,doc)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_meta_law_title ON meta(lawTitle);
 `;
+
+// Article records keep the range in source. Model rows in the separate
+// model database use that column for compact source diagnostics.
+function modelSource(value: unknown, raw = false) {
+  if (!value) return {};
+  const data = JSON.parse(String(value));
+  return { ...(data.primaryKind ? (raw ? { primaryKind: data.primaryKind } : { primarySource: primarySource(data.primaryKind) }) : {}),
+    ...(typeof data.quoteVerbatim === 'boolean' ? { quoteVerbatim: data.quoteVerbatim } : {}) };
+}
 
 export const FTS5_DDL_VERSION = SEARCH_INDEX_SQL_VERSION;
 
@@ -107,7 +117,7 @@ export class SqliteFts5Engine implements SearchEngine {
         text: String(r.content), source: r.source ? JSON.parse(String(r.source)) : undefined,
       })),
       models: () => this.locator<ModelTextRecord>(this.modelsExec, r => ({
-        modelId: String(r.ref), lawTitle: String(r.lawTitle), article: String(r.article), edition: String(r.edition ?? ''),
+        ...modelSource(r.source, true), modelId: String(r.ref), lawTitle: String(r.lawTitle), article: String(r.article), edition: String(r.edition ?? ''),
         text: String(r.content), canonicalEdition: String(r.canonicalEdition ?? ''), paragraph: String(r.paragraph ?? ''), supported: !!r.supported,
       })),
     });
@@ -132,7 +142,7 @@ export class SqliteFts5Engine implements SearchEngine {
     }));
 
     const modelHits: ModelHit[] = modelGroup.items.map((it) => ({
-      modelId: String(it.row.ref ?? ''), paragraph: String(it.row.paragraph ?? ''), supported: !!it.row.supported,
+      ...modelSource(it.row.source), modelId: String(it.row.ref ?? ''), paragraph: String(it.row.paragraph ?? ''), supported: !!it.row.supported,
       edition: String(it.row.edition ?? ''), canonicalEdition: String(it.row.canonicalEdition ?? ''),
       lawTitle: it.title,
       article: String(it.row.article ?? ''),

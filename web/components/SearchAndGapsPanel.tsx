@@ -1,3 +1,4 @@
+import { modelQuoteLabel, primaryDescription, provisionLabel } from '../../lib/verify/primary-source.ts';
 import { engineChoice } from '../../lib/resources/extensions.ts';
 import { chooseEngine, defaultEngine } from '../web-components.ts';
 import { localHost } from '../local-host.ts';
@@ -380,7 +381,9 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
                     </div>
                     <div className="small" style={{ margin: '4px 0' }}>{h.snippet}</div>
                     <div className="muted small">{h.matchReason} · {h.ref}</div>
-                    {h.source && <details className="small"><summary>原件位置与摘要</summary>
+                    {h.source?.reconstruction && <div className="small">历史重建稿 · 底本 {h.source.reconstruction.base.edition}，
+                      修正材料 {h.source.reconstruction.amendments.map(a => a.edition).join('、')}。尚未与独立整合本核对。</div>}
+                    {h.source && <details className="small"><summary>{h.source.reconstruction ? '重建稿位置与摘要' : '原件位置与摘要'}</summary>
                       <div className="mono" style={{ overflowWrap: 'anywhere' }}>UTF-16 [{h.source.start}, {h.source.end}) · SHA-256 {h.source.sha256}</div>
                     </details>}
                   </div>
@@ -396,11 +399,12 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
                 {ftResult.modelHits.map((m) => (
                   <div key={m.modelId} className="model-item" data-testid="ft-model-item" data-model-id={m.modelId}>
                     <div className="row-between">
-                      <strong>{m.lawTitle} · {formatArticleDisplay(m.article)}{m.paragraph ? ` 第${m.paragraph}款` : ''}</strong>
+                      <strong>{m.lawTitle} · {m.article === '0' ? provisionLabel(m) : formatArticleDisplay(m.article)}{m.paragraph && m.article !== '0' ? ` 第${m.paragraph}款` : ''}</strong>
                       {m.edition && <span className="muted small">版次 {editionLabel(m)}</span>}
                       {m.supported === false ? <span className="tag">暂不可算</span> :
                         <button type="button" className="btn-small" data-testid="ft-load-model-btn" onClick={e => onLoadModel(m.modelId, e.currentTarget)}>载入下方表单试算</button>}
                     </div>
+                    <div className="small">{modelQuoteLabel(m)}。{primaryDescription(m.primarySource)}</div>
                     <div className="mono small">{m.modelId}</div>
                     <div className="small" style={{ marginTop: 4 }}>{m.snippet}</div>
                   </div>
@@ -429,6 +433,7 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel, initia
             {[...ftResult.related.articleHits, ...ftResult.related.modelHits].map(h =>
               <div className="model-item" key={'modelId' in h ? h.modelId : `${h.ref}:${h.source?.start}`}>
                 <strong>{h.lawTitle} · {formatArticleDisplay(h.article)}</strong>
+                {'modelId' in h && <div className="small">{modelQuoteLabel(h)}。{primaryDescription(h.primarySource)}</div>}
                 <div className="small">{h.matchReason} · {h.snippet}</div>
                 <div className="mono small">{'modelId' in h ? h.modelId : h.ref}</div>
               </div>)}

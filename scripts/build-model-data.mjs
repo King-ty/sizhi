@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { linkModelEditions } from '../lib/verify/edition.ts';
-import { locateModelSource } from '../lib/verify/model-source.ts';
+import { locateModelSource, resolvePrimary } from '../lib/verify/model-source.ts';
 import { collectResults, requireEntry, requireSuccess } from './native-results.ts';
 import { buildCorpusRegistry } from './build-corpus-packs.mjs';
 import { loadUpstreamLawRegistries, resolveLawTitlesOrThrow, quoteVerbatimCorpusCandidates } from './law-source-titles.mjs';
@@ -900,17 +900,29 @@ export async function buildModelData(opts = {}) {
    * @type {Map<string, {law:import('../lib/verify/citation.ts').CorpusLawEntry,file:import('../lib/verify/types.ts').CorpusFileEntry}>}
    */
   const sourceFiles = new Map();
+  /** @type {Map<string, import('../lib/verify/types.ts').CorpusFileEntry[]>} */
+  const filesByPack = new Map();
   for (const law of corpusRegistry.laws) {
     /** @type {import('../lib/verify/citation.ts').CorpusPack} */
     const { files } = JSON.parse(fs.readFileSync(path.join(outDir, law.pack), 'utf8'));
+    filesByPack.set(law.pack, files);
     for (const file of files) sourceFiles.set(file.file, { law, file });
   }
+  /** @type {import('../lib/verify/citation.ts').CorpusPackResolver} */
+  const resolver = { registry: corpusRegistry, async loadPackFiles(pack) {
+    const files = filesByPack.get(pack);
+    if (!files) throw new Error('主条语料包未生成 ' + pack);
+    return files;
+  } };
   for (const model of catalogModels) {
+    const { info } = await resolvePrimary(model, resolver);
+    model.primarySource = info;
     const source = model.quoteSourceFile ? sourceFiles.get(model.quoteSourceFile) : undefined;
     Object.assign(model, locateModelSource(model, source));
   }
   linkModelEditions(catalogModels, sourceFiles);
   sourceFiles.clear();
+  filesByPack.clear();
 
   const manifestPayload = {
     format: 'rule-sandbox-manifest',

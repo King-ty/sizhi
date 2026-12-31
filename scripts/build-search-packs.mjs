@@ -61,7 +61,7 @@ export function buildModelTextRows(models) {
     const article = parseArticleNumber(m.article);
     const paragraph = parseParagraph(m.paragraph);
     return {
-      modelId: m.id,
+      modelId: m.id, primaryKind: m.primarySource?.kind, quoteVerbatim: !!m.quoteVerbatim,
       edition: m.edition, canonicalEdition: canonicalEdition(m),
       lawTitle: m.lawTitle || m.lawOfficialTitle || '',
       article: m.article !== undefined && m.article !== null ? String(m.article) : '',
@@ -130,7 +130,9 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
         const title = String(r.lawTitle || '');
         stFts.bind([rowid, bigramTokens(normalizeSearchText(title)).join(' '), bigramTokens(normalizeSearchText(r.text)).join(' ')]).step();
         stFts.reset();
-        stMeta.bind([rowid, 'ref' in r ? r.ref : r.modelId, title, String(r.article ?? ''), String(r.edition ?? ''), ('canonicalEdition' in r ? r.canonicalEdition : undefined) ?? r.edition ?? '', String(r.text || ''), 'source' in r && r.source ? JSON.stringify(r.source) : null,
+        stMeta.bind([rowid, 'ref' in r ? r.ref : r.modelId, title, String(r.article ?? ''), String(r.edition ?? ''), ('canonicalEdition' in r ? r.canonicalEdition : undefined) ?? r.edition ?? '', String(r.text || ''), 'modelId' in r
+            ? JSON.stringify({ primaryKind: r.primaryKind, quoteVerbatim: r.quoteVerbatim })
+            : r.source ? JSON.stringify(r.source) : null,
           'paragraph' in r ? r.paragraph ?? '' : '', 'supported' in r && r.supported ? 1 : 0, normalizeSearchText(title)]).step();
         for (const number of articleKeys(r)) {
           stAddress.bind([number, title, rowid]).step();

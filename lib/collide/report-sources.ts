@@ -2,7 +2,9 @@ import type { ModelSpec } from '../bridge/types.ts';
 import { sha256Hex } from '../selfcheck/sha256.ts';
 import type { CorpusPackResolver } from '../verify/citation.ts';
 import { sourceEdition } from '../verify/edition.ts';
-import { declaredArticle, sourceDescription } from '../verify/model-source.ts';
+import { describeReconstruction, provisionLabel, type PrimarySource } from '../verify/primary-source.ts';
+import type { Reconstruction } from '../verify/types.ts';
+import { resolvePrimary, sourceDescription } from '../verify/model-source.ts';
 
 export type LockedReportArticle = {
   status: 'verified';
@@ -14,6 +16,9 @@ export type LockedReportArticle = {
   fileSha256: string;
   text: string;
   textSha256: string;
+  primarySource?: PrimarySource;
+  paragraph?: string;
+  reconstruction?: Reconstruction;
 } | { status: 'unavailable'; reason: string };
 
 export interface ReportSources {
@@ -46,17 +51,20 @@ export async function resolveReportArticle(
     return { status: 'unavailable', reason: '语料与模型的上游版本未能核对。' };
   }
   try {
-    const found = await declaredArticle(spec, resolver);
-    if (!found) return { status: 'unavailable', reason: '锁定语料中无法唯一定位模型声明的法律、版次与条号。' };
+    const { hit: found, info } = await resolvePrimary(spec, resolver);
+    if (!found) return { status: 'unavailable', reason: info.label + '。' + info.next };
     const { law, file, section } = found;
     const text = file.text.slice(section.start, section.end);
-    if (!section.article || !text.trim() || sha256Hex(file.text) !== file.sha256) {
+    if (!text.trim() || sha256Hex(file.text) !== file.sha256) {
       return { status: 'unavailable', reason: '锁定文件为空或文件摘要核对失败。' };
     }
     return {
       status: 'verified', lawKey: law.key, lawTitle: law.canonicalTitle,
       edition: sourceEdition(law, file, section.article).canonical ?? spec.edition,
-      article: section.article, file: file.file, fileSha256: file.sha256, text, textSha256: sha256Hex(text),
+      article: section.article ?? '0',
+      ...(found.kind !== 'article' ? { primarySource: info, paragraph: spec.paragraph } : {}),
+      ...(file.reconstruction ? { reconstruction: file.reconstruction } : {}),
+      file: file.file, fileSha256: file.sha256, text, textSha256: sha256Hex(text),
     };
   } catch {
     return { status: 'unavailable', reason: '语料分包未能读取或校验，请重新加载后再试。' };
@@ -65,5 +73,7 @@ export async function resolveReportArticle(
 
 export function articleOrigin(article: LockedReportArticle): string {
   if (article.status === 'unavailable') return `原文不可得。${article.reason}`;
-  return `已核实《${article.lawTitle}》${article.edition} 第 ${article.article} 条。来源 ${article.file}`;
+  const label = article.primarySource?.kind === 'attachment' ? '决议附文' + provisionLabel(article) : provisionLabel(article);
+  const history = article.reconstruction ? '\n\n' + describeReconstruction(article.reconstruction) : '';
+  return `已核实《${article.lawTitle}》${article.edition} ${label}。来源 ${article.file}${history}`;
 }
