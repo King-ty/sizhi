@@ -103,8 +103,8 @@
 
 - **法条节点 `articleKey`**：锁定语料 `.md` 文件相对路径（即 `corpus-registry` / `corpus-packs` 使用的 `corpus/...` 路径，与运行时逐字引文核验 100% 对齐）。共 21,082 个节点；对于民法典整编单文件 `.md`（如 `corpus/civil_code_general.md`），节点代表该编文档，但**每条边和每个缺口都携带精确条号 `targetArticle`**，候选模型按条号过滤，不会把整编几千个模型都当成某一条的候选。
 - **4 类边（`EdgeKind`）**：
-  1. `model-main`（模型主法条）：模型 `m` → 主法条语料节点。优先使用逐字引文精确来源 `m.quoteSourceFile`（19,350 个模型直接精确对齐）；其余用 `lawId` 目录/身份关联/引文语料作用域 + 条号匹配，多候选时以去空白逐字 `quote` 与版次日期 `edition` 消歧，仍不唯一则不硬连（计入 `unlinkedMainModels` 统计）。出链进入模型分桶，同时把 `modelId` 加入目标 `ArticleNodeInfo.mainModelIds` 供反查候选。
-  2. `model-supporting`（**强关系，唯一计入 strict 的边类型**）：来自上游 `Reading.supporting` 数组（`BridgeMeta.lean` 提取字段 `{ lawId, lawOfficialTitle, edition, article, paragraph, quote, role, scopeNote }`）。`role` 为上游四种取值：`relatedProvision`（关联条文）、`companionNorm`（配套规范）、`authoritativeInterpretation`（权威解释）、`historicalText`（历史文本），外加无角色时的 `'none'`。目标通过作用域 + 条号 + `quote` 逐字包含 + `edition` 消歧映射到锁定 `.md`；映射不到的（例如上游仅存 `.txt` 的宪法正文、未收录的 `pending:` 规范）诚实标 `targetArticleKey = 'external:<lawId>#<article>'` 并填中文 `targetLawTitle`（不伪造语料路径），`evidence` 取 `scopeNote` 或引文摘要。
+  1. `model-main`（模型主法条）沿用模型目录的同一次 `resolvePrimary` 定位。法名、法律身份、版次、条号及非空正文均须通过核对。可核实为同一锁定条文的版本日和生效日允许并用。无条号文本等沿用主条的专门定位规则。单一候选和逐字引文不能跨版补位。缺少定位时在目录保留原因，两个方向都不连接。
+  2. `model-supporting`（**强关系，唯一计入 strict 的边类型**）：来自上游 `Reading.supporting` 数组（`BridgeMeta.lean` 提取字段 `{ lawId, lawOfficialTitle, edition, article, paragraph, quote, role, scopeNote }`）。`role` 为上游四种取值：`relatedProvision`（关联条文）、`companionNorm`（配套规范）、`authoritativeInterpretation`（权威解释）、`historicalText`（历史文本），外加无角色时的 `'none'`。每条引用按自己声明的版次核对，包括显式历史引用。找不到同版正文时保留 `external:<lawId>#<article>@<edition>`，证据中附上定位原因，按线索显示。
   3. `scope-note-mention`（弱提示）：从模型 `scopeNote` 提取「第 X 条」中文/阿拉伯数字，在模型主法条所属法律作用域内定位条号 X 的目标文件，**排除自指**（目标等于主法条本身的不连），`evidence` 取 `scopeNote` 命中处前后片段。
   4. `article-cites`（法条 → 法条引用）：法条节点之间的 `citesOut` / `citedBy`（双向索引）。来源：① 上游 `reports/citation_index.json` `incoming` 中 `status === 'resolved'` 项——注意方向：外层键是「被引目标」、`item.source.file` 是「引用源」，连边方向为「引用源 → 被引目标」；② 确定性正文补充「本法第 X 条」（同语料包内唯一匹配）和「《完整书名》第 X 条」（书名在注册表唯一匹配法律实体才连，多义跳过），去重并排除自引用。
 - **同一模型出链去重**：同一模型对同一 `(targetArticleKey, targetArticle)` 只保留一条出链，`model-supporting` 优先于 `scope-note-mention`；若同一目标被上游标了多个不同 `role`，合并保留到该边的 `roles: SupportRoleName[]` 数组中（`role` 字段为首角色保持兼容），不漏标签。文件名与正文中「第 X 条之一/之二」统一解析为上游一致的 `<条号>_<序号>` 格式（如 `第037条之一.md` → `37_1`）。上游 `article = "0"` 表示非条文化正文（前言、决定等未编号段落），`targetArticle` 忠实保留 `"0"`，展示层统一通过 `formatArticleDisplay("0")` 渲染为「非条文化正文」，不显示成「第0条」。
@@ -114,7 +114,7 @@
 - 用 `hashBucketKey(key, 64)`（FNV-1a 变种取字符高/低字节异或）把模型节点和法条节点分别分成 **64 个桶**。
 - 每桶编码为 `graph-packs/model-b00.bin`…`model-b63.bin` 与 `article-b00.bin`…`article-b63.bin`（总计约 7.46MB，每桶平均约百 KB，按需拉取不整库加载）。
 - 编码格式（`lib/graph/codec.ts`，纯 TS 无依赖，当前 `CODEC_VERSION = 3`，不兼容读取旧版分片、直接报版本错）：魔数 `SZGB`（4B）+ 版本 `u8=3` + 桶类型 `u8`（1=模型，2=法条）+ 字符串池（varuint 计数 + 每个字符串 varuint 长度 + UTF-8 字节）+ 记录区（LEB128 varuint 下标与计数；模型出链含 `roles` 变长角色码数组，`citesOut`/`citedBy` 每项含文件下标与条号下标两个索引）。解码器严格拒绝坏 magic、不支持版本、越界截断、非法 varuint 与多余尾部字节。
-- 清单 `model-data/graph-pack-index.json`（避开保留名 `manifest.json`）记录 `upstreamCommit`、`bucketCount: 64`、每桶 `{ file: 'graph-packs/...', sha256, bytes }` 和构建 `stats`；所有分片 SHA-256 对 `.bin` 原字节计算并纳入 `resource-hashes.json`。
+- 图清单 `model-data/graph-pack-index.json` 升至 v2，分片编码仍为 v3。读取时拒绝未核对版次的旧图，请同步重建目录和图。清单记录 `upstreamCommit`、`bucketCount: 64`、每桶 `{ file: 'graph-packs/...', sha256, bytes }` 和构建 `stats`；所有分片 SHA-256 对 `.bin` 原字节计算并纳入 `resource-hashes.json`。
 - 运行时 `lib/graph/law-graph.ts` 的 `ShardedLawGraphEngine` 实现 `LawGraphEngine`：`getModelLinks` / `getArticleNodes` 只读涉及桶（Promise 缓存，失败清缓存）且每次读取都校验 `sha256Hex`；`findArticlePaths(fromArticleKeys, maxDepth, limit)` 使用 **graphology** 的 `MultiDirectedGraph` 建当前深度内子图做无重复节点 BFS（天然抗环，深度上限钳制 ≤3，单跳跨路径查询有 `limit` 封顶）。
 
 ### 4.3 查漏算法与 `strict` 口径（`lib/graph/gaps.ts` `checkGraphGaps`）
@@ -125,7 +125,7 @@
   - 加上模型主法条节点的 `citesOut`（前 12 个，`article-citation` 优先级 30）与 `maxDepth > 1` 时的多跳引用路径（优先级 20）；
   - 按 `(targetArticleKey, targetArticle)` 聚合成缺口项（避免民法典整编文档不同条互相吞并）。
 - **候选模型**：取目标 `ArticleNodeInfo.mainModelIds` 排除输入已选 `modelIds`；当 `targetArticle` 已知且注入了 `describeModel` 时按模型真实 `article` 精确过滤（确保整编 `.md` 下的候选仍属于目标第 X 条），再按 `perGapModelLimit` 截断展示，同时返回真实 `totalCandidateModels`。
-- **覆盖判定（供 `strictGapCount` 与 `strictRelevant` 使用）**：某 mapped supporting 目标条文已被输入模型覆盖，当且仅当输入模型中有模型的 `model-main` 指向同一 `targetArticleKey` 且条号匹配（或出现在目标 `mainModelIds` 且条号匹配）。
+- **覆盖判定（供 `strictGapCount` 与 `strictRelevant` 使用）**：某 mapped supporting 目标条文已被输入模型覆盖，当且仅当输入模型中有模型的 `model-main` 指向同一 `targetArticleKey` 且条号匹配。反向索引只用于找候选。
 - **`strictOk` 与 `strictGapCount`**：
   - 默认 `strict: false`：返回全部缺漏提示报告，`strictOk` **固定为 `null`**（明确「未作严格判定」），`strictGapCount` 仍统计全量未覆盖的 mapped supporting 数供参考；
   - `strict: true`：**只有「`model-supporting` 边且目标非 `external:`（已映射锁定语料）且未被输入模型覆盖」的缺口**计入 `strictGapCount`；`article-citation`（法条引用）与 `scope-note-mention`（说明提及）**即使 `strict: true` 也只提示、不计入严格失败**；`strictOk = (strictGapCount === 0)`。

@@ -77,7 +77,7 @@ export interface GraphInput {
   models: Array<ModelSpec & { supporting?: SupportingSource[] }>;
   corpusRegistry: import('../lib/verify/citation.ts').CorpusRegistry;
   registries: ReturnType<typeof import('./law-source-titles.mjs').buildLawTitleRegistries>;
-  overrideTitles?: Record<string, string>;
+  sources: ReadonlyMap<string, Awaited<ReturnType<typeof import('./build-law-graph.mjs').resolveGraphSources>>>;
 }
 
 export interface GraphNode {
@@ -90,9 +90,7 @@ export interface GraphNode {
   artNum: string;
   numsSet: Set<string>;
   articlePositions: Array<{ art: string; index: number }>;
-  normText: string;
   rawText: string;
-  edition: string;
   mainModelIds: Set<string>;
   citesOutInternal: Map<string, Required<import('../lib/graph/types.ts').CiteRef>>;
   citedByInternal: Map<string, Required<import('../lib/graph/types.ts').CiteRef>>;

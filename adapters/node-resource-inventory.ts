@@ -61,7 +61,8 @@ export function buildInventory(root: string, options: Options, profile?: Profile
     const file = anchors[component][offset];
     const info = JSON.parse(fs.readFileSync(resourceFile(root, file), 'utf8'));
     const version = info.version ?? (format === 'rule-sandbox-corpus-bundle' ? 1 : 0);
-    const valid = component === 'models' || version === 1 || (component === 'proof' && version === 2);
+    const valid = component === 'graph' ? version === 2
+      : component === 'models' || version === 1 || (component === 'proof' && version === 2);
     if (info.format !== format || !valid) {
       throw new Error(`资源索引格式不兼容 ${file}`);
     }

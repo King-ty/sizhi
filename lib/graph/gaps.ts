@@ -33,7 +33,7 @@ function linkPriority(l: ModelOutLink): { kind: GapKind; priority: number } {
 function normArt(v: unknown): string {
   const s = String(v ?? '').replace(/^第|条$/g, '').trim();
   if (/^\d+$/.test(s)) return String(Number(s));
-  return s;
+  return s.replace(/^(\d+)之(\d+)$/, '$1_$2');
 }
 
 export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps): Promise<CheckGapsResponse> {
@@ -166,31 +166,14 @@ export async function checkGraphGaps(req: CheckGapsRequest, deps: CheckGapsDeps)
     }
   }
 
+  // A document can hold several articles. Only a resolved forward edge
+  // proves coverage. A reverse lookup is for suggestions, never a fallback.
   const coveredPendingKeys = new Set<string>();
+  const selectedArticles = new Set([...mainInfoByModel.values()].map(mi => mi.key + '::' + mi.article));
   for (const item of sortedPending) {
-    if (!item.hasSupportingMapped) continue;
-    const pArt = normArt(item.targetArticle);
-    let covered = false;
-    for (const [, mi] of mainInfoByModel) {
-      if (mi.key === item.targetArticleKey && (!pArt || !mi.article || mi.article === pArt)) {
-        covered = true;
-        break;
-      }
+    if (item.hasSupportingMapped && selectedArticles.has(item.targetArticleKey + '::' + normArt(item.targetArticle))) {
+      coveredPendingKeys.add(item.key);
     }
-    if (!covered && !item.targetArticleKey.startsWith('external:')) {
-      const mainIds = targetNodes.get(item.targetArticleKey)?.mainModelIds || [];
-      const overlap = mainIds.filter((m) => inputSet.has(m));
-      if (overlap.length > 0) {
-        if (!pArt || !deps.describeModel) covered = true;
-        else {
-          for (const mid of overlap) {
-            const info = await describeCached(mid);
-            if (!info.article || normArt(info.article) === pArt) { covered = true; break; }
-          }
-        }
-      }
-    }
-    if (covered) coveredPendingKeys.add(item.key);
   }
 
   const strictGapCount = sortedPending.filter((p) => p.hasSupportingMapped && !coveredPendingKeys.has(p.key)).length;
