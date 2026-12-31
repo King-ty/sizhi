@@ -10,6 +10,8 @@ import { startStdioMcp } from './mcp-server.mjs';
 import { runVerifyCli } from './verify.mjs';
 import { runInstallCli } from './install.mjs';
 import { runServeCli } from './serve.mjs';
+import { bindInstalledRuntime } from './runtime-binding.mjs';
+import { runRuntimeCli } from './runtime-install.mjs';
 import { runResourcesCli } from './resources.mjs';
 import { runRemoteCli } from '../client/index.mjs';
 import { runGapsCli, runSearchCli, runSearchEngineManageCli } from './search-cli.mjs';
@@ -34,6 +36,7 @@ function extractBridgeOpts(argv) {
 }
 
 export async function runSizhiMain(argv = process.argv.slice(2)) {
+  if (IS_BUNDLED) bindInstalledRuntime(buildInfo());
   if (argv.includes('--version') || argv.includes('-v') || argv[0] === 'version') {
     process.stdout.write(`${argv.includes('--json') ? JSON.stringify(buildInfo()) : versionText()}\n`);
     return 0;
@@ -75,6 +78,7 @@ async function dispatch(argv) {
     await startStdioMcp({ engine, bridgeOpts });
     return undefined; // keep process alive on stdio
   }
+  if (cmd === 'runtime') return runRuntimeCli(sub);
   if (cmd === 'resources') return runResourcesCli(sub);
   if (cmd === 'install') {
     return runInstallCli(sub, 'install');

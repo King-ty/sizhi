@@ -33,24 +33,38 @@ export function planUpdates(target: Inventory, history: readonly ResourceUse[], 
   return plan;
 }
 
+export interface UpdateProgress {
+  total: number;
+  completed: number;
+  remaining: string[];
+  unavailable: string[];
+}
 export async function updateUsed(
   target: Inventory, history: readonly ResourceUse[],
   acquire: (file: string) => Promise<'reused' | 'updated'>,
   installed?: readonly Extension[],
+  onProgress?: (state: UpdateProgress) => void,
 ) {
   const plan = planUpdates(target, history, installed);
   const reused: string[] = [];
   const updated: string[] = [];
   const failed: string[] = [];
-  for (const file of [...plan.same, ...plan.changed]) {
+  const todo = [...plan.same, ...plan.changed];
+  const remaining = new Set(todo);
+  const report = () => onProgress?.({ total: todo.length, completed: reused.length + updated.length,
+    remaining: [...remaining], unavailable: plan.unavailable });
+  report();
+  for (const file of todo) {
     try {
       // Even unchanged content must still exist and pass verification.
       const result = await acquire(file);
       (result === 'reused' ? reused : updated).push(file);
+      remaining.delete(file);
     } catch (e) {
       if (pendingDownload(e)) throw e;
       failed.push(file);
     }
+    report();
   }
   return { target: target.identity, reused, updated, failed, skipped: plan.skipped, unavailable: plan.unavailable };
 }

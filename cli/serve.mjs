@@ -6,6 +6,7 @@ import {
   runSchema, searchInput, selfcheckSchema, specSchema,
 } from '../adapters/request-schema.ts';
 import { accessFailure, withAccess } from '../adapters/node-network.ts';
+import { installedRuntime } from './runtime-binding.mjs';
 import { pendingDownload } from '../lib/resources/network.ts';
 import { UnknownModelError } from '../lib/bridge/index-model-bridge.ts';
 import { parseExactJson } from '../lib/bridge/model-arguments.ts';
@@ -106,6 +107,7 @@ export async function startSizhiServe(opts = {}) {
   const exeDir = path.dirname(process.execPath);
   const distCandidates = opts.distDir
     ? [path.resolve(opts.distDir)]
+    : installedRuntime() ? [path.join(installedRuntime().dir, 'web-ui')]
     : [
         path.join(exeDir, 'web-ui'),
         path.join(exeDir, 'dist-web'),
@@ -114,7 +116,7 @@ export async function startSizhiServe(opts = {}) {
       ];
   const distDir = distCandidates.find((d) => fs.existsSync(path.join(d, 'index.html'))) || distCandidates[0];
   const hasWebIndex = fs.existsSync(path.join(distDir, 'index.html'));
-  const exeResourcesDir = path.join(exeDir, 'resources');
+  const exeResourcesDir = path.join(installedRuntime()?.dir ?? exeDir, 'resources');
   const resourcesDir = opts.resourcesDir
     ? path.resolve(opts.resourcesDir)
     : (fs.existsSync(path.join(exeResourcesDir, 'model-data', 'models-index.json')) ? exeResourcesDir : null);
@@ -366,6 +368,9 @@ export async function runServeCli(argv) {
   }
   if (resourcesDir) opts.resourcesDir = resourcesDir;
   const handle = await startSizhiServe(opts);
+  const stop = () => { void handle.close(); };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
   console.error(`[sizhi-serve] 已启动（仅监听本机回环）：${handle.url}/?token=${handle.token}`);
   console.error(`[sizhi-serve] MCP Streamable HTTP 端点：${handle.url}/mcp （请求头 Authorization: Bearer ${handle.token}）`);
   return handle;

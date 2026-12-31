@@ -89,7 +89,7 @@ export async function buildJsBundle(opts = {}) {
     define: {
       'import.meta.url': '__SIZHI_BUNDLE_META_URL__',
       'globalThis.__SIZHI_BUNDLED__': 'true',
-      'globalThis.__SIZHI_BUILD_INFO__': JSON.stringify(buildInfo()),
+      'globalThis.__SIZHI_BUILD_INFO__': JSON.stringify({ ...buildInfo(), ...opts.release }),
       'globalThis.__SIZHI_VERSION__': JSON.stringify(PKG.version),
       'globalThis.__SIZHI_EMBEDDED_SKILL_MD__': JSON.stringify(skillMd),
       'globalThis.__SIZHI_EMBEDDED_SKILL_EXAMPLES__': JSON.stringify(skillExamples),
