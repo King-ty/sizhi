@@ -7,6 +7,7 @@ import { buildInfo, currentRelease } from './build-info.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startStdioMcp } from './mcp-server.mjs';
+import { runProofCli } from './prove.mjs';
 import { runCollideCli } from './collide.mjs';
 import { runVerifyCli } from './verify.mjs';
 import { runInstallCli } from './install.mjs';
@@ -57,7 +58,8 @@ export async function runSizhiMain(argv = process.argv.slice(2)) {
     if (grant) throw new Error('长驻服务只接受单次工具调用或单个 HTTP 请求的授权。');
     return dispatch(args);
   }
-  const extensions = args[0] === 'search-engine' && args[1] === 'install' ? ['sqlite'] : [];
+  const extensions = args[0] === 'prove' ? (args.includes('--z3') ? ['proof', 'z3'] : ['proof'])
+    : args[0] === 'search-engine' && args[1] === 'install' ? ['sqlite'] : [];
   return withAccess({ grant, extensions, prompt: args.includes('--stdin') ? undefined : terminalPrompt() }, async () => {
     try { return await dispatch(args); }
     catch (e) {
@@ -78,6 +80,10 @@ async function dispatch(argv) {
     const engine = engineArgIdx >= 0 ? (sub[engineArgIdx + 1] || 'wasm') : (process.env.SIZHI_MODEL_ENGINE || 'wasm');
     await startStdioMcp({ engine, bridgeOpts });
     return undefined; // keep process alive on stdio
+  }
+  if (cmd === 'prove') {
+    const { bridgeOpts, rest } = extractBridgeOpts(sub);
+    return runProofCli(rest, bridgeOpts);
   }
   if (cmd === 'collide') {
     const { bridgeOpts, rest } = extractBridgeOpts(sub);

@@ -5,6 +5,8 @@
 // server shutdown offline cache reuse, full offline --offline, and real binary install -> MCP stdio loop.
 
 import fs from 'node:fs';
+import { proofFixture } from '../tests/proof-fixture.mjs';
+import { getNodeWasmBridge } from '../cli/node-runtime.mjs';
 import { localInventory, checkResources } from '../adapters/node-resource-inventory.ts';
 import { verifyInstall } from './verify-runtime.mjs';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
@@ -456,6 +458,26 @@ async function verifyOffline({ tmp, summary, binName, report }) {
     const offBin = path.join(offlineCopy, binName);
     const offPackEnv = cleanEnv(homeDir, tmp);
 
+    if (summary.profile === 'full') {
+      const bridge = await getNodeWasmBridge();
+      const file = path.join(cleanCwd, 'rule.json');
+      const results = [];
+      for (const days of [20, 22]) {
+        const { snapshot } = await proofFixture(bridge, 'days', days);
+        fs.writeFileSync(file, JSON.stringify(snapshot));
+        const result = await runBin(offBin, ['prove', file, '--known-nat', '--strict-equivalence', '--offline',
+          ...(days === 22 ? ['--z3'] : [])], { env: offPackEnv, cwd: cleanCwd });
+        const proof = parseJsonOut(result, '隔离证明组件');
+        if (days === 20) assertTrue(result.code === 0 && proof.kernel.status === 'proved', '完整离线包未能证明 20 天分支');
+        else {
+          const cases = proof.search?.nodes[0].summary.cases.map(c => c.input.days).sort().join(',');
+          assertTrue(result.code === 1 && proof.kernel.status === 'unproved' && cases === '21,22'
+            && proof.kernel.obligations[0].witness.strategy === 'hit' && proof.solver.status === 'sampled', '完整离线包反例未确认');
+        }
+        results.push(proof.kernel.status);
+      }
+      report.checks.proof = results;
+    }
     const buildStats = parseJsonOut(await runBin(offBin, ['--version', '--json'], { env: offPackEnv, cwd: cleanCwd }), '版本和构建统计');
     assertTrue(buildStats.applicationVersion === PKG.version && buildStats.upstreamCommit === isolated.upstreamCommit
       && buildStats.stats.models === isolated.stats.models, '源码、程序与清单版本不同');

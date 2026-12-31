@@ -76,6 +76,9 @@ export async function buildJsBundle(opts = {}) {
     skillExamples[name] = fs.readFileSync(path.join(examplesDir, name), 'utf8');
   }
 
+  const hashes = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/model-data/resource-hashes.json'), 'utf8')).hashes ?? {};
+  const proofPins = Object.fromEntries(['proof/index.json', 'wasm-z3/z3_bridge.mjs', 'wasm-z3/z3_bridge.wasm']
+    .map(file => [file, hashes[file]]));
   await esbuild.build({
     entryPoints: [entryPath],
     bundle: true,
@@ -89,6 +92,7 @@ export async function buildJsBundle(opts = {}) {
     define: {
       'import.meta.url': '__SIZHI_BUNDLE_META_URL__',
       'globalThis.__SIZHI_BUNDLED__': 'true',
+      'globalThis.__SIZHI_PROOF_PINS__': JSON.stringify(proofPins),
       'globalThis.__SIZHI_BUILD_INFO__': JSON.stringify({ ...buildInfo(), ...opts.release }),
       'globalThis.__SIZHI_VERSION__': JSON.stringify(PKG.version),
       'globalThis.__SIZHI_EMBEDDED_SKILL_MD__': JSON.stringify(skillMd),

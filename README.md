@@ -26,7 +26,9 @@
 - 运行目录与开发验收数据严格分离：`public/model-data/` 只放运行时资源——精简检索索引 `models-index.json`（v2 按法名、版次及模块建字典，含上游结论和日期依据约 4.16 MiB，gzip 约 1.33 MiB，上限 8 MiB）与 123 个 `spec-packs/spec-pack-*.json`（含完整 `params`/`result` 与上游说明原文 `conclusion`/`scopeNote`/`externalFacts`/`externalFactsArr`/`assumptions`），外加锁定语料注册表与分包。参数 `name` 为位置名 `p0/p1`，网页表单上方与 `legal_get_model_spec` 完整展示模型说明原文（不做逐参数位置硬贴）。全量 `manifest.json`、`catalog.json`、`verification-vectors.json` 与 `precompute-*.json` 统一放在根目录独立 `qa-data/`（gitignore，仅供开发者显式 `precompute` 调试与 CI/验收脚本读取）；`dist-web` 与用户运行包**不含任何 `qa-data` 或胖清单文件**（由 `npm run verify` 反向断言把关）。
 - 当前构建实测（上游锁定 `c1f95ab18…`，本轮原生 `build:models` 与映射提取实测）可算模型为 **24,503 个**、占全库扫描到的 24,503 个公开 `LegalModel` 常量的 **100%**（`catalog.json` 中 `supported:false` 数量为 **0**，wrapper 首轮编译失败批 0、隔离剔除 0，样本/预计算原生真跑排除 0；每模型 8 组 schema 样本共 196,024 条向量连同预计算组合在 `bridge_native` 上全部 `ok:true`），覆盖 **444** 个法律 ID。法条逐字核对语料覆盖上游 428 个法律/规范实体、21,082 个语料 `.md` 文件。
 
-### 2. 草案对撞（立法预检演示）
+### 2. 草案对撞与自动证明
+
+工作台的“证明当前草案”与 `sizhi prove workspace.json` 先用 Lean 检查明确的形式化命题，未完成时再实算候选。可使用表单或带辅助函数的 Lean 纯函数模板。数值变量须确认其定义域。浏览器和本地程序使用按需加载的可选组件。详情见[证明范围、输入模板、重放和退出码](docs/collision-proof.md)。
 
 把规则草案（IR 编辑器）映射到上游 Lean 模型参数，真跑模型找两边结论冲突的具体反例；支持 Z3 单线程 WASM 在 Web Worker 里帮出题（不把 SMT `unsat` 称为 Lean 内核证明）、反例最小化、Markdown/JSON 报告下载与 JSON 备份导入导出。默认将成立与不成立互换计作冲突，草案更确定或更不确定的输入单列。严格等价检查把这三类差异都计为冲突，与图谱的 `strict` 校验独立。运行按不同输入计数，整数采用阶梯和阈值邻点抽样。同一次比较可以同时属于有效比较、含未确定值和差异统计，不能相加。取消后可导出已完成部分，简化失败保留原始反例。报告分别记录模型自带引文或说明与声明条款的锁定原文。原文不可得时列明原因，仍可导出，正式自证仍须核实主条。报告明确区分「已穷举全域（当前输入组合域）」「反例已确认」「本轮未发现冲突」。
 
@@ -169,6 +171,8 @@ npm ci
 npm run build:models     # 分批补编缺失上游模块 .olean/.c + 全库分片提取 + 原生桥接可执行（.cache/bridge/bin/bridge_native）+ 模型/语料数据
 EMSDK_ROOT=/path/to/emsdk npm run build:wasm   # 复用 .cache 的 runtime/Init 静态库缓存，产出懒加载 WASM 分包（单包 ≤15MB）与 wasm-packs.json
 EMSDK_ROOT=/path/to/emsdk npm run build:z3-wasm
+EMSDK_ROOT=/path/to/emsdk npm run build:proof # 可选，锁定工具链和原版模型
+npm run verify:proof                          # 需要已经构建证明组件
 node scripts/gen-demo-stories.mjs              # 用真实 WASM 执行生成演示故事与 examples（会实跑校验通过/打回/消元预期）
 npm run verify           # 隐私与全历史检查、tsc、oxlint、全部单测、引文哈希核对、原生/WASM 全量向量对拍与 Lean 公式对拍、CLI 示例与静态构建
 npm test                 # 单元测试（node:test，tests/unit/*.test.mjs）

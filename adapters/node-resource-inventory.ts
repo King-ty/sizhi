@@ -1,3 +1,4 @@
+import { parseProofIndex } from '../lib/proof/resources.ts';
 import { gunzipSync } from 'node:zlib';
 import { SEARCH_INDEX_SQL_VERSION, SEARCH_TEXT_PACK_VERSION } from '../lib/search/types.ts';
 import { parseModelsIndex } from '../lib/bridge/model-index.ts';
@@ -137,8 +138,7 @@ export function buildInventory(root: string, options: Options, profile?: Profile
     for (const row of [data.sqliteWasm, data.articles, data.models]) add('sqlite', `model-data/${row.file}`, row);
   }
   if (selected.has('proof')) {
-    const data = index('proof', 'sizhi-proof-index');
-    if (!data.files?.length) throw new Error('证明组件未声明资源。');
+    const data = parseProofIndex(index('proof', 'sizhi-proof-index'), upstreamCommit);
     for (const row of data.files) add('proof', `proof/${row.file}`, row);
   }
   m.components = componentDetails(m.files);

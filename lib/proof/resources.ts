@@ -1,0 +1,92 @@
+import type { ResourceSource } from '../bridge/resource-source.ts';
+import { sha256Hex } from '../selfcheck/sha256.ts';
+import { proofKernel } from './version.ts';
+
+export const proofIndexPath = 'proof/index.json';
+export const z3Script = 'wasm-z3/z3_bridge.mjs';
+export const z3Wasm = 'wasm-z3/z3_bridge.wasm';
+export type Pins = Partial<Record<string, string>>;
+export interface ProofIndex {
+  format: 'sizhi-proof-index';
+  version: 1;
+  upstreamCommit: string;
+  kernel: string;
+  lean: string;
+  models: [string, string][];
+  environmentBytes: number;
+  environmentSha256: string;
+  files: { file: string; bytes: number; sha256: string }[];
+}
+
+const max: Record<string, number> = { 'declarations.gz': 32 << 20, 'kernel.wasm': 16 << 20, 'kernel.mjs': 2 << 20 };
+const hex = (s: string) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
+
+export function parseProofIndex(data: unknown, upstream: string): ProofIndex {
+  const m = data as ProofIndex;
+  if (!m || !upstream || m.format !== 'sizhi-proof-index' || m.version !== 1 || m.kernel !== proofKernel
+    || m.lean !== '4.36.0' || m.upstreamCommit !== upstream || !Array.isArray(m.models) || !m.models.length
+    || m.models.some(x => !Array.isArray(x) || x.length !== 2 || typeof x[0] !== 'string' || !hex(x[1]))
+    || new Set(m.models.map(x => x[0])).size !== m.models.length
+    || !Number.isSafeInteger(m.environmentBytes) || m.environmentBytes <= 0 || m.environmentBytes > 96 << 20
+    || !hex(m.environmentSha256) || !Array.isArray(m.files) || m.files.length !== 3
+    || m.files.some(x => !x || !Object.hasOwn(max, x.file) || !hex(x.sha256)
+      || !Number.isSafeInteger(x.bytes) || x.bytes <= 0 || x.bytes > max[x.file])
+    || new Set(m.files.map(x => x.file)).size !== 3) {
+    throw new Error('证明组件与当前工具链、上游或协议不兼容。');
+  }
+  return m;
+}
+
+export async function digest(bytes: Uint8Array) {
+  if (!globalThis.crypto?.subtle) return sha256Hex(bytes);
+  const sum = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
+  return [...new Uint8Array(sum)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** The script and the model-to-declaration table must be bound to this application build. */
+export async function pinned(source: ResourceSource, file: string, hash?: string, length?: number) {
+  if (!hash || !hex(hash)) throw new Error('当前程序没有与此组件匹配的构建摘要。');
+  const bytes = await source.readBytes(file);
+  if ((length !== undefined && length !== bytes.byteLength) || await digest(bytes) !== hash) {
+    throw new Error('扩展资源与程序构建摘要不同，已拒绝加载。');
+  }
+  return bytes;
+}
+
+export async function loadIndex(source: ResourceSource, pins: Pins, commit: string) {
+  const bytes = await pinned(source, proofIndexPath, pins[proofIndexPath]);
+  if (bytes.length > 8 << 20) throw new Error('证明索引过大。');
+  return parseProofIndex(JSON.parse(new TextDecoder().decode(bytes)), commit);
+}
+
+async function expand(data: Uint8Array, length: number) {
+  const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const reader = stream.getReader();
+  const result = new Uint8Array(length);
+  let cursor = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      result.set(value, cursor);
+      cursor += value.byteLength;
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  if (cursor !== length) throw new Error('证明环境大小不同。');
+  return result;
+}
+
+export async function proofBytes(source: ResourceSource, index: ProofIndex, signal: AbortSignal) {
+  async function read(name: string) {
+    signal.throwIfAborted();
+    const item = index.files.find(x => x.file === name)!;
+    return pinned(source, 'proof/' + name, item.sha256, item.bytes);
+  }
+  // Sequential requests keep single-resource offline prompts unambiguous.
+  const script = await read('kernel.mjs');
+  const wasm = await read('kernel.wasm');
+  const data = await expand(await read('declarations.gz'), index.environmentBytes);
+  if (await digest(data) !== index.environmentSha256) throw new Error('上游声明摘要不一致。');
+  signal.throwIfAborted();
+  return { script, wasm, data };
+}

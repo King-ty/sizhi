@@ -1,0 +1,76 @@
+import fs from 'node:fs/promises';
+import { readWorkspace } from './collide.mjs';
+import { getNodeWasmBridge, loadNodeCorpusResolverAsync, resolveNodeResourceSource } from './node-runtime.mjs';
+import { nodeProofHost } from '../adapters/node-proof.ts';
+import { accessFailure } from '../adapters/node-network.ts';
+import { workspaceTargets } from '../lib/collide/workspace.ts';
+import { resolveReportArticle } from '../lib/collide/report-sources.ts';
+import { leanTemplate } from '../lib/proof/terms.ts';
+import { replayProof, runProof } from '../lib/proof/run.ts';
+import { renderProof } from '../lib/proof/report.ts';
+
+const usage = [
+  'sizhi prove <workspace.json> | --stdin [--strict-equivalence] [--known-nat] [--lean draft.lean]',
+  'sizhi prove <workspace.json> --template',
+  'sizhi prove --replay <report.json>',
+  '可选 --z3 --limit 1..20000 --timeout-ms 1..180000 --offline --markdown',
+  '数值变量须以 --known-nat 确认全部取已知非负整数。默认输出可重放 JSON。',
+  '退出码 0 已证明，1 有实算反例，2 输入错误或已取消，3 未证明。',
+].join('\n');
+
+async function read(file) {
+  try { return await fs.readFile(file, 'utf8'); }
+  catch { throw new Error('无法读取指定输入。'); }
+}
+
+export async function runProofCli(args, bridgeOpts) {
+  if (args.includes('--help')) { process.stdout.write(usage + '\n'); return 0; }
+  let input, strict, knownNat, source, replay, template, markdown, z3, limit, timeoutMs;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--strict-equivalence') strict = true;
+    else if (a === '--known-nat') knownNat = true;
+    else if (a === '--template') template = true;
+    else if (a === '--markdown') markdown = true;
+    else if (a === '--z3') z3 = true;
+    else if (a === '--limit') limit = Number(args[++i]);
+    else if (a === '--timeout-ms') timeoutMs = Number(args[++i]);
+    else if (a === '--lean' && args[i+1]) source = args[++i];
+    else if (a === '--replay' && args[i+1]) replay = args[++i];
+    else if (!input && (!a.startsWith('-') || a === '--stdin')) input = a;
+    else throw new Error(usage);
+  }
+  if (replay ? (input || strict || knownNat || source || template) : (!input || (template && source))) throw new Error(usage);
+  const snapshot = input && await readWorkspace(input);
+  if (template) { process.stdout.write(leanTemplate(snapshot.rule) + '\n'); return 0; }
+  let previous;
+  if (replay) {
+    try { previous = JSON.parse(await read(replay)); }
+    catch { throw new Error('请提供有效的证明报告 JSON。'); }
+  }
+  const request = !replay && {
+    rule: snapshot.rule, targets: workspaceTargets(snapshot), mode: strict ? 'strict-equivalence' : 'both-opposite',
+    knownNat: !!knownNat, lean: source ? await read(source) : undefined,
+  };
+  const resources = resolveNodeResourceSource(undefined, bridgeOpts);
+  const bridge = await getNodeWasmBridge(undefined, { resources });
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.once('SIGINT', cancel);
+  let corpus;
+  try {
+    const opts = {
+      bridge, logicEval: bridge.logicEval(), host: nodeProofHost(resources), signal: controller.signal,
+      z3, limit, timeoutMs, yieldControl: () => new Promise(resolve => setImmediate(resolve)),
+      article: async (spec, commit) => {
+        corpus ??= loadNodeCorpusResolverAsync(resources);
+        return resolveReportArticle(spec, await corpus, commit);
+      },
+    };
+    const report = replay ? await replayProof(previous, opts) : await runProof(request, opts);
+    if (accessFailure()) throw accessFailure();
+    process.stdout.write(markdown ? renderProof(report) : JSON.stringify(report) + '\n');
+    if (report.cancelled) return 2;
+    return report.kernel.status === 'proved' ? 0 : report.search?.conflictCount ? 1 : 3;
+  } finally { process.off('SIGINT', cancel); }
+}

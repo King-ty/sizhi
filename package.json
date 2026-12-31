@@ -23,6 +23,8 @@
     "test:e2e": "playwright test --project=chromium",
     "privacy:check": "node scripts/check-source-privacy.mjs",
     "build:models": "node --experimental-strip-types scripts/build-model-data.mjs",
+    "build:proof": "node --experimental-strip-types scripts/build-proof.mjs",
+    "verify:proof": "node --experimental-strip-types scripts/verify-proof.mjs",
     "build:wasm": "node --experimental-strip-types scripts/build-wasm.mjs",
     "build:z3-wasm": "node --experimental-strip-types scripts/build-z3-wasm.mjs",
     "upstream:sync": "node scripts/sync-upstream.mjs",

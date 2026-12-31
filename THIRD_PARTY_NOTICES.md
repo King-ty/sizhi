@@ -21,6 +21,8 @@
 
 ## 4. Lean 4 编译器与运行时
 
+可选证明组件链接原版内核，构建时从锁定的 Lean 源码适配 `Lean/Replay.lean`（Copyright 2023 Kim Morrison，Apache-2.0）。适配保留声明、构造子与递归子检查，调整命名空间和报错并移除旧版兼容入口。`LeanExport.Parse` 负责解析声明。生成文件保留上游版权声明。
+
 - 项目：Lean 4（`leanprover/lean4`，当前上游工具链版本 `v4.36.0`）
 - 许可证：Apache License 2.0（另含其自身第三方组件声明，见上游 `LICENSE` 文件）。
 - 另：模型 WASM 链接时使用 Emscripten 系统库（含 musl libc 等，其许可以 Emscripten 上游声明为准）；libuv 头文件仅用于编译期类型声明（MIT 许可，`libuv/libuv`）。
