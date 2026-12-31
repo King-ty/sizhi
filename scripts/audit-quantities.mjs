@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { applyUnitRegistry } from './quantity-coverage.ts';
 import { loadUnitRegistry } from './quantity-table.ts';
+import { reportSources, reviewQuantities } from './quantity-review.ts';
+import { writeComparison } from './quantity-upgrade.ts';
 
 /** @param {string} file */
 function read(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -14,11 +16,12 @@ if (fromBuild) args.shift();
 if (args.length && (args.length !== 2 || args[0] !== '--previous')) {
   throw new Error('用法 npm run audit:quantities [-- [--from-build] [--previous 旧清册.json]]');
 }
+if (args.length && !fs.existsSync(args[1])) throw new Error('没有找到旧清册，缺少比较依据。');
 const previous = args.length ? read(args[1]) : undefined;
-const { commit } = read('config/upstream.json');
+const { commit, submodulePath } = read('config/upstream.json');
 const directory = path.resolve('.cache/bridge');
 
-/** @returns {ReturnType<typeof applyUnitRegistry>} */
+/** @returns {import('./quantity-review.ts').Reviewed} */
 function collect() {
   if (fromBuild) {
     // A failed build writes the inventory before refusing to publish a new
@@ -29,34 +32,16 @@ function collect() {
   }
   const catalog = read('qa-data/catalog.json');
   if (catalog.upstreamCommit !== commit) throw new Error('目录版本与上游锁定版本不一致，请先重建模型。');
-  return applyUnitRegistry(catalog.models, loadUnitRegistry(process.cwd()), commit, 'catalog');
+  const units = loadUnitRegistry(process.cwd());
+  return reviewQuantities(applyUnitRegistry(catalog.models, units, commit, 'catalog'), units, path.resolve(submodulePath));
 }
 
 const report = collect();
+reportSources(report);
 fs.mkdirSync(directory, { recursive: true });
 fs.writeFileSync(path.join(directory, 'quantity-audit.json'), JSON.stringify(report, null, 2));
-if (previous) {
-  if (!Array.isArray(previous.slots)) throw new Error('原清册必须包含全部位置。');
-  /** @typedef {typeof report.slots[number]} Row */
-  /** @type {Map<string, Row>} */
-  const prior = new Map();
-  for (const slot of previous.slots) {
-    if (!slot?.key || prior.has(slot.key)) throw new Error('原清册含缺失或重复的位置。');
-    prior.set(slot.key, slot);
-  }
-  const changed = [], added = [];
-  for (const current of report.slots) {
-    const old = prior.get(current.key);
-    prior.delete(current.key);
-    if (!old) added.push(current);
-    else if (old.signature !== current.signature || old.status !== current.status || old.unit !== current.unit
-      || old.inputRule !== current.inputRule || old.basis !== current.basis || old.condition !== current.condition
-      || JSON.stringify(old.selection) !== JSON.stringify(current.selection)) changed.push({ old, current });
-  }
-  const diff = { from: previous.upstreamCommit, to: commit, added, changed, removed: [...prior.values()] };
-  fs.writeFileSync(path.join(directory, 'quantity-diff.json'), JSON.stringify(diff, null, 2));
-  console.log('[units] 新增 %d，变化 %d，移除 %d。', added.length, changed.length, prior.size);
-}
+if (previous) writeComparison(directory, previous, report);
+else console.log('[units] 未提供旧清册，未比较实现。');
 const counts = { missing: 0, stale: 0, conflict: 0 };
 for (const row of report.slots) {
   if (row.status === 'missing' || row.status === 'stale' || row.status === 'conflict') counts[row.status]++;
