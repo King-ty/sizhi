@@ -1,5 +1,7 @@
 import type { DraftRule } from '../lib/ir/types.ts';
 import { isTri } from '../lib/ir/eval.ts';
+import { draftIssue } from '../lib/ir/validate.ts';
+import type { ResultExtract } from '../lib/collide/result-conversion.ts';
 import type { ModelInputMapping } from '../lib/collide/mapping.ts';
 
 export interface WorkspaceSnapshot {
@@ -13,6 +15,21 @@ export interface WorkspaceSnapshot {
 }
 
 export const STORAGE_KEY = 'rule-sandbox-workspace-v1';
+
+function readableConversion(value: ResultExtract, depth = 0): boolean {
+  if (!value || depth > 24) return false;
+  switch (value.kind) {
+    case 'and': case 'or': return Array.isArray(value.args) && value.args.every(x => readableConversion(x, depth + 1));
+    case 'not': return readableConversion(value.arg, depth + 1);
+    case 'path': case 'compare':
+      return Array.isArray(value.path) && value.path.every(k => typeof k === 'string' || Number.isSafeInteger(k))
+        && (value.kind !== 'compare' || (typeof value.varId === 'string' && typeof value.op === 'string' && typeof value.unit === 'string'));
+    case 'field': return typeof value.field === 'string';
+    case 'index': return Number.isSafeInteger(value.index);
+    case 'direct': case 'unset': return true;
+    default: return false;
+  }
+}
 
 export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
   if (typeof obj !== 'object' || obj === null) throw new Error('备份内容必须是 JSON 对象');
@@ -32,7 +49,15 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
     }
   }
   if (!isTri(r.then)) throw new Error('rule.then 必须是合法三值（established/negated/undetermined）');
-  if (typeof o.selectedModelId !== 'string') throw new Error('备份缺少 selectedModelId');
+  const invalid = draftIssue(r as unknown as DraftRule);
+  if (invalid) throw new Error(invalid);
+  const mapping = (o.mapping as ModelInputMapping | null | undefined) ?? null;
+  if (mapping !== null && (typeof mapping.modelId !== 'string' || !Array.isArray(mapping.bindings)
+    || !mapping.bindings.every(b => b && Number.isSafeInteger(b.argIndex) && ['var', 'const'].includes(b.source)
+      && (b.varId === undefined || typeof b.varId === 'string')
+      && (b.fieldPath === undefined || (Array.isArray(b.fieldPath) && b.fieldPath.every(k => typeof k === 'string'))))
+    || !readableConversion(mapping.resultExtract))) throw new Error('备份中的映射或结果转换格式不正确。');
+  if (typeof o.selectedModelId !== 'string' || !o.selectedModelId.trim()) throw new Error('备份缺少 selectedModelId');
   const engine = o.engine === 'wasm' ? 'wasm' : 'precompute';
   return {
     format: 'rule-sandbox',
@@ -40,7 +65,8 @@ export function validateSnapshot(obj: unknown): WorkspaceSnapshot {
     selectedModelId: o.selectedModelId,
     engine,
     rule: r as unknown as DraftRule,
-    mapping: (o.mapping as ModelInputMapping | null | undefined) ?? null,
+    mapping,
+    savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
   };
 }
 
@@ -61,24 +87,4 @@ export function makeBackup(snapshot: Omit<WorkspaceSnapshot, 'format' | 'version
     ...snapshot,
     savedAt: new Date().toISOString(),
   };
-}
-
-export function loadLocalSnapshot(): WorkspaceSnapshot | null {
-  try {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return validateSnapshot(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-export function saveLocalSnapshot(snapshot: WorkspaceSnapshot): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Storage quota or disabled storage: non-fatal, user can still export JSON backup.
-  }
 }

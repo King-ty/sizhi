@@ -312,3 +312,6 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
   .report-print { display: block; }
   .collision-report .law-quote { max-height: none; overflow: visible; }
 }
+.draft-bar { margin-bottom: 14px; overflow-wrap: anywhere; }
+.draft-bar label { max-width: 100%; display: flex; align-items: center; gap: 8px; }
+.draft-bar select { max-width: min(52vw, 38rem); min-width: 0; }
