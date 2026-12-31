@@ -1,3 +1,5 @@
+import { articleForReport } from '../report-article.ts';
+import { reportSources } from '../../lib/collide/report-sources.ts';
 import { useRunGuard } from '../useRunGuard.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../../lib/bridge/types.ts';
@@ -138,6 +140,9 @@ export function WorkbenchPage(props: Props) {
     setProgressRatio(null);
     const z3Used = runMode === 'z3';
     try {
+      const upstreamCommit = await bridge.getUpstreamCommit?.().catch(() => 'unknown') ?? 'unknown';
+      if (!current()) return;
+      const article = articleForReport(spec, upstreamCommit, controller.signal);
       let candidates: CandidatePlan | Binding[] = [];
       let isExhaustive = false;
       let methodLabel = '';
@@ -199,12 +204,13 @@ export function WorkbenchPage(props: Props) {
       if (!shouldCancel() && rawSummary.cases.length) setProgress('正在复核简化的反例…');
       const simplified = await simplifyConfirmed(draft, rawSummary,
         input => evaluateComparison(draft, mapping, bridge, spec, input), { shouldCancel, yieldControl });
-      const upstreamCommit = await bridge.getUpstreamCommit?.().catch(() => 'unknown') ?? 'unknown';
+      const sources = reportSources(spec, await article);
       if (!current()) return;
       const finalSummary = shouldCancel() ? cancelSummary(simplified) : simplified;
       const report = buildReport({
         generatedAt: new Date().toISOString(),
         upstreamCommit,
+        sources,
         draftTitle: draft.title,
         draftSummaryLines: ruleToZhLines(draft),
         modelId: spec.id,
@@ -282,9 +288,10 @@ export function WorkbenchPage(props: Props) {
               <div className="row-between">
                 <span className="mono small">{spec.id}</span>
                 <span className={spec.sourceStatus === 'verified' ? 'tag tag-ok' : 'tag tag-warn'} data-testid="workbench-quote-status">
-                  {spec.sourceStatus === 'verified' ? '引文已逐字核对 ✓' : spec.quoteVerbatim ? '引文逐字 · 该版该条原文尚未核实' : '引文非逐字'}
+                  {spec.sourceStatus === 'verified' ? '构建时引文与声明出处一致' : spec.quoteVerbatim ? '引文逐字 · 该版该条原文尚未核实' : '模型说明，未标为逐字引文'}
                 </span>
               </div>
+              <p className="small">模型声明《{spec.lawTitle || spec.lawId}》{spec.edition} 第 {spec.article} 条。报告会单独核对锁定原文。</p>
               <blockquote className="law-quote" id="workbench-law-quote" data-testid="workbench-model-quote">{spec.quote}</blockquote>
               <details>
                 <summary>作者结论口径与外部事实说明</summary>
@@ -459,7 +466,7 @@ export function WorkbenchPage(props: Props) {
                   </table>
                 </details>
                 <button type="button" className="btn-small btn-ghost" data-testid="locate-quote-btn" onClick={() => document.getElementById('workbench-law-quote')?.scrollIntoView({ behavior: 'smooth' })}>
-                  定位上方上位法原文
+                  定位模型自带文字
                 </button>
               </article>
             ))}
