@@ -38,6 +38,8 @@ for (const width of [320, 390, 1440]) {
       await id('review-json-input').fill(readFileSync('skills/legal-verifier/examples/selfcheck.example.json', 'utf8'));
       await activate('review-run-btn');
       await expect(id('review-report-root')).toHaveAttribute('data-overall', 'pass');
+      await expect(id('report-summary')).toBeVisible();
+      await activate('review-report-tab-cards');
       await id('sc-source').first().locator('summary').click();
       await expect(id('sc-source').first().locator('pre')).not.toBeEmpty();
       await checkPage(page, width);

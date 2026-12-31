@@ -1,3 +1,4 @@
+import { receiptLimit } from '../lib/selfcheck/proof-progress.ts';
 // The host writes only a random signing key, never a case or a proof history.
 // A second CLI invocation can validate a receipt supplied by the user.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -31,7 +32,7 @@ export const nodeProofReceipts: ReceiptStore = {
     return data + '.' + sign(data, true).toString('hex');
   },
   read(token) {
-    if (token.length > 131072 || !/^sz1\.[\w-]+\.[a-f0-9]{64}$/.test(token)) return;
+    if (token.length > receiptLimit || !/^sz1\.[\w-]+\.[a-f0-9]{64}$/.test(token)) return;
     const data = token.slice(0, -65);
     if (!timingSafeEqual(sign(data, false), Buffer.from(token.slice(-64), 'hex'))) return;
     return JSON.parse(Buffer.from(data.slice(4), 'base64url').toString('utf8')) as Receipt;

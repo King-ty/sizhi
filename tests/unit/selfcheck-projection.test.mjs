@@ -21,7 +21,7 @@ function alternatives() {
     caseMaterials: [{ id: 'r', text: claims.map(c => c.evidence[0].excerpt).join('。') }] };
 }
 
-test('MCP 结构化投影可重建全部诊断，旧调用保留原字段及摘要，失败状态不变', async t => {
+test('MCP 结构化投影可重建全部诊断，显式完整报告保留原字段，失败状态不变', async t => {
   const [a, b] = InMemoryTransport.createLinkedPair();
   const server = createVerifierMcpServer('wasm');
   const client = new Client({ name: 'report-consumer', version: '1' });
@@ -33,7 +33,7 @@ test('MCP 结构化投影可重建全部诊断，旧调用保留原字段及摘�
     ['pass', fixture('selfcheck.example')], ['rejected', fixture('selfcheck.reject.example')],
     ['elimination', fixture('selfcheck.elimination.example')], ['joint', alternatives()],
   ]) {
-    const legacy = await send({ request });
+    const legacy = await send({ request, reportView: 'full' });
     const compact = await send({ request, includeTextDiagnostic: false });
     const explicit = await send({ request, includeTextDiagnostic: true });
     assert.ok(!legacy.isError && !compact.isError);

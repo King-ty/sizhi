@@ -106,7 +106,7 @@ private def goalFor (base : Kernel.Environment) (q : Json) : Except String (Expr
   let domains ← (← q.getObjVal? "domains").getArr?
   let mode ← (← q.getObjVal? "mode").getNat?
   let kind ← (← q.getObjVal? "kind").getStr?
-  unless mode ≤ 3 && domains.size ≤ 64 && (kind == "all" || kind == "example" && domains.isEmpty) do
+  unless mode ≤ 3 && (kind == "all" || kind == "example" && domains.isEmpty) do
     throw "unsupported goal"
   let draft ← term base domains.size (← q.getObjVal? "draft")
   let target ← term base domains.size (← q.getObjVal? "target")

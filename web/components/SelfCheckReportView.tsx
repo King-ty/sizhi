@@ -3,9 +3,11 @@ import { CopyValue } from './CopyValue.tsx';
 import { editionLabel } from '../../lib/verify/edition.ts';
 import { sourceDescription } from '../../lib/verify/model-source.ts';
 import { displayCheckValue, jointSummary } from '../../lib/selfcheck/diagnostic.ts';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
-import { downloadTextFile } from './ReportPage.tsx';
+import { reportReader } from '../../lib/selfcheck/report-reader.ts';
+import { ReportExplorer } from './ReportExplorer.tsx';
+import { ReportDownloads } from './ReportDownloads.tsx';
 
 interface Props {
   report: SelfCheckReport | null;
@@ -15,21 +17,29 @@ interface Props {
 }
 
 export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix = 'sc-report' }: Props) {
-  const [tab, setTab] = useState<'cards' | 'text' | 'json'>('cards');
+  const reader = useMemo(() => report ? reportReader(report) : undefined, [report]);
   if (loading) return <div className="panel muted" data-testid={`${testIdPrefix}-loading`}>正在用本地 Lean 模型与全语料实算核验…</div>;
-  if (!report) {
+  if (!report || !reader) {
     return <div className="panel muted" data-testid={`${testIdPrefix}-empty`}>{emptyHint || '提交论据包后，这里会显示核验报告（验证通过或打回重写，并附修改指令）。'}</div>;
   }
+  return <ReportContent key={reader.summary.reportId} reader={reader} report={report} testIdPrefix={testIdPrefix} />;
+}
+
+function ReportContent({ report, testIdPrefix, reader }: {
+  report: SelfCheckReport; testIdPrefix: string; reader: ReturnType<typeof reportReader>;
+}) {
+  const [tab, setTab] = useState<'summary' | 'cards' | 'text' | 'json'>('summary');
+  const large = reader.summary.counts.all > 120 || report.textDiagnostic.length > 100_000;
   const pass = report.overall === 'pass';
   return (
     <section className={`panel diag-panel ${pass ? 'diag-pass' : 'diag-rejected'}`} data-testid={`${testIdPrefix}-root`} data-overall={report.overall}>
       <div className="row-between">
         <h2 data-testid={`${testIdPrefix}-banner`}>{pass ? '验证通过' : '打回重写'}</h2>
-        <div className="row-inline">
+        <div className="toolbar">
           <span className={`tag ${pass ? 'tag-ok' : 'tag-bad'}`} data-testid={`${testIdPrefix}-overall-tag`}>
             {pass ? `通过 ${report.stats.passed} 项` : `需修改 ${report.stats.failed} 项`}
           </span>
-          <button type="button" className="btn-small no-print" data-testid={`${testIdPrefix}-dl-json`} onClick={() => downloadTextFile('sizhi-selfcheck-report.json', JSON.stringify(report, null, 2), 'application/json')}>下载报告 JSON</button>
+          <ReportDownloads report={report} prefix={testIdPrefix} />
         </div>
       </div>
       <div className="muted small">
@@ -42,10 +52,14 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
       )}
       {report.reportHash && <CopyValue key={report.reportHash} value={report.reportHash} label="报告哈希" />}
       <div className="toolbar report-view-switch no-print">
-        <button type="button" className={`btn-small ${tab === 'cards' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-cards`} onClick={() => setTab('cards')}>逐项卡片</button>
+        <button type="button" className={'btn-small ' + (tab === 'summary' ? 'btn-primary' : '')}
+          data-testid={testIdPrefix + '-tab-summary'} onClick={() => setTab('summary')}>摘要与明细</button>
+        {!large && <button type="button" className={`btn-small ${tab === 'cards' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-cards`} onClick={() => setTab('cards')}>逐项卡片</button>}
         <button type="button" className={`btn-small ${tab === 'text' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-text`} onClick={() => setTab('text')}>编译器风文本</button>
-        <button type="button" className={`btn-small ${tab === 'json' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-json`} onClick={() => setTab('json')}>Agent JSON</button>
+        <button type="button" className={`btn-small ${tab === 'json' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-json`} onClick={() => setTab('json')}>{large ? '摘要 JSON' : '报告 JSON'}</button>
       </div>
+
+      {tab === 'summary' && <ReportExplorer reader={reader} />}
 
       {tab === 'cards' && (
         <div data-testid={`${testIdPrefix}-checks`}>
@@ -124,7 +138,7 @@ export function SelfCheckReportView({ report, loading, emptyHint, testIdPrefix =
       )}
 
       {tab === 'text' && <pre className="diag-text-pre mono" data-testid={`${testIdPrefix}-text`}>{report.textDiagnostic}</pre>}
-      {tab === 'json' && <textarea className="code-area" rows={18} readOnly data-testid={`${testIdPrefix}-json`} value={JSON.stringify(report, null, 2)} />}
+      {tab === 'json' && <textarea className="code-area" rows={18} readOnly data-testid={`${testIdPrefix}-json`} value={JSON.stringify(large ? reader.summary : report, null, 2)} />}
     </section>
   );
 }

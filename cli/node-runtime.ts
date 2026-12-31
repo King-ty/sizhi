@@ -269,7 +269,7 @@ export function createNodeRuntime(engine = 'wasm', root = REPO_ROOT, opts: Bridg
     ...await getQuotes(), logicEval: getNodeLogicEval(engine, root, await options()),
   }));
   function forRequest<T>(load: () => Promise<T>, enabled?: boolean,
-    proof: Pick<ProofControl, 'mode' | 'resume' | 'signal' | 'progress'> = {}) {
+    proof: Pick<ProofControl, 'mode' | 'resume' | 'signal' | 'progress' | 'receipts'> = {}) {
     const specified = !!proof.mode || proof.resume !== undefined;
     if (enabled === false && specified) throw new RequestInputError('关闭消元证明时不能指定证明批次或续跑。');
     const on = enabled ?? (useProof || specified);

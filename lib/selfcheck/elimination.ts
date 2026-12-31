@@ -1,3 +1,4 @@
+import { shareProofTerms } from './report-codec.ts';
 import { checkProduct, finiteDomain, type Domain, type VariantResult } from './finite-domains.ts';
 import { FormulaInputError, ModelInputError } from '../bridge/schema-validate.ts';
 import { SelfCheckFailure } from './failure.ts';
@@ -57,7 +58,7 @@ function withReplacement(value: JsonValue, path: ArgumentPath, unknownValue: Jso
   throw new Error('消元路径不属于该参数 ' + pathSuffix(path));
 }
 
-function identifyFacts({ req, specs, verified }: Input) {
+function identifyFacts({ req, specs, verified, dependenceProof }: Input) {
   const byIdentity = new Map<string, Group>();
   const variables = new Map<string, Variable>();
 
@@ -111,8 +112,11 @@ function identifyFacts({ req, specs, verified }: Input) {
     }
   }
   const nonNullable = [...variables.values()];
-  return { groups: all.slice(0, MAX_FACT_GROUPS), excluded, variables: nonNullable.slice(0, MAX_FACT_GROUPS),
-    beyondLimit: nonNullable.slice(MAX_FACT_GROUPS).map(({ id, refs }) => ({ id, refs })), truncated: all.length > MAX_FACT_GROUPS };
+  // Optional proof batches must see the same complete candidate list on resume.
+  // Unknown substitution and the ordinary check retain their independent limits.
+  const count = dependenceProof ? nonNullable.length : MAX_FACT_GROUPS;
+  return { groups: all.slice(0, MAX_FACT_GROUPS), excluded, variables: nonNullable.slice(0, count),
+    beyondLimit: nonNullable.slice(count).map(({ id, refs }) => ({ id, refs })), truncated: all.length > MAX_FACT_GROUPS };
 }
 
 // Enumerate without materializing the powerset. Even a large request generates only budgeted rows.
@@ -302,14 +306,18 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
       { req, specs, computedConclusion, actualResults, upstreamCommit: input.upstreamCommit },
       input.dependenceProof, singlesToCheck.map(item => item.variable))
     : undefined;
+  const share = prover ? shareProofTerms() : undefined;
   const tryProof = async (check: DependenceReport['checks'][number], varying: Variable[]) => {
-    if (prover && needsProof(check)) Object.assign(check, await prover.prove(varying));
+    if (!prover || !share || !needsProof(check)) return;
+    const result = await prover.prove(varying);
+    check.status = result.status;
+    if ('proof' in result && result.proof) check.proof = share(result.proof);
   };
   for (const { check, variable } of singlesToCheck) await tryProof(check, [variable]);
   const unchanged = variables.filter((_, i) => ['exhausted', 'proved'].includes(dependence.checks[i].status));
   // Only a separate, successful product check licenses a joint omission.
   if (unchanged.length > 1) await tryProof(await test(unchanged), unchanged);
-  if (prover) dependence.proofBatch = prover.finish(beyondLimit);
+  if (prover) dependence.proofBatch = prover.finish();
   if (dependence.checks.some(row => row.status === 'budget') ||
       (dependence.proofBatch && dependence.proofBatch.status !== 'complete')) dependence.truncated = true;
   return { critical, irrelevant, joint, dependence };

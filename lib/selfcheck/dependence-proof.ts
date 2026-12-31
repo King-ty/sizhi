@@ -64,7 +64,7 @@ function directGoal(ctx: Context, variables: Varying, index: ProofIndex) {
   const location = (claim: string, i: number, path: (number|string)[]) => JSON.stringify([claim, i, path]);
   const changes = new Map<string, number>();
   const active = new Set<string>();
-  requireShape(variables.length && variables.length <= 64);
+  requireShape(variables.length);
   for (const [v, item] of variables.entries()) for (const ref of item.refs) {
     const key = location(ref.claimId, ref.argIndex, ref.path ?? []);
     requireShape(!changes.has(key));
@@ -188,7 +188,6 @@ export function makeProver(ctx: Context, control: ProofControl, pending: Varying
     }
     if (batch.status === 'invalid-resume') return end('pending', batch.issue!);
     if (signal.aborted) return end('pending', '已停止，尚未开始。');
-    if (variables.length > 64) return end('limit', '联合命题超过 64 个变量，无法整体检查。');
     if (!prior && batch.limit !== null && batch.attempted >= batch.limit) {
       return end('pending', '首批已达到 32 个命题，可继续尝试全部剩余项。');
     }
@@ -279,11 +278,7 @@ export function makeProver(ctx: Context, control: ProofControl, pending: Varying
     }
   }
 
-  function finish(excess: NonNullable<DependenceReport['beyondLimit']>) {
-    for (const variable of excess) {
-      batch.items.push({ ...newTask([variable]), status: 'limit', reason: '超过 256 个变量组，本组未检查。' });
-      batch.counts.limit++;
-    }
+  function finish() {
     if (batch.status === 'invalid-resume') return batch;
     if (signal.aborted) batch.status = 'stopped';
     else if (batch.items.some(t => t.status !== 'proved' && t.status !== 'unproved')) batch.status = 'partial';

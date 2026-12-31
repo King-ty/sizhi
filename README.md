@@ -222,7 +222,7 @@ cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 ./sizhi search-engine remove sqlite --yes       # 卸载已安装 SQLite 索引（保留目录内其他文件）
 ```
 
-MCP 调用 `legal_selfcheck` 时，官方 Skill 用 `{ "request": { … }, "includeTextDiagnostic": false }` 只取结构化报告。开关位于论据包外，省略或传 `true` 时仍返回原有中文诊断。`POST /api/selfcheck` 包装请求也接受同一开关，直接提交原始论据包的行为保持不变。精简模式只省略 `textDiagnostic`，保留全部检查和 `reportHash`。可用 `lib/selfcheck/diagnostic.ts` 的 `formatDiagnosticText` 从同份结果恢复正文。
+MCP 调用 `legal_selfcheck` 时，传 `{ "request": { … } }` 默认只返回[本次摘要](docs/report-reading.md)，包含 `overall`、实算结论、失败项和关键前提计数、实际联合范围、`reportId` 与下一页参数 `nextCall`。把 `nextCall` 原样交给 `legal_read_report`。可直接按编号取单项证据或完整命题。读取不会重新核验。需要原格式时传 `reportView: "full"`。显式指定旧开关 `includeTextDiagnostic` 也兼容原格式，传 `false` 省略诊断正文。独立的 `POST /api/selfcheck` 保持原有完整输出。
 
 #### 哪些事实可以从结论说明里省略
 
@@ -243,7 +243,7 @@ sizhi selfcheck bundle.json --no-prove-dependence
 
 核对 `keyFacts.dependence.proofBatch.items` 中的参数位置、尝试与复用标记、结果和原因。若 32 个单项已证明，最后一个联合命题尚未尝试，仍须保留联合条件。已有反例见 `dependence.checks`。主核验结果与 `reportHash` 独立于本轮进度。完整快照重算普通核验，不包含可选证明进度。
 
-用户要求全做时，网页可选“尝试全部适用命题”或“继续全部剩余项”。MCP 和 HTTP 在 `request` 同级传 `"proofMode": "all"`，续跑再附 `proofResume`，值取上次 `proofBatch.continuation`。CLI 用上方第二或第三条命令。续跑时仍需提交相同输入。全部尝试也保留 256 个变量组和每个联合命题 64 个变量的上限，超限项逐一列出。
+用户要求全做时，网页可选“尝试全部适用命题”或“继续全部剩余项”。MCP 和 HTTP 在 `request` 同级传 `"proofMode": "all"`。续跑仍需提交相同输入和 `proofResume`，取自摘要的 `proofBatch.continuation` 或完整报告的 `keyFacts.dependence.proofBatch.continuation`。MCP 请在同一会话内继续。CLI 可在同一台机器上用 `--resume-dependence` 读取完整或 `--deduplicate` 生成的去重报告。普通置未知和取值重算各保留 256 组限制，开启可选证明后按完整候选清单安排证明。联合证明按实际可纳入的组构造，仍会报告参数结构或表达式超限。
 
 网页续跑凭据仅在当前标签页有效，最多保留最近 32 份。本机首次需要续跑时在配置目录生成随机密钥 `proof-receipt.key`，不自动保存材料或报告。只有同一密钥、相同材料、模型、上游、命题和证明环境才能复用已完成项。凭据失效时重新核验。报告和凭据仅交给受信任的接收者。
 
@@ -255,7 +255,7 @@ sizhi selfcheck bundle.json --no-prove-dependence
 
 `legal_list_models` 的 `detail` 有三档。只找模型位置用 `basic`，默认 `summary` 附上游结论原文。两档均仅读紧凑索引。`full` 按需取本页引文与来源，分包缺失会报告失败。旧版 v1 索引仍可用 `basic` 或 `full`，要读取默认摘要请重建或更新匹配的资源。查到模型后再用 `legal_get_model_spec` 看原始参数与完整说明。
 
-MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。共 6 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）、`legal_search`（全文检索，默认 `scan`，可选 `sqlite-fts5`）、`legal_check_gaps`（关系图查漏，默认 `strict: false` 时 `strictOk` 为 `null`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。
+MCP 启动：`npm run mcp`（stdio，默认 WASM 引擎）。共 7 个只读工具：`legal_list_models`、`legal_get_model_spec`、`legal_run_model`、`legal_read_report`（按需读报告）、`legal_selfcheck`（`rejected` 作为正常结果返回，不标 `isError`；schema 非法才标 `isError: true`）、`legal_search`（全文检索，默认 `scan`，可选 `sqlite-fts5`）、`legal_check_gaps`（关系图查漏，默认 `strict: false` 时 `strictOk` 为 `null`）。旧的 `legal_verify_answer_text` 与关键词/启发式整段核验已移除。
 
 另有独立工具 `legal_request_snapshot`。仅用户明确要求保存该次核验时，Agent 才能发起请求。用户在本机决定是否包含材料、密码加密和保存位置。默认快照只保留运行环境与摘要，复算需另提供原输入。请将文件摘要另行保存，勿把密码交给 Agent。
 
