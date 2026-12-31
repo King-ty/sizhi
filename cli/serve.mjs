@@ -1,6 +1,11 @@
 // `sizhi serve`: local loopback-only HTTP server combining static Web UI, JSON API and MCP Streamable HTTP.
 // All /api/* and /mcp endpoints require token auth (401 without); static assets served from dist-web.
 
+import {
+  emptySchema, gapsInput, httpListSchema, parseInput, queryInput, quotesSchema, RequestInputError,
+  runSchema, searchInput, selfcheckSchema, specSchema,
+} from '../adapters/request-schema.ts';
+import { ModelInputError } from '../lib/bridge/schema-validate.ts';
 import { SelfCheckFailure } from '../lib/selfcheck/failure.ts';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -52,6 +57,12 @@ function readRawBody(req, maxBytes = 32 * 1024 * 1024) {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+async function readJson(req) {
+  const raw = await readRawBody(req);
+  try { return JSON.parse(raw || '{}'); }
+  catch { throw new RequestInputError('请求体不是合法 JSON'); }
 }
 
 function extractToken(req, urlObj) {
@@ -166,13 +177,16 @@ export async function startSizhiServe(opts = {}) {
 
       if (pathname === '/api' || pathname.startsWith('/api/')) {
         const method = req.method || 'GET';
+        const query = queryInput(urlObj.searchParams, pathname === '/api/search');
+        if (method !== 'GET' || pathname === '/api/health') parseInput(emptySchema, query);
         if (pathname === '/api/selfcheck' && method === 'POST') {
           let body;
           try { body = JSON.parse(await readRawBody(req) || '{}'); } catch {
             sendJson(res, 400, new SelfCheckFailure('input', 'request', [], new Error('请求体不是合法 JSON')).toJSON());
             return;
           }
-          const request = body && typeof body === 'object' && body.request && typeof body.request === 'object' ? body.request : body;
+          const request = body && typeof body === 'object' && Object.hasOwn(body, 'request')
+            ? parseInput(selfcheckSchema, body).request : body;
           try {
             const report = await selfCheckUseCase(getDeps, request);
             // rejected 也是正常核验结论（HTTP 200 + overall=rejected），格式错误才 400
@@ -183,104 +197,45 @@ export async function startSizhiServe(opts = {}) {
           }
           return;
         }
-        const deps = await getDeps();
         if (pathname === '/api/health' && method === 'GET') {
+          const deps = await getDeps();
           sendJson(res, 200, { ok: true, upstreamCommit: deps.upstreamCommit || deps.corpus.upstreamCommit, tokenRequired: true });
           return;
         }
         if (pathname === '/api/models' && method === 'GET') {
-          const list = await listModelsUseCase(deps, {
-            text: urlObj.searchParams.get('query') || urlObj.searchParams.get('text') || undefined,
-            lawId: urlObj.searchParams.get('lawId') || undefined,
-            includeUnsupported: urlObj.searchParams.get('includeUnsupported') === 'true',
+          const params = parseInput(httpListSchema, query);
+          const list = await listModelsUseCase(await getDeps(), {
+            text: params.query ?? params.text, lawId: params.lawId, includeUnsupported: params.includeUnsupported,
           });
           sendJson(res, 200, { total: list.length, models: list });
           return;
         }
         if (pathname === '/api/spec' && method === 'GET') {
-          const modelId = urlObj.searchParams.get('modelId') || '';
-          const spec = await getModelSpecUseCase(deps, modelId);
-          sendJson(res, 200, spec);
+          const { modelId } = parseInput(specSchema, query);
+          sendJson(res, 200, await getModelSpecUseCase(await getDeps(), modelId));
           return;
         }
         if (pathname === '/api/run' && method === 'POST') {
-          let body;
-          try { body = JSON.parse(await readRawBody(req) || '{}'); } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
-          if (typeof body.modelId !== 'string' || !Array.isArray(body.args)) {
-            sendJson(res, 400, { ok: false, error: 'run 接口需要 { modelId: string, args: array }' });
-            return;
-          }
-          const r = await runModelUseCase(deps, body.modelId, body.args);
-          sendJson(res, 200, r);
+          const { modelId, args } = parseInput(runSchema, await readJson(req));
+          sendJson(res, 200, await runModelUseCase(await getDeps(), modelId, args));
           return;
         }
         if (pathname === '/api/quotes/verify' && method === 'POST') {
-          let body;
-          try { body = JSON.parse(await readRawBody(req) || '{}'); } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
-          const quotes = Array.isArray(body.quotes) ? body.quotes : (Array.isArray(body) ? body : null);
-          if (!quotes) { sendJson(res, 400, { ok: false, error: 'quotes 必须为数组' }); return; }
-          const r = await verifyQuoteUseCase(deps, quotes);
-          sendJson(res, 200, r);
+          const body = parseInput(quotesSchema, await readJson(req));
+          sendJson(res, 200, await verifyQuoteUseCase(await getDeps(), Array.isArray(body) ? body : body.quotes));
           return;
         }
         if (pathname === '/api/search' && (method === 'GET' || method === 'POST')) {
-          let params = {};
-          if (method === 'POST') {
-            try { params = JSON.parse(await readRawBody(req) || '{}'); } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
-          } else {
-            params = {
-              query: urlObj.searchParams.get('query') || urlObj.searchParams.get('q') || '',
-              engine: urlObj.searchParams.get('engine') || undefined,
-              scope: urlObj.searchParams.get('scope') || undefined,
-              lawTitle: urlObj.searchParams.get('lawTitle') || undefined,
-              exactLawTitle: urlObj.searchParams.get('exactLawTitle') === 'true' ? true : undefined,
-              includeGuidance: urlObj.searchParams.get('includeGuidance') === 'false' ? false : undefined,
-              limit: urlObj.searchParams.get('limit') ? Number(urlObj.searchParams.get('limit')) : undefined,
-              offset: urlObj.searchParams.get('offset') ? Number(urlObj.searchParams.get('offset')) : undefined,
-            };
-          }
-          const engineKind = params.engine || 'scan';
-          if (engineKind !== 'scan' && engineKind !== 'sqlite-fts5') { sendJson(res, 400, { ok: false, error: 'engine 仅支持 scan 或 sqlite-fts5' }); return; }
-          const scope = params.scope || 'all';
-          if (!['all', 'models', 'articles'].includes(scope)) { sendJson(res, 400, { ok: false, error: 'scope 仅支持 all、models、articles' }); return; }
-          try {
-            const rt = await getSearchGraphRt();
-            const searchRes = await rt.runSearch({
-              query: String(params.query ?? ''),
-              scope,
-              ...(params.lawTitle ? { lawTitle: String(params.lawTitle) } : {}),
-              ...(params.exactLawTitle !== undefined ? { exactLawTitle: Boolean(params.exactLawTitle) } : {}),
-              ...(params.includeGuidance !== undefined ? { includeGuidance: Boolean(params.includeGuidance) } : {}),
-              limit: params.limit !== undefined ? Number(params.limit) : 20,
-              offset: params.offset !== undefined ? Number(params.offset) : 0,
-            }, engineKind);
-            sendJson(res, 200, { ok: true, ...searchRes });
-          } catch (e) {
-            sendJson(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) });
-          }
+          const { request, engine } = searchInput(method === 'POST' ? await readJson(req) : query);
+          const rt = await getSearchGraphRt();
+          const searchRes = await rt.runSearch(request, engine);
+          sendJson(res, 200, { ok: true, ...searchRes });
           return;
         }
         if (pathname === '/api/gaps' && method === 'POST') {
-          let body;
-          try { body = JSON.parse(await readRawBody(req) || '{}'); } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
-          const ids = new Set();
-          if (Array.isArray(body.modelIds)) for (const x of body.modelIds) if (typeof x === 'string' && x.trim()) ids.add(x.trim());
-          if (body.bundle && typeof body.bundle === 'object' && Array.isArray(body.bundle.claims)) {
-            for (const c of body.bundle.claims) if (c && typeof c.modelId === 'string' && c.modelId.trim()) ids.add(c.modelId.trim());
-          }
-          try {
-            const rt = await getSearchGraphRt();
-            const gapsRes = await rt.runCheckGaps({
-              modelIds: [...ids],
-              strict: Boolean(body.strict),
-              maxDepth: body.maxDepth !== undefined ? Number(body.maxDepth) : 1,
-              limit: body.limit !== undefined ? Number(body.limit) : 30,
-              perGapModelLimit: body.perGapModelLimit !== undefined ? Number(body.perGapModelLimit) : 5,
-            });
-            sendJson(res, 200, gapsRes);
-          } catch (e) {
-            sendJson(res, 400, { ok: false, error: e instanceof Error ? e.message : String(e) });
-          }
+          const request = gapsInput(await readJson(req));
+          const rt = await getSearchGraphRt();
+          sendJson(res, 200, await rt.runCheckGaps(request));
           return;
         }
         sendJson(res, 404, { ok: false, error: `未知 API 路径：${pathname}` });
@@ -339,7 +294,7 @@ export async function startSizhiServe(opts = {}) {
       return;
     } catch (e) {
       if (!res.headersSent) {
-        sendJson(res, 500, { ok: false, error: e instanceof Error ? e.message : String(e) });
+        sendJson(res, e instanceof RequestInputError || e instanceof ModelInputError ? 400 : 500, { ok: false, error: e instanceof Error ? e.message : String(e) });
       } else {
         try { res.end(); } catch { /* ignore */ }
       }

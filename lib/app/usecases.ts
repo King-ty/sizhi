@@ -5,6 +5,7 @@ import type { JsonValue, ModelBridge, ModelSpec, ModelSummary, RunResult } from 
 import type { LogicEvalFn } from '../bridge/logic-eval.ts';
 import type { CorpusBundle, QuoteInput } from '../verify/types.ts';
 import type { CorpusPackResolver } from '../verify/citation.ts';
+import { checkModelArgs } from '../bridge/schema-validate.ts';
 import { runQuoteChecks } from '../verify/quote-check.ts';
 import { runSelfCheck } from '../selfcheck/engine.ts';
 import type { SelfCheckReport } from '../selfcheck/types.ts';
@@ -37,9 +38,10 @@ export function getModelSpecUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: 
   return deps.bridge.getModelSpec(modelId);
 }
 
-export function runModelUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: string, args: JsonValue[]): Promise<RunResult> {
+export async function runModelUseCase(deps: Pick<RuntimeDeps, 'bridge'>, modelId: string, args: JsonValue[]): Promise<RunResult> {
   if (!modelId || typeof modelId !== 'string') throw new Error('modelId 必须为非空字符串');
   if (!Array.isArray(args)) throw new Error('args 必须为 JSON 数组');
+  checkModelArgs((await deps.bridge.getModelSpec(modelId)).params, args);
   return deps.bridge.run(modelId, args);
 }
 

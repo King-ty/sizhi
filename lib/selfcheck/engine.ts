@@ -1,3 +1,4 @@
+import { checkFields } from '../bridge/field-names.ts';
 import { UnknownModelError } from '../bridge/index-model-bridge.ts';
 import { validateParamValues } from '../bridge/schema-validate.ts';
 import { checkedStep, SelfCheckFailure } from './failure.ts';
@@ -66,6 +67,8 @@ export function extractClaimTriValue(
 function parseExtract(v: unknown, claimLabel: string): { field?: string; index?: number } | undefined {
   if (v === undefined) return undefined;
   if (!isObj(v)) throw new Error(`${claimLabel} 的 extract 必须是对象 { field } 或 { index }`);
+  checkFields(v, ['field', 'index'], `${claimLabel}.extract`);
+  if ('field' in v && 'index' in v) throw new Error(`${claimLabel}.extract 只能指定 field 或 index 之一`);
   if (typeof v.field === 'string' && v.field.length > 0) return { field: v.field };
   if (Number.isInteger(v.index) && (v.index as number) >= 0) return { index: v.index as number };
   throw new Error(`${claimLabel} 的 extract 须含非空 field 字符串或非负整数 index`);
@@ -73,6 +76,7 @@ function parseExtract(v: unknown, claimLabel: string): { field?: string; index?:
 
 export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
   if (!isObj(raw)) throw new Error('自证请求必须是 JSON 对象');
+  checkFields(raw, ['format', 'claims', 'conclusion', 'logic', 'quotes', 'caseMaterials'], '自证请求');
   if (raw.format !== undefined && typeof raw.format !== 'string') throw new Error('format 字段若提供必须是字符串');
   if (!isTriStr(raw.conclusion)) {
     throw new Error('conclusion 必须是三值字符串（established / negated / undetermined）');
@@ -81,6 +85,7 @@ export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
   const seenIds = new Set<string>();
   const claims: SelfCheckClaimInput[] = raw.claims.map((c, i): SelfCheckClaimInput => {
     if (!isObj(c)) throw new Error(`claims[${i}] 必须是对象`);
+    checkFields(c, ['id', 'modelId', 'args', 'expectedResult', 'expectedConclusion', 'extract', 'evidence'], `claims[${i}]`);
     if (typeof c.id !== 'string' || !c.id.trim()) throw new Error(`claims[${i}].id 必须是非空字符串`);
     if (seenIds.has(c.id)) throw new Error(`claims 中存在重复论据 id：${c.id}`);
     seenIds.add(c.id);
@@ -104,6 +109,7 @@ export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
         if (!isObj(e) || !Number.isInteger(e.argIndex) || typeof e.excerpt !== 'string') {
           throw new Error(`claims[${i}].evidence[${j}] 须含整数 argIndex 与字符串 excerpt`);
         }
+        checkFields(e, ['argIndex', 'materialId', 'excerpt'], `claims[${i}].evidence[${j}]`);
         const item: ClaimEvidenceInput = { argIndex: e.argIndex as number, excerpt: e.excerpt };
         if (e.materialId !== undefined) {
           if (typeof e.materialId !== 'string') throw new Error(`claims[${i}].evidence[${j}].materialId 须为字符串`);
@@ -121,6 +127,7 @@ export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
   if (!Array.isArray(raw.quotes)) throw new Error('quotes 必须是数组（每项含 text 与 citation 或 lawTitle+article）');
   const quotes: QuoteInput[] = raw.quotes.map((q, i): QuoteInput => {
     if (!isObj(q) || typeof q.text !== 'string' || !q.text.trim()) throw new Error(`quotes[${i}].text 必须是非空字符串`);
+    checkFields(q, ['text', 'lawId', 'lawTitle', 'article', 'edition', 'citation'], `quotes[${i}]`);
     const item: QuoteInput = { text: q.text };
     if (q.lawId !== undefined) { if (typeof q.lawId !== 'string') throw new Error(`quotes[${i}].lawId 须为字符串`); item.lawId = q.lawId; }
     if (q.lawTitle !== undefined) { if (typeof q.lawTitle !== 'string') throw new Error(`quotes[${i}].lawTitle 须为字符串`); item.lawTitle = q.lawTitle; }
@@ -140,6 +147,8 @@ export function validateSelfCheckRequest(raw: unknown): SelfCheckRequest {
       if (!isObj(m) || typeof m.id !== 'string' || typeof m.text !== 'string') {
         throw new Error(`caseMaterials[${i}] 须含字符串 id 与 text`);
       }
+      checkFields(m, ['id', 'title', 'text'], `caseMaterials[${i}]`);
+      if (m.title !== undefined && typeof m.title !== 'string') throw new Error(`caseMaterials[${i}].title 须为字符串`);
       return { id: m.id, title: typeof m.title === 'string' ? m.title : undefined, text: m.text };
     });
   }

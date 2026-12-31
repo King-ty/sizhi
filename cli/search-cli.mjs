@@ -3,6 +3,8 @@
 // search-engine install|remove non-interactive without --yes exit 1 (zero writes), dry-run 0.
 
 import fs from 'node:fs';
+import { unknownField } from '../lib/bridge/field-names.ts';
+import { searchInput, gapsInput, readBoolean, readInteger, parseInput, gapsSchema } from '../adapters/request-schema.ts';
 import readline from 'node:readline';
 import { createSearchGraphRuntime } from './search-graph-runtime.mjs';
 import {
@@ -33,7 +35,7 @@ function getStreams(io = {}) {
 }
 
 function parseFlags(argv, { bools = new Set(), vals = new Set(), multi = new Set() } = {}) {
-  const flags = {};
+  const flags = Object.create(null);
   const positional = [];
   const keyOf = (a) => (a.startsWith('-') ? a.replace(/^--?/, '') : a);
   const hasBool = (key) => bools.has(key) || bools.has(`--${key}`);
@@ -49,14 +51,17 @@ function parseFlags(argv, { bools = new Set(), vals = new Set(), multi = new Set
       const eq = raw.indexOf('=');
       const flagPart = eq >= 0 ? raw.slice(0, eq) : raw;
       const inlineVal = eq >= 0 ? raw.slice(eq + 1) : undefined;
-      const key = keyOf(flagPart);
       const canonical = flagPart.replace(/^-y$/, '--yes');
       const k = keyOf(canonical);
+      if (Object.hasOwn(flags, k) && !multi.has(k) && !multi.has(canonical)) throw new Error(`重复参数 ${canonical}`);
       if (hasBool(k)) {
-        flags[k] = inlineVal === undefined ? true : inlineVal === 'true' || inlineVal === '1';
+        if (inlineVal === undefined && ['false', 'true'].includes(argv[i + 1])) {
+          throw new Error(`布尔开关请写作 ${canonical}=${argv[i + 1]}；字面关键词可放在 -- 之后`);
+        }
+        flags[k] = inlineVal === undefined ? true : readBoolean(canonical, inlineVal);
       } else if (hasVal(k)) {
         const val = inlineVal !== undefined ? inlineVal : argv[++i];
-        if (val === undefined) throw new Error(`参数 ${canonical} 缺少取值`);
+        if (val === undefined || !val.trim() || (inlineVal === undefined && val.startsWith('--'))) throw new Error(`参数 ${canonical} 缺少取值`);
         if (multi.has(k) || multi.has(canonical)) {
           if (!Array.isArray(flags[k])) flags[k] = [];
           flags[k].push(val);
@@ -64,21 +69,13 @@ function parseFlags(argv, { bools = new Set(), vals = new Set(), multi = new Set
           flags[k] = val;
         }
       } else {
-        throw new Error(`未知命令行参数：${flagPart}（key=${key}）`);
+        throw new Error(unknownField(flagPart, [...bools, ...vals].map(k => `--${k}`)));
       }
     } else {
       positional.push(raw);
     }
   }
   return { flags, positional };
-}
-
-function parseIntStrict(raw, def, min, max, label) {
-  if (raw === undefined) return def;
-  if (!/^-?\d+$/.test(String(raw))) throw new Error(`${label} 必须为整数（收到 ${raw}）`);
-  const n = Number(raw);
-  if (n < min || n > max) throw new Error(`${label} 取值须在 ${min}～${max} 之间（收到 ${n}）`);
-  return n;
 }
 
 function bridgeOptsFromFlags(flags) {
@@ -190,24 +187,13 @@ export async function runSearchCli(argv = [], io = {}) {
     jsonMode = Boolean(flags.json);
     const query = flags.query !== undefined ? [flags.query, ...positional].join(' ') : positional.join(' ');
     if (!query || !query.trim()) throw new Error('搜索关键词不能为空。用法：sizhi search <关键词...> [--engine scan|sqlite-fts5] [--scope all|models|articles] [--json]');
-    const engineKind = flags.engine || 'scan';
-    if (engineKind !== 'scan' && engineKind !== 'sqlite-fts5') throw new Error(`不支持的检索引擎 --engine ${engineKind}（仅支持 scan 或 sqlite-fts5）`);
-    const scope = flags.scope || 'all';
-    if (!['all', 'models', 'articles'].includes(scope)) throw new Error(`不支持的检索范围 --scope ${scope}（仅支持 all、models、articles）`);
-    const limit = parseIntStrict(flags.limit, 20, 1, 200, '--limit');
-    const offset = parseIntStrict(flags.offset, 0, 0, 1000000, '--offset');
-
+    const { request, engine } = searchInput({
+      query, scope: flags.scope, engine: flags.engine, lawTitle: flags['law-title'],
+      exactLawTitle: flags['exact-law-title'], includeGuidance: !flags['no-guidance'],
+      limit: readInteger('--limit', flags.limit), offset: readInteger('--offset', flags.offset),
+    });
     const rt = createSearchGraphRuntime({ root: io.root, bridgeOpts: bridgeOptsFromFlags(flags), installDir: flags['install-dir'] });
-    const res = await rt.runSearch({
-      query,
-      scope,
-      ...(flags['law-title'] ? { lawTitle: flags['law-title'] } : {}),
-      ...(flags['exact-law-title'] !== undefined ? { exactLawTitle: Boolean(flags['exact-law-title']) } : {}),
-      includeGuidance: !flags['no-guidance'],
-      limit,
-      offset,
-    }, engineKind);
-
+    const res = await rt.runSearch(request, engine);
     if (jsonMode) writeOut(JSON.stringify(res) + '\n');
     else writeOut(formatSearchHuman(res));
     return 0;
@@ -248,32 +234,31 @@ export async function runGapsCli(argv = [], io = {}) {
     if (flags.bundle) {
       let parsed;
       try { parsed = JSON.parse(fs.readFileSync(flags.bundle, 'utf8')); } catch (e) { throw new Error(`读取或解析论据包文件失败（--bundle ${flags.bundle}）：${e instanceof Error ? e.message : String(e)}`); }
-      const claims = Array.isArray(parsed?.claims) ? parsed.claims : (Array.isArray(parsed?.request?.claims) ? parsed.request.claims : []);
-      for (const c of claims) if (c && typeof c.modelId === 'string') ids.add(c.modelId);
+      const { bundle } = parseInput(gapsSchema, { bundle: parsed?.request ?? parsed });
+      for (const c of bundle.claims) ids.add(c.modelId);
     }
     if (flags.stdin) {
       const raw = (await readStdinAll(io.inStream || process.stdin)).trim();
       if (raw) {
         let parsed;
         try { parsed = JSON.parse(raw); } catch { throw new Error('--stdin 输入不是合法 JSON'); }
-        if (Array.isArray(parsed)) for (const x of parsed) if (typeof x === 'string') ids.add(x);
-        if (Array.isArray(parsed?.modelIds)) for (const x of parsed.modelIds) if (typeof x === 'string') ids.add(x);
-        if (Array.isArray(parsed?.claims)) for (const c of parsed.claims) if (c && typeof c.modelId === 'string') ids.add(c.modelId);
+        const data = Array.isArray(parsed) ? { modelIds: parsed }
+          : parsed?.claims ? { bundle: parsed } : parsed;
+        const { modelIds, bundle } = parseInput(gapsSchema.pick({ modelIds: true, bundle: true }), data);
+        for (const id of modelIds ?? []) ids.add(id);
+        for (const c of bundle?.claims ?? []) ids.add(c.modelId);
       }
     }
 
-    const modelIds = [...ids];
-    if (modelIds.length === 0) throw new Error('请至少通过 --model <modelId>（可重复）、位置参数或 --bundle <论据包.json> 提供一个模型 ID');
-    const maxDepth = parseIntStrict(flags['max-depth'], 1, 1, 3, '--max-depth');
-    const limit = parseIntStrict(flags.limit, 30, 1, 200, '--limit');
-    const perGapModelLimit = parseIntStrict(flags['per-gap-limit'], 5, 1, 20, '--per-gap-limit');
-    const strict = Boolean(flags.strict);
-
+    const request = gapsInput({
+      modelIds: [...ids], strict: flags.strict, maxDepth: readInteger('--max-depth', flags['max-depth']),
+      limit: readInteger('--limit', flags.limit), perGapModelLimit: readInteger('--per-gap-limit', flags['per-gap-limit']),
+    });
     const rt = createSearchGraphRuntime({ root: io.root, bridgeOpts: bridgeOptsFromFlags(flags), installDir: flags['install-dir'] });
-    const res = await rt.runCheckGaps({ modelIds, strict, maxDepth, limit, perGapModelLimit });
+    const res = await rt.runCheckGaps(request);
     if (jsonMode) writeOut(JSON.stringify(res) + '\n');
     else writeOut(formatGapsHuman(res));
-    return strict ? (res.strictOk ? 0 : 1) : 0;
+    return request.strict ? (res.strictOk ? 0 : 1) : 0;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (jsonMode) writeOut(JSON.stringify({ ok: false, error: msg }) + '\n');
