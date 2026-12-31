@@ -30,11 +30,17 @@ function formatFactLine(f: KeyFactItem, kind: 'critical' | 'irrelevant'): string
   return `  - [${f.label}] ${loc} 当前值=${fmtVal(f.value)}（${effect}） ${sources}`;
 }
 
+const unavailableReason = {
+  constraint: '不满足模型的输入约束',
+  'no-tri': '原提取方式无法得到唯一三值',
+};
+
 export function jointSummary(joint: JointElimination): string[] {
-  const { groups, attempts, alternatives, requireOneOf, stop, untestedSets, excluded } = joint;
+  const { groups, attempts, alternatives, requireOneOf, stop, untestedSets, excluded, unavailable = [] } = joint;
   const other = excluded.filter(p => p.reason === 'unsupported').length;
   const omitted = excluded.filter(p => p.reason === 'budget');
-  const coverage = stop === 'complete' ? '已覆盖全部可消元组合。' : stop === 'budget'
+  const coverage = stop === 'complete' ? '已覆盖全部可消元组合。'
+    : stop === 'incomplete' ? '部分组合无法得到结论。' : stop === 'budget'
     ? `联合计算达到预算，${untestedSets === null ? '还有' : `还有 ${untestedSets} 个`}未测组合。请勿推断未测组合的结果。`
     : '没有可消元的已知参数。';
   const names = new Map(groups.map(g => [g.id, g.refs.map(r => `${r.claimId} 参数#${r.argIndex + 1}${pathSuffix(r.path)}`).join('、')]));
@@ -44,6 +50,16 @@ export function jointSummary(joint: JointElimination): string[] {
     `原本未知 ${excluded.length - other - omitted.length} 项，类型不支持置未知 ${other} 项。以下结论仅在其余输入不变时适用。`,
     ...(omitted.length ? [`单项预算未覆盖 ${omitted.length} 个位置。这些事实须保留。`] : []),
   ];
+  if (unavailable.length) {
+    lines.push(`另有 ${unavailable.length} 组无法判断，不能据此省略事实。`);
+    for (const { unknown, reason } of unavailable.filter(row => row.unknown.length === 1)) {
+      lines.push(`${describe(unknown[0])} 置为未知后${unavailableReason[reason]}，须保留。`);
+    }
+    for (const reason of ['constraint', 'no-tri'] as const) {
+      const count = unavailable.filter(row => row.unknown.length > 1 && row.reason === reason).length;
+      if (count) lines.push(`${count} 组联合替换后${unavailableReason[reason]}，详见 joint.unavailable。`);
+    }
+  }
   for (const group of requireOneOf) lines.push(`至少核实一项：${group.map(describe).join(' 或 ')}。`);
   if (alternatives.length) {
     const choices = alternatives.map(set => set.retain.length
@@ -89,6 +105,7 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
     if (report.keyFacts.critical.length === 0) lines.push('  - 无');
     for (const f of report.keyFacts.critical) lines.push(formatFactLine(f, 'critical'));
     lines.push('');
+    if (report.keyFacts.dependence) lines.push(...dependenceSummary(report.keyFacts.dependence));
     if (report.keyFacts.joint) lines.push('联合消元', ...jointSummary(report.keyFacts.joint));
     lines.push(`单独缺失不影响结论的事实（共 ${report.keyFacts.irrelevant.length} 项）：`);
     if (report.keyFacts.irrelevant.length === 0) lines.push('  - 无');
@@ -106,4 +123,24 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
   lines.push('边界说明：');
   for (const n of report.boundaryNotes) lines.push(`  - ${n}`);
   return lines.join('\n');
+}
+
+
+export function dependenceSummary(d: NonNullable<SelfCheckReport['keyFacts']['dependence']>): string[] {
+  const lines: string[] = [];
+  lines.push('无法直接置为未知的参数。可省略仅指无需作为本次结论的必要前提。必填参数和证据仍须提交。每行单独判断，不可跨行合并。');
+  const titles = { exhausted: '全部合法值已穷尽，可省略', proved: 'Lean 已证明可省略',
+    unproved: 'Lean 未证明，保留', unsupported: '未覆盖，保留', budget: '超过预算，保留',
+    fault: '执行故障，保留', counterexample: '存在改变结论的取值，保留' };
+  for (const row of d.checks) {
+    const names = row.varying.map(v => d.groups.find(g => g.id === v)!.refs.map(ref =>
+      ref.claimId + '.args[' + ref.argIndex + ']' + pathSuffix(ref.path)).join('、')).join(' ＋ ');
+    const example = row.counterexample ? '。取值 ' + JSON.stringify(row.counterexample.values)
+      + ' 时结论为 ' + row.counterexample.conclusion : '';
+    const missing = row.unavailable?.[0];
+    const note = missing ? `。另有 ${row.unavailable!.length} 组无法判断，取值 ${JSON.stringify(missing.values)} 时${unavailableReason[missing.reason]}` : '';
+    lines.push('  - ' + names + '　' + titles[row.status] + example + note);
+  }
+  if (d.truncated) lines.push('预算未覆盖的参数需要保留。');
+  return lines;
 }

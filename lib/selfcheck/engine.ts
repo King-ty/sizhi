@@ -1,7 +1,7 @@
 import { positionalArgs, type ModelArguments } from '../bridge/model-arguments.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import { UnknownModelError } from '../bridge/index-model-bridge.ts';
-import { FormulaInputError, inspectArgument } from '../bridge/schema-validate.ts';
+import { FormulaInputError, inspectArgument, ModelInputError } from '../bridge/schema-validate.ts';
 import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
@@ -185,13 +185,15 @@ export async function runSelfCheck(
       result = await runs.model(c.modelId, c.args, `claims[${i}].model`, 'model');
     } catch (error) {
       const cause = error instanceof SelfCheckFailure ? error.cause : error;
-      if (!(cause instanceof FormulaInputError)) throw error;
+      if (!(cause instanceof FormulaInputError || cause instanceof ModelInputError)) throw error;
       blocked.add(c.id);
-      const reason = cause.message.replace(/^公式 \$/, argPath);
+      const reason = cause instanceof ModelInputError
+        ? argPath + ' 不满足模型声明的取值约束。' : cause.message.replace(/^公式 \$/, argPath);
       checks.push({
         code: 'model-truth', title: '论据模型真值核对', modelSource, target: label, ok: false,
         actual: { error: reason }, expected: expectedBox, reason,
-        help: '请按模型签名修正函数参数。该项未产生模型结论，引用它的计算将等待修正。',
+        help: cause instanceof ModelInputError ? '请核对输入及字段间的约束。该项未产生模型结论，引用它的计算将等待修正。'
+          : '请按模型签名修正函数参数。该项未产生模型结论，引用它的计算将等待修正。',
       });
       continue;
     }
@@ -309,7 +311,8 @@ export async function runSelfCheck(
   const overall: SelfCheckReport['overall'] = failedCount === 0 ? 'pass' : 'rejected';
   const keyFacts: SelfCheckReport['keyFacts'] = overall === 'pass' && computedConclusion !== null && plan.ok
     ? await eliminateFacts({ req, specs, verified, actualResults, computedConclusion, runs,
-      orGroups: plan.alternativeGroups, jointBudget: deps.jointBudget })
+      orGroups: plan.alternativeGroups, jointBudget: deps.jointBudget, dependenceBudget: deps.dependenceBudget,
+      dependenceProof: deps.dependenceProof, upstreamCommit: deps.upstreamCommit ?? deps.corpus.upstreamCommit })
     : { irrelevant: [], critical: [] };
 
   const upstreamCommit = deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown';

@@ -14,6 +14,7 @@ export interface HostResources extends ResourceSource {
 
 export type GlueRegistry = Readonly<Record<string, WasmModuleFactory>>;
 export interface BridgeOptions extends Partial<Pick<CatalogOptions, 'baseUrl' | 'cacheDir' | 'offline' | 'identity' | 'prompt' | 'fetchFn'>> {
+  dependenceProof?: boolean;
   resources?: HostResources;
   resourcesDir?: string;
   installDir?: string;

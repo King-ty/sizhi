@@ -224,6 +224,21 @@ cat bundle.json | npm run verify:claim -- selfcheck --stdin --compact
 
 MCP 调用 `legal_selfcheck` 时，官方 Skill 用 `{ "request": { … }, "includeTextDiagnostic": false }` 只取结构化报告。开关位于论据包外，省略或传 `true` 时仍返回原有中文诊断。`POST /api/selfcheck` 包装请求也接受同一开关，直接提交原始论据包的行为保持不变。精简模式只省略 `textDiagnostic`，保留全部检查和 `reportHash`。可用 `lib/selfcheck/diagnostic.ts` 的 `formatDiagnosticText` 从同份结果恢复正文。
 
+#### 哪些事实可以从结论说明里省略
+
+自证通过后，司直沿结构字段、列表下标和当前分支逐项重算。对能置为未知或无值的字段，`keyFacts.joint` 记录实际检查过的组合。对其他参数，`keyFacts.dependence` 默认在总计 128 组取值内检查完整的有限域。联合检查需要覆盖相应的笛卡尔积。遇到能改变总结论的值会报告实算反例。普通检查不读取证明组件。
+
+对没有穷尽的字段，可以通过网页勾选 Lean 证明，或用以下命令。证明由本地组件执行。模型声明按需加载，离线缺资源时仍需单独授权。
+
+```sh
+sizhi selfcheck bundle.json --prove-dependence
+sizhi selfcheck bundle.json --no-prove-dependence
+```
+
+宿主设置 `SIZHI_DEPENDENCE_PROOF=auto` 后默认尝试证明。MCP 和 HTTP 可在 `request` 同级传 `proveDependence` 布尔值单次覆盖。只有穷尽且结论不变（`exhausted`）或内核证实不变（`proved`）的那一行允许从必要前提里省略。各行不能拼用，原有必填参数和证据仍须提交。未证明、未覆盖、预算不足和执行故障均保留该项。[证明组件与分包](docs/collision-proof.md)说明检查范围和资源限制。
+
+例如，空名单与未提供名单可能得到不同类型的输出。替换后的输入违反模型约束，或按原提取方式无法得到唯一三值时，相应记录进入 `joint.unavailable` 或 `dependence.checks[].unavailable`。这些组合不支持省略建议。已预留预算的有限域仍检查后续取值，发现真实反例便给出新结论。原始输入本身违反约束时仍会打回。
+
 `legal_list_models` 和本地 `/api/models` 都先在指定法名、法律 ID、版次、条款和模型 ID 范围内查目录。没有直接结果才补查上游结论。例如“联合办理”会命中说明文字，返回 `matchMode=conclusion`、`matchedFields` 和补查原因。直接结果翻到末尾时不会切换检索方式。要检索锁定条文与说明其他字段，请使用 `legal_search`。
 
 目录的 `models` 是直接查询结果，`relatedModels` 是同法、同版、同条的其他线索，优先同款。主列表使用 `nextCall`，关联列表使用 `relatedNextCall`，二者均应原样传回。若目录版本变化，重新从第一页开始。`edition` 为原始日期，`canonicalEdition` 为可核实的标准版次或原值。仅在有唯一、当日有效的明确状态依据时默认优先该版。没有此类依据时保留各版，检查 `editionPolicy`。指定 `edition=all` 查看全部，指定具体日期查匹配版。详见[目录与版次](docs/search-and-graph.md#目录与版次)。

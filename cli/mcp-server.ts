@@ -138,15 +138,15 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     description: [
       '提交结构化论据包自证你的法律结论，返回机器可读 JSON 报告（overall 只有 "pass" 或 "rejected" 两态，无 partial）与可选预排版 textDiagnostic（旧调用默认保留，传 includeTextDiagnostic=false 可省去重复正文），并附 reportHash 与 reproducibility 复现信息（用于核对同版本同输入实算一致，不证明法律解释正确）。',
       '硬指标（任一不符即 rejected 打回重写，每项给中文 reason 与精确 help）：① 每条论据原版 Lean 模型真算输出与 expectedResult/expectedConclusion 一致（logic 代入只使用模型实算输出）；② logic 须依赖模型输出，禁止空操作数和脱离模型仍恒定的结论。三值公式由纯 Lean 编译的 evalLogic 代入实算值求值 == conclusion 且不为 undetermined；③ 自动核验每个模型的主法条，能定位时可省略 quotes，无法定位时须补充对应原文。提交的每条引文都核验文字、法名、条号与版次；④ 非 undetermined/null 参数的证据摘录在卷宗原文逐字存在（去空白≥6字），数值参数的值出现在摘录数字（含中文数字）中。证据不足的参数显式填 undetermined/null 可豁免原话要求并进入消元。',
-      '通过后报告 keyFacts.critical 关键前提及其原话。irrelevant 仅表示其余输入不变时单独缺少一项不影响结论。按 joint.alternatives 选择已实算组合，不得合并多个方案的省略项。说明 joint.requireOneOf 与未测范围。',
+      '通过后报告 keyFacts.critical 关键前提及其原话。irrelevant 仅表示其余输入不变时单独缺少一项不影响结论。按 joint.alternatives 选择已实算组合，不得合并多个方案的省略项。说明 joint.requireOneOf 与未测范围。unavailable 记录替换后违反模型约束或无法提取三值的情况，不能据此省略事实。',
       '闭环要求：rejected 时按各失败项 help 修正论据/参数/公式/引文后自行决定是否重试（本工具不做自动重试、不调大模型）；pass 后给用户准确法律回答时必须如实说明关键前提及其原话出处，不得隐瞒关键前提打包票，也不得把卷宗原话命中夸大为事实已被法律证明。',
       '上位法核对流程义务：当答复依据包含行政法规、部门规章、地方性规定等非全国人大法律层模型时，先用 legal_search 读取 guidance（明文制定依据优先于场景通用建议）补查相关上位法，并把相关上位法模型与下位法模型放进同一个 legal_selfcheck 论据包自证；确实查不到相关上位法模型或判断本案不适用时可以不纳入，但必须在给用户的最终答复中明确声明「未核验适用上位法」，严禁硬凑模型刷 pass。本工具只对包内论据做四关判定，不自动补入上位法。',
     ].join('\n'),
     inputSchema: selfcheckSchema.extend(grantSchema),
     annotations: READ_ONLY_ANNOTATIONS,
-  }, ({ downloadGrant, request, includeTextDiagnostic = true }) => granted(downloadGrant, async () => {
+  }, ({ downloadGrant, request, proveDependence, includeTextDiagnostic = true }) => granted(downloadGrant, async () => {
     try {
-      const report = await selfCheckUseCase(ensureDeps, request);
+      const report = await selfCheckUseCase(runtime.forRequest(ensureDeps, proveDependence), request);
       return textResult(projectReport(report, includeTextDiagnostic));
     } catch (e) {
       if (e instanceof SelfCheckFailure) return textResult(e.toJSON(), true);

@@ -27,6 +27,11 @@ export function callModelOnModule(mod: EmscriptenBridgeModule, modelId: string, 
   }
 }
 
+/** The native and WASM bridges share exactly the same tagged failures. */
+export function runInputError(tag: unknown): Pick<RunResult, 'inputError'> {
+  return tag === 'formula' || tag === 'constraint' ? { inputError: tag } : {};
+}
+
 export function parseWasmRunOutput(rawStr: string): RunResult {
   let parsed: { ok?: boolean; result?: JsonValue; error?: string; inputError?: unknown };
   try {
@@ -35,7 +40,7 @@ export function parseWasmRunOutput(rawStr: string): RunResult {
     return { status: 'error', message: `WASM 返回非 JSON：${rawStr.slice(0, 120)}`, engine: 'wasm', exhaustive: false };
   }
   if (!parsed.ok) {
-    return { status: 'error', ...(parsed.inputError === 'formula' ? { inputError: 'formula' as const } : {}), message: parsed.error || 'WASM 模型执行返回错误', engine: 'wasm', exhaustive: false };
+    return { status: 'error', ...runInputError(parsed.inputError), message: parsed.error || 'WASM 模型执行返回错误', engine: 'wasm', exhaustive: false };
   }
   return { status: 'ok', result: parsed.result, engine: 'wasm', exhaustive: false };
 }

@@ -168,7 +168,7 @@ export interface RunResult {
   status: 'ok' | 'not-in-precompute' | 'error';
   result?: JsonValue;
   message?: string;
-  inputError?: 'formula';
+  inputError?: 'formula' | 'constraint';
   engine: 'precompute' | 'wasm' | 'native';
   exhaustive: boolean;
 }

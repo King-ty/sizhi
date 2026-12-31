@@ -70,9 +70,12 @@ private def status := mkConst `CnLaw.Organization.FactStatus
 private def vocabulary : List String :=
   ["yes", "no", "unknown", "boolYes", "boolNo", "boolean", "known", "missing", "signed", "negative",
    "both", "either", "invert", "implies", "choose", "legacy", "branches",
-   "below", "above", "atMost", "atLeast", "equal"]
+   "below", "above", "atMost", "atLeast", "equal",
+   "vNull", "vBool", "vNat", "vInt", "vString", "vFin", "vChoice",
+   "itemNil", "itemCons", "vArray", "pairNil", "pairCons", "vObject",
+   "runBridge", "fixed", "resultNil", "resultCons", "bundle"]
 
-private partial def term (arity : Nat) (j : Json) : Except String Expr := do
+private partial def term (base : Kernel.Environment) (arity : Nat) (j : Json) : Except String Expr := do
   let nodes ← j.getArr?
   let tag ← (← j.getArrVal? 0).getStr?
   if tag == "x" || tag == "nat" then
@@ -81,6 +84,14 @@ private partial def term (arity : Nat) (j : Json) : Except String Expr := do
     if tag == "nat" then return mkNatLit k
     unless k < arity do throw "unbound variable"
     return mkBVar (arity - 1 - k)
+  if tag == "text" then
+    unless nodes.size == 2 do throw "invalid text"
+    return mkStrLit (← (← j.getArrVal? 1).getStr?)
+  if tag == "runner" then
+    let id ← (← j.getArrVal? 1).getNat?
+    let name := Name.str `SizhiModel s!"r{id}"
+    unless nodes.size == 2 && (base.find? name).isSome do throw "missing runner"
+    return mkConst name
   let model := tag == "model"
   let name ← if model then do
       let id ← (← j.getArrVal? 1).getNat?
@@ -89,36 +100,75 @@ private partial def term (arity : Nat) (j : Json) : Except String Expr := do
       unless vocabulary.contains tag do throw "unknown operator"
       pure (Name.str `SizhiProof tag)
   let children := nodes.extract (if model then 2 else 1) nodes.size
-  return mkAppN (mkConst name) (← children.mapM (term arity))
+  return mkAppN (mkConst name) (← children.mapM (term base arity))
 
-private def goalFor (q : Json) : Except String (Expr × Bool × Nat) := do
+private def goalFor (base : Kernel.Environment) (q : Json) : Except String (Expr × Bool × Nat) := do
   let domains ← (← q.getObjVal? "domains").getArr?
   let mode ← (← q.getObjVal? "mode").getNat?
   let kind ← (← q.getObjVal? "kind").getStr?
   unless mode ≤ 3 && domains.size ≤ 64 && (kind == "all" || kind == "example" && domains.isEmpty) do
     throw "unsupported goal"
-  let draft ← term domains.size (← q.getObjVal? "draft")
-  let target ← term domains.size (← q.getObjVal? "target")
+  let draft ← term base domains.size (← q.getObjVal? "draft")
+  let target ← term base domains.size (← q.getObjVal? "target")
   let rel := if kind == "all" then `SizhiProof.Agrees else `SizhiProof.Differs
-  let mut body := mkApp3 (mkConst rel) (mkNatLit mode) draft target
+  let bridge := target.isAppOf `SizhiProof.bundle
+  if bridge && (kind != "all" || mode != 3) then throw "expected strict universal goal"
+  let mut body := if bridge then mkApp2 (mkConst `SizhiProof.Verified) draft target
+    else mkApp3 (mkConst rel) (mkNatLit mode) draft target
   let mut count := 0
   for d in domains.reverse do
     let t ← d.getStr?
-    unless t == "tri" || t == "nat" do throw "unknown domain"
+    let domain ← match t with
+      | "tri" => pure status
+      | "nat" => pure (mkConst `Nat)
+      | "int" => pure (mkConst `Int)
+      | "bool" => pure (mkConst `Bool)
+      | "string" => pure (mkConst `String)
+      | _ => throw "unknown domain"
     if t == "tri" then count := count + 1
-    body := mkForall `x .default (if t == "tri" then status else mkConst `Nat) body
+    body := mkForall `x .default domain body
   return (body, kind == "all", count)
 
+/-- Read only the head of a generated model declaration. Every proposal is
+checked against the original, unsimplified goal by the Lean kernel below. -/
+private def modelComparison (base : Kernel.Environment) (call : Expr) : Option Expr := do
+  let .const name _ := call.getAppFn | none
+  guard (name.getPrefix == `SizhiModel)
+  let projected ← (← base.find? name).value?
+  guard (projected.isAppOf `CnLaw.LegalModel.expected)
+  let #[_, .const binding _] := projected.getAppArgs | none
+  let record ← (← base.find? binding).value?
+  guard (record.isAppOf `CnLaw.LegalModel.mk)
+  let some (.const function _) := record.getAppArgs.back? | none
+  let body ← (← base.find? function).value?
+  let applied := (mkAppN body call.getAppArgs).headBeta
+  guard (applied.isAppOf `Decidable.decide)
+  let #[proposition, _] := applied.getAppArgs | none
+  guard (proposition.isAppOf `LT.lt)
+  let #[.const `Nat _, _, lhs, rhs] := proposition.getAppArgs | none
+  guard (rhs == mkNatLit 0 || rhs == .lit (.natVal 0))
+  return lhs
+
 /-- Proposals only. The kernel must check the full theorem, including all binders. -/
-private partial def propose (goal : Expr) (strategy : String) : Option Expr := do
+private partial def propose (base : Kernel.Environment) (goal : Expr) (strategy : String) : Option Expr := do
   if let .forallE n ty body bi := goal then
     if ty == status && strategy == "split" then
-      let branch := fun x => propose (body.instantiate1 (mkConst x)) strategy
+      let branch := fun x => propose base (body.instantiate1 (mkConst x)) strategy
       return mkApp4 (mkConst `SizhiProof.splitStatus) (mkLambda n bi ty body)
         (← branch `SizhiProof.yes) (← branch `SizhiProof.no) (← branch `SizhiProof.unknown)
-    return mkLambda n bi ty (← propose body strategy)
+    return mkLambda n bi ty (← propose base body strategy)
+  if goal.isAppOf `SizhiProof.Verified then
+    guard (strategy == "bundle")
+    let #[expected, _] := goal.getAppArgs | none
+    return mkApp (mkConst `SizhiProof.checkedBundle) expected
+  guard (strategy != "bundle")
   let #[mode, draft, target] := goal.getAppArgs | none
   match strategy with
+  | "ltZero" =>
+    guard (target.isAppOf `SizhiProof.boolean)
+    let #[call] := target.getAppArgs | none
+    let lhs ← modelComparison base call
+    return mkApp3 (mkConst `SizhiProof.negativeAgreement) mode call (mkApp (mkConst `SizhiProof.ltZero) lhs)
   | "hit" => return mkConst `SizhiProof.hit
   | "split" => return mkConst `SizhiProof.checked
   | "successor" =>
@@ -132,11 +182,11 @@ private partial def propose (goal : Expr) (strategy : String) : Option Expr := d
 @[export sizhi_prove]
 public def check (loaded : Loaded) (query : String) : IO String := do
   let base := loaded.env
-  let .ok (goal, all, count) := (Json.parse query).bind goalFor | return "invalid"
-  let attempts := if all then ["self", "positive", "original", "successor", "split"] else ["hit"]
+  let .ok (goal, all, count) := (Json.parse query).bind (goalFor base) | return "invalid"
+  let attempts := if all then ["bundle", "ltZero", "self", "positive", "original", "successor", "split"] else ["hit"]
   for strategy in attempts do
     if strategy == "split" && count > 8 then continue
-    let some proof := propose goal strategy | continue
+    let some proof := propose base goal strategy | continue
     let thm := Declaration.thmDecl { name := `SizhiVerified, levelParams := [], type := goal, value := proof }
     match base.addDeclCore 0 0 thm (cancelTk? := none) with
     | .error _ => continue

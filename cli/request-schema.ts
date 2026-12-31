@@ -38,6 +38,7 @@ export const runSchema = exact({
 });
 
 export const selfcheckSchema = exact({
+  proveDependence: z.boolean().optional().describe('对未穷尽的参数使用可选 Lean 证明组件，省略时采用宿主配置。只在用户许可的资源范围内使用。'),
   includeTextDiagnostic: z.boolean().optional().describe('省略时保留中文诊断。只需要结构化报告时传 false。'),
   request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?}] }], logic: {...}, quotes?: [主条自动定位，额外引文逐条核对], caseMaterials: [{id, text}] }'),
 });

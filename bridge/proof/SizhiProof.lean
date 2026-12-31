@@ -61,6 +61,16 @@ theorem splitStatus (p : FactStatus → Prop)
 
 theorem self (mode : Nat) (x : FactStatus) : Agrees mode x x := by cases x <;> rfl
 
+/-- Preserve the symbolic left operand. Reducing a large offset on a free
+variable can exhaust a browser stack before comparison with zero. -/
+theorem ltZero (n : Nat) : decide (n < 0) = false :=
+  decide_eq_false (Nat.not_lt_zero n)
+
+theorem negativeAgreement (mode : Nat) (x : Bool) (h : x = false) :
+    Agrees mode no (boolean x) := by
+  rw [h]
+  exact self mode no
+
 theorem positive (mode : Nat) (x : FactStatus) :
     Agrees mode (choose x .established .negated) x := by cases x <;> rfl
 
@@ -90,6 +100,11 @@ def vInt (n : Int) : Val := .num n
 def vString (s : String) : Val := .str s
 def itemNil : List Val := []
 def itemCons (v : Val) (tail : List Val) := v :: tail
+-- Every Fin and every declared choice has a preimage. Do not restrict an
+-- unbounded input to the observed value or to a collection of samples.
+def vFin (i bound : Nat) : Val := vNat (i % bound)
+def vChoice (i : Nat) (first : Val) (rest : List Val) : Val :=
+  (first :: rest)[i]?.getD first
 def vArray (items : List Val) : Val := .arr items.toArray
 def pairNil : List (String × Val) := []
 def pairCons (key : String) (v : Val) (tail : List (String × Val)) := (key, v) :: tail

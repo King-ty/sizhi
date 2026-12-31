@@ -57,7 +57,7 @@ export function prepareLogic(ast: JsonValue, results: Record<string, JsonValue>,
     if (op === 'var' || op === 'claim') {
       fields('id', 'claim', 'extract');
       const id = input[alias('id', 'claim')];
-      if (typeof id === 'string' && blocked?.has(id)) throw new Error(`论据 ${id} 的函数公式无效，缺少模型输出。请先修正该参数。`);
+      if (typeof id === 'string' && blocked?.has(id)) throw new Error(`论据 ${id} 的输入无效，缺少模型输出。请先修正该参数。`);
       if (typeof id !== 'string' || !Object.hasOwn(results, id)) throw new Error(`未找到引用的论据 ${String(id)}`);
       const extract = parseExtract(input.extract, path);
       const result = results[id];

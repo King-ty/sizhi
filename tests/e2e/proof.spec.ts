@@ -52,9 +52,15 @@ test('真实模型、两种入口、严格口径、重放和断网复用', async
   expect(strict.search).toBeUndefined();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   await id('proof-file').setInputFiles({ name: 'evidence.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(strict)) });
+  // A warm kernel can replace the result before the first post-click poll.
+  // Track the old node so the new status cannot be mistaken for stale output.
+  const previous = await id('proof-status').evaluateHandle(node => node);
   await id('proof-replay').click();
-  await expect(id('proof-status')).toHaveCount(0);
-  expect((await report()).kernel.obligations).toEqual(strict.kernel.obligations);
+  await page.waitForFunction(node => !node.isConnected, previous, { timeout: 15000 });
+  await previous.dispose();
+  const replayed = await report();
+  expect(replayed.kernel.status).toBe('proved');
+  expect(replayed.kernel.obligations).toEqual(strict.kernel.obligations);
   expect(requests).toHaveLength(files.length);
   await id('proof-code').fill('axiom injected : False\ndef draft (x0 x1 : FactStatus) : FactStatus := by sorry');
   await id('proof-run').click();

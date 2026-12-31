@@ -23,6 +23,8 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   list [关键词] [--all] [--compact]                                     列出可算上游模型（--all 含暂不可算目录项）
   spec <modelId> [--compact]                                            查看模型参数签名、引文核验标记与口径说明
   run <modelId> <argsJson数组或具名对象> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
+  --prove-dependence                                                    自证时对未能穷尽的字段尝试 Lean 证明
+  --no-prove-dependence                                                 本次仅实算，覆盖 SIZHI_DEPENDENCE_PROOF=auto
   --offline                                                             优先使用本地文件，缺少必需资源先征求单次授权
   --base-url <url>                                                      从指定公网/静态资源基地址按需拉取 WASM/参数分包并缓存（默认 https://king-ty.github.io/sizhi/）
   --cache-dir <dir>                                                     指定 HTTP 资源缓存目录
@@ -48,6 +50,7 @@ interface VerifyOptions {
   bridgeOpts?: BridgeOptions;
 }
 interface VerifyFlags extends Pick<BridgeOptions, 'cacheDir' | 'baseUrl'> {
+  dependenceProof?: boolean;
   engine: string; compact: boolean; stdin: boolean; help: boolean; text: boolean; all: boolean; offline: boolean;
 }
 
@@ -65,6 +68,10 @@ function parseArgs(argv: string[]) {
     }
     else if (a === '--base-url') { flags.baseUrl = argv[++i]; }
     else if (a === '--cache-dir') { flags.cacheDir = argv[++i]; }
+    else if (a === '--prove-dependence' || a === '--no-prove-dependence') {
+      if (flags.dependenceProof !== undefined) throw new Error('请只指定一次消元证明开关');
+      flags.dependenceProof = a === '--prove-dependence';
+    }
     else if (a === '--offline') flags.offline = true;
     else if (a === '--compact') flags.compact = true;
     else if (a === '--stdin') flags.stdin = true;
@@ -73,7 +80,7 @@ function parseArgs(argv: string[]) {
     else if (a === '--help' || a === '-h' || a === 'help') flags.help = true;
     else if (a === '--') { pos.push(...argv.slice(i + 1)); break; }
     else if (a.startsWith('-')) throw new Error(unknownField(a, [
-      '--engine', '--base-url', '--cache-dir', '--offline', '--compact', '--stdin', '--text', '--all', '--help',
+      '--engine', '--base-url', '--cache-dir', '--offline', '--prove-dependence', '--no-prove-dependence', '--compact', '--stdin', '--text', '--all', '--help',
     ]));
     else pos.push(a);
   }
@@ -144,7 +151,7 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
 
   if ((flags.stdin || opts.stdinText !== undefined) && rest.length) throw new Error('--stdin 不能与论据包文件同时指定。');
   const modelEngine = flags.engine === 'native' ? 'native' : 'wasm';
-  const { getDeps } = createNodeRuntime(modelEngine, ROOT, modelEngine === 'wasm' ? bridgeOpts : {});
+  const { getDeps } = createNodeRuntime(modelEngine, ROOT, { ...bridgeOpts, dependenceProof: flags.dependenceProof });
   if (rest.length > 1) {
     const batch = await runSelfCheckBatch(rest, getDeps);
     outStream.write((flags.text ? batchText(batch) : compactJson(batch)) + '\n');

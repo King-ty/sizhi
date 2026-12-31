@@ -1,4 +1,4 @@
-import { selectPacks, type Manifest } from './packs.ts';
+import { preparePacks, type Manifest } from './packs.ts';
 import type { ResourceSource } from '../bridge/resource-source.ts';
 import { sha256Hex } from '../selfcheck/sha256.ts';
 import { proofKernel } from './version.ts';
@@ -24,7 +24,7 @@ const max: Record<string, number> = { 'declarations.gz': 32 << 20, 'kernel.wasm'
 const hex = (s: string) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 
 export function parseProofIndex(data: unknown, upstream: string, ids: readonly string[] = []): ProofIndex {
-  if ((data as Manifest | undefined)?.version === 2) return selectPacks(data as Manifest, upstream, ids);
+  if ((data as Manifest | undefined)?.version === 2) return preparePacks(data as Manifest, upstream)(ids);
   const m = data as ProofIndex;
   if (!m || !upstream || m.format !== 'sizhi-proof-index' || m.version !== 1 || m.kernel !== proofKernel
     || m.lean !== '4.36.0' || m.upstreamCommit !== upstream || !Array.isArray(m.models) || !m.models.length
@@ -65,10 +65,19 @@ export async function pinned(source: ResourceSource, file: string, hash?: string
   return bytes;
 }
 
-export async function loadIndex(source: ResourceSource, pins: Pins, commit: string, ids: readonly string[] = []) {
+// The selector belongs to one analysis. Repeated goals reuse the checked
+// directory without retaining any case input across requests.
+export async function proofDirectory(source: ResourceSource, pins: Pins, commit: string) {
   const bytes = await pinned(source, proofIndexPath, pins[proofIndexPath]);
   if (bytes.length > 8 << 20) throw new Error('证明索引过大。');
-  return parseProofIndex(JSON.parse(new TextDecoder().decode(bytes)), commit, ids);
+  const payload = JSON.parse(new TextDecoder().decode(bytes));
+  if (payload?.version === 2) return preparePacks(payload as Manifest, commit);
+  const legacy = parseProofIndex(payload, commit);
+  return (_ids: readonly string[]) => legacy;
+}
+
+export async function loadIndex(source: ResourceSource, pins: Pins, commit: string, ids: readonly string[] = []) {
+  return (await proofDirectory(source, pins, commit))(ids);
 }
 
 async function expand(data: Uint8Array, length: number) {

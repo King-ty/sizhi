@@ -3,10 +3,10 @@ import { draftIssue } from '../ir/validate.ts';
 import type { Binding, DraftRule, Expr, Tri } from '../ir/types.ts';
 import type { ConflictMode } from '../collide/engine.ts';
 
-export type Term = [string, ...(Term | number)[]];
+export type Term = [string, ...(Term | number | string)[]];
 export interface Goal {
   kind: 'all' | 'example';
-  domains: ('tri' | 'nat')[];
+  domains: ('tri' | 'nat' | 'int' | 'bool' | 'string')[];
   mode: number;
   draft: Term;
   target: Term;
@@ -66,7 +66,7 @@ export function instantiate(goal: Goal, rule: DraftRule, input: Binding): Goal {
   const values = rule.vars.map(v => v.type === 'tri' ? literal(input[v.id] as Tri) : nat(input[v.id]));
   function replace([op, ...args]: Term): Term {
     if (op === 'x') return values[args[0] as number];
-    return [op, ...args.map(x => typeof x === 'number' ? x : replace(x))];
+    return [op, ...args.map(x => Array.isArray(x) ? replace(x) : x)];
   }
   return { ...goal, kind: 'example', domains: [], draft: replace(goal.draft), target: replace(goal.target) };
 }
@@ -81,6 +81,7 @@ export function draftSample(rule: DraftRule, input: Binding): Goal {
 export function renderTerm([op, ...args]: Term): string {
   if (op === 'x') return `x${args[0]}`;
   if (op === 'nat') return String(args[0]);
+  if (op === 'bundle' || op === 'text') throw new Error('桥接检查只使用封闭的内核数据格式。');
   const fn = op === 'model' ? `SizhiModel.m${args.shift()}` : `SizhiProof.${op}`;
   return args.length ? `(${fn} ${args.map(t => renderTerm(t as Term)).join(' ')})` : fn;
 }
@@ -95,6 +96,6 @@ export function leanTemplate(rule: DraftRule): string {
 
 export function proposition(goal: Goal): string {
   const body = `SizhiProof.${goal.kind === 'all' ? 'Agrees' : 'Differs'} ${goal.mode} ${renderTerm(goal.draft)} ${renderTerm(goal.target)}`;
-  const binders = goal.domains.map((d, i) => `(x${i} : ${d === 'tri' ? 'FactStatus' : 'Nat'})`);
+  const binders = goal.domains.map((d, i) => `(x${i} : ${d === 'tri' ? 'FactStatus' : d === 'int' ? 'Int' : d === 'bool' ? 'Bool' : d === 'string' ? 'String' : 'Nat'})`);
   return binders.length ? `∀ ${binders.join(' ')}, ${body}` : body;
 }

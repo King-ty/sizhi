@@ -17,11 +17,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { StaticRunner } from '../lib/bridge/static-runner.ts';
 import { IndexModelBridge } from '../lib/bridge/index-model-bridge.ts';
 import { joinRelPath } from '../lib/bridge/resource-source.ts';
-import { WasmModelBridge } from '../adapters/wasm-model-bridge.ts';
+import { runInputError, WasmModelBridge } from '../adapters/wasm-model-bridge.ts';
 import os from 'node:os';
 import { installedOverlay } from '../adapters/node-components.ts';
 import { CatalogSource } from '../adapters/node-catalog-source.ts';
-import { isOffline } from '../adapters/node-network.ts';
+import { isOffline, withProofAccess } from '../adapters/node-network.ts';
 import { inventoryPath } from '../lib/resources/manifest.ts';
 import { LocalFsSource } from '../adapters/node-resource-sources.ts';
 import { buildCorpusResolverFromRegistry, createCorpusResolverFromSource, loadCorpusBundleFromSource } from '../adapters/corpus-resolver.ts';
@@ -126,7 +126,7 @@ function getNativeBridge(root = REPO_ROOT): ModelBridge {
       try {
         const out = execFileSync(bin, ['--eval', modelId, JSON.stringify(args)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
         const parsed = JSON.parse(out.trim());
-        if (!parsed.ok) return { status: 'error', ...(parsed.inputError === 'formula' ? { inputError: 'formula' as const } : {}), message: parsed.error || '原生模型执行报错', engine: 'native', exhaustive: false };
+        if (!parsed.ok) return { status: 'error', ...runInputError(parsed.inputError), message: parsed.error || '原生模型执行报错', engine: 'native', exhaustive: false };
         return { status: 'ok', result: parsed.result, engine: 'native', exhaustive: false };
       } catch (e) {
         return { status: 'error', message: String(e instanceof Error ? ('stdout' in e && e.stdout) || e.message : e), engine: 'native', exhaustive: false };
@@ -258,10 +258,16 @@ export function createNodeRuntime(engine = 'wasm', root = REPO_ROOT, opts: Bridg
     const [{ bridge }, corpus, corpusResolver] = await Promise.all([getModels(), getBundle(), getResolver()]);
     return { bridge, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit };
   });
+  const useProof = opts.dependenceProof ?? (process.env.SIZHI_DEPENDENCE_PROOF === 'auto');
+  const proofHost = sharedLoad(async () => (await import('../adapters/node-proof.ts')).nodeProofHost(await source()));
+  const selected = { host: proofHost, access: withProofAccess };
   const getDeps = sharedLoad(async () => ({
+    ...(useProof ? { dependenceProof: selected } : {}),
     ...await getQuotes(), logicEval: getNodeLogicEval(engine, root, await options()),
   }));
-  return { getModels, getQuotes, getDeps };
+  const forRequest = <T>(load: () => Promise<T>, enabled?: boolean) => enabled === undefined ? load
+    : async () => ({ ...await load(), dependenceProof: enabled ? selected : undefined });
+  return { getModels, getQuotes, getDeps, forRequest };
 }
 
 export function getNodeRuntimeDeps(engine = 'wasm', root = REPO_ROOT, opts: BridgeOptions = {}) {

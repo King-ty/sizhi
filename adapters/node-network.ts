@@ -73,6 +73,19 @@ export function withAccess<T>(options: Pick<Access, 'grant' | 'prompt' | 'extens
   return context.run({ ...options, decisions: new Map() }, action);
 }
 
+/** Select only the proof component for this analysis. An offline request
+ * still needs its own explicit grant. Keep the original scope for other work. */
+export async function withProofAccess<T>(action: () => Promise<T>): Promise<T> {
+  const parent = context.getStore();
+  if (!parent) return withAccess({extensions:['proof']}, action);
+  const child: Access = { ...parent, extensions: ['proof'] };
+  try { return await context.run(child, action); }
+  finally {
+    if (child.pending) parent.pending = child.pending;
+    if (child.waiting) parent.waiting = child.waiting;
+  }
+}
+
 /** A download denial belongs to one input. A task-level grant belongs to the invocation. */
 export async function withBatchItem<T>(action: () => Promise<T>): Promise<T> {
   const parent = context.getStore();
