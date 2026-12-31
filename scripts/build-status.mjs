@@ -23,9 +23,9 @@ const lines = [
 const filename = 'docs/STATUS.md';
 const source = fs.readFileSync(filename, 'utf8');
 const start = source.indexOf(lines[0]);
-const stop = source.indexOf(lines.at(-1));
+const stop = source.indexOf(lines[lines.length - 1]);
 if (start < 0 || stop < start) throw new Error('缺少构建统计标记。');
-const next = source.slice(0, start) + lines.join('\n') + source.slice(stop + lines.at(-1).length);
+const next = source.slice(0, start) + lines.join('\n') + source.slice(stop + lines[lines.length - 1].length);
 if (process.argv.includes('--check')) {
   if (source !== next) throw new Error('构建统计已变化，请运行 npm run status:build 并审核统计。');
 } else fs.writeFileSync(filename, next);

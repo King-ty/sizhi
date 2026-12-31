@@ -14,6 +14,7 @@ import { fetchArtifacts } from './fetch-artifacts.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'public');
+/** @param {import('../lib/resources/manifest.ts').Profile} profile */
 export async function packageArtifact(profile, includeQa = false, out = path.join(root, 'release-dist')) {
   if (!['standard', 'developer', 'full', 'sqlite', 'z3', 'proof'].includes(profile)) throw new Error('请选择可交付的资源规格。');
   if (includeQa && profile !== 'developer') throw new Error('仅开发资源包可包含 QA。');

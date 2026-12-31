@@ -20,20 +20,32 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
+/**
+ * @param {string} envKey
+ * @param {string} name
+ * @param {string[]} [fallbacks]
+ */
 function findTool(envKey, name, fallbacks = []) {
-  if (process.env[envKey] && fs.existsSync(process.env[envKey])) return process.env[envKey];
+  const configured = process.env[envKey];
+  if (configured && fs.existsSync(configured)) return configured;
   for (const f of fallbacks) if (fs.existsSync(f)) return f;
   return name;
 }
 
+/**
+ * @param {string} fromFile
+ * @param {string} toFile
+ */
 function toPosixRel(fromFile, toFile) {
   const r = path.relative(path.dirname(fromFile), toFile).split(path.sep).join('/');
   return r.startsWith('.') ? r : `./${r}`;
 }
 
+/** @param {string} workDir */
 export function generateBundleInputs(workDir) {
   fs.mkdirSync(workDir, { recursive: true });
   const idxPath = path.join(ROOT, 'public/wasm/wasm-packs.json');
+  /** @type {import('../lib/bridge/wasm-module.ts').WasmPackIndexFile} */
   const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8'));
   const mjsNames = [...new Set((idx.packs || []).map((p) => p.mjs))];
   if (mjsNames.length === 0) throw new Error('public/wasm/wasm-packs.json 无分包，请先运行 build:wasm');
@@ -66,6 +78,7 @@ export function generateBundleInputs(workDir) {
   return { entryPath, glueRegistryPath };
 }
 
+/** @param {{workDir?: string, outFile?: string, release?: import('./package-types.ts').PackageId}} [opts] */
 export async function buildJsBundle(opts = {}) {
   const workDir = opts.workDir || path.join(ROOT, '.cache/sizhi-pack');
   fs.mkdirSync(workDir, { recursive: true });
@@ -73,6 +86,7 @@ export async function buildJsBundle(opts = {}) {
   const outFile = opts.outFile || path.join(workDir, 'bundle.cjs');
   const skillMd = fs.readFileSync(path.join(ROOT, 'skills/legal-verifier/SKILL.md'), 'utf8');
   const examplesDir = path.join(ROOT, 'skills/legal-verifier/examples');
+  /** @type {Record<string, string>} */
   const skillExamples = {};
   for (const name of ['selfcheck.example.json', 'selfcheck.reject.example.json', 'selfcheck.elimination.example.json']) {
     skillExamples[name] = fs.readFileSync(path.join(examplesDir, name), 'utf8');
@@ -109,6 +123,10 @@ export async function buildJsBundle(opts = {}) {
   return { bundleFile: outFile, sizeBytes: fs.statSync(outFile).size };
 }
 
+/**
+ * @param {string} bundleFile
+ * @param {string} outFile
+ */
 export function buildWithBun(bundleFile, outFile) {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   const bunBin = findTool('BUN_BIN', 'bun', [
@@ -142,6 +160,10 @@ function resolvePostjectRunner() {
   return { cmd: 'postject', prefix: [] };
 }
 
+/**
+ * @param {string} bundleFile
+ * @param {string} outFile
+ */
 export function buildWithNodeSea(bundleFile, outFile) {
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   const workDir = path.dirname(bundleFile);
@@ -188,6 +210,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const t0 = Date.now();
     const { bundleFile, sizeBytes } = await buildJsBundle();
     console.log(`[build:exe] esbuild JS bundle 完成：${(sizeBytes / 1024 / 1024).toFixed(2)} MB（${Date.now() - t0} ms）`);
+    /**
+     * @type {{bundleBytes:number, bun?:ReturnType<typeof buildWithBun>, sea?:ReturnType<typeof buildWithNodeSea>, bunError?:string, seaError?:string}}
+     */
     const summary = { bundleBytes: sizeBytes };
     if (target === 'bun' || target === 'all') {
       try {
@@ -195,7 +220,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         summary.bun = r;
         console.log(`[build:exe] Bun 单文件产出：${(r.sizeBytes / 1024 / 1024).toFixed(2)} MB -> ${r.file}`);
       } catch (e) {
-        summary.bunError = String(e.stdout || e.stderr || e.message || e);
+        summary.bunError = e instanceof Error ? e.message : String(e);
         console.error(`[build:exe] Bun --compile 失败：${summary.bunError.slice(0, 500)}`);
       }
     }
@@ -205,7 +230,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         summary.sea = r;
         console.log(`[build:exe] Node SEA 单文件产出：${(r.sizeBytes / 1024 / 1024).toFixed(2)} MB -> ${r.file}`);
       } catch (e) {
-        summary.seaError = String(e.stdout || e.stderr || e.message || e);
+        summary.seaError = e instanceof Error ? e.message : String(e);
         console.error(`[build:exe] Node SEA 失败：${summary.seaError.slice(0, 500)}`);
       }
     }

@@ -4,10 +4,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** @typedef {import('./law-types.ts').ModelIdentity} ModelIdentity */
+/** @typedef {import('./law-types.ts').ResolvedTitle} ResolvedTitle */
+/** @typedef {ReturnType<typeof buildLawTitleRegistries>} TitleRegistries */
+
+/** @param {unknown} text */
 export function hasHan(text) {
   return typeof text === 'string' && /[\u3400-\u9fff]/.test(text);
 }
 
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
 export function isValidChineseLawTitle(value) {
   return typeof value === 'string'
     && value.trim().length > 0
@@ -15,6 +24,10 @@ export function isValidChineseLawTitle(value) {
     && !value.includes('pending:');
 }
 
+/**
+ * @param {string} filePath
+ * @param {string} label
+ */
 function readJsonFileStrict(filePath, label) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`[law-title] 上游${label}文件不存在（fail-closed）：${filePath}。上游目录结构若已变更，请同步更新 scripts/law-source-titles.mjs 的登记表来源。`);
@@ -22,16 +35,18 @@ function readJsonFileStrict(filePath, label) {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (e) {
-    throw new Error(`[law-title] 解析上游${label} JSON 失败（fail-closed）：${filePath}：${e.message}`);
+    throw new Error(`[law-title] 解析上游${label} JSON 失败（fail-closed）：${filePath}：${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
+/** @param {import('./law-types.ts').RegistryInput} input */
 export function buildLawTitleRegistries(input) {
   const nationalTitleMap = input?.nationalTitleMap instanceof Map ? new Map(input.nationalTitleMap) : new Map(Object.entries(input?.nationalTitleMap || {}));
   const nationalDirSet = input?.nationalDirSet instanceof Set
     ? new Set(input.nationalDirSet)
     : (input?.nationalDirSet ? new Set(input.nationalDirSet) : new Set(nationalTitleMap.keys()));
 
+  /** @type {Map<string, string>} */
   const corpusIdToNationalLawId = new Map();
   for (const link of input?.identityLinks || []) {
     if (link && typeof link.corpus_id === 'string' && typeof link.national_law_id === 'string') {
@@ -39,6 +54,7 @@ export function buildLawTitleRegistries(input) {
     }
   }
 
+  /** @type {Map<string, string>} */
   const skeletonTitleByLawId = new Map();
   for (const s of input?.skeletonStatutes || []) {
     if (s && s.law_id !== undefined && s.title_zh) {
@@ -51,7 +67,9 @@ export function buildLawTitleRegistries(input) {
     }
   }
 
+  /** @type {Map<string, string>} */
   const citationTitleByKey = new Map();
+  /** @type {Map<string, Set<string>>} */
   const citationTitlesByLawId = new Map();
   for (const [rawKey, entry] of Object.entries(input?.citationCorpora || {})) {
     if (!entry || typeof entry !== 'object' || !entry.title_zh) continue;
@@ -63,31 +81,33 @@ export function buildLawTitleRegistries(input) {
     citationTitleByKey.set(key, title);
     if (entry.law_id !== undefined && entry.law_id !== null) {
       const lid = String(entry.law_id);
-      if (!citationTitlesByLawId.has(lid)) citationTitlesByLawId.set(lid, new Set());
-      citationTitlesByLawId.get(lid).add(title);
+      citationTitlesByLawId.set(lid, (citationTitlesByLawId.get(lid) ?? new Set()).add(title));
     }
   }
+  /** @type {Map<string, string>} */
   const citationTitleByUniqueLawId = new Map();
   for (const [lid, titles] of citationTitlesByLawId) {
     if (titles.size === 1) citationTitleByUniqueLawId.set(lid, [...titles][0]);
   }
 
+  /** @type {Map<string, Set<string>>} */
   const adminRegTitlesByLawId = new Map();
+  /** @param {unknown} obj */
   const collectAdminReg = (obj) => {
     if (!obj || typeof obj !== 'object') return;
     if (Array.isArray(obj)) {
       for (const item of obj) collectAdminReg(item);
       return;
     }
-    const om = obj.official_match;
-    if (om && typeof om === 'object' && om.law_id !== undefined && om.title) {
+    const om = 'official_match' in obj ? obj.official_match : undefined;
+    if (om && typeof om === 'object' && 'law_id' in om && 'title' in om && om.law_id !== undefined && om.title) {
       const lid = String(om.law_id);
-      if (!adminRegTitlesByLawId.has(lid)) adminRegTitlesByLawId.set(lid, new Set());
-      adminRegTitlesByLawId.get(lid).add(String(om.title));
+      adminRegTitlesByLawId.set(lid, (adminRegTitlesByLawId.get(lid) ?? new Set()).add(String(om.title)));
     }
     for (const v of Object.values(obj)) collectAdminReg(v);
   };
   collectAdminReg(input?.adminRegLock || {});
+  /** @type {Map<string, string>} */
   const adminRegTitleByLawId = new Map();
   for (const [lid, titles] of adminRegTitlesByLawId) {
     if (titles.size !== 1) {
@@ -96,6 +116,7 @@ export function buildLawTitleRegistries(input) {
     adminRegTitleByLawId.set(lid, [...titles][0]);
   }
 
+  /** @type {Map<string, string>} */
   const nationalTitleToUniqueDir = new Map();
   const dirCountByTitle = new Map();
   for (const title of nationalTitleMap.values()) {
@@ -117,6 +138,11 @@ export function buildLawTitleRegistries(input) {
   };
 }
 
+/**
+ * @param {string} subRoot
+ * @param {Map<string,string>} nationalTitleMap
+ * @param {Set<string>} nationalDirSet
+ */
 export function loadUpstreamLawRegistries(subRoot, nationalTitleMap, nationalDirSet) {
   const skeleton = readJsonFileStrict(path.join(subRoot, 'reports/national_300_skeleton_index.json'), '骨架登记表（reports/national_300_skeleton_index.json）');
   const citation = readJsonFileStrict(path.join(subRoot, 'reports/citation_index.json'), '引文索引（reports/citation_index.json）');
@@ -134,12 +160,22 @@ export function loadUpstreamLawRegistries(subRoot, nationalTitleMap, nationalDir
   });
 }
 
+/**
+ * @param {ModelIdentity} model
+ * @returns {ResolvedTitle["lawRegKind"]}
+ */
 export function normalizeLawRegKind(model) {
   if (model.lawRegKind === 'pending' || model.lawRegKind === 'registered') return model.lawRegKind;
   if (typeof model.lawId === 'string' && model.lawId.startsWith('pending:')) return 'pending';
   return 'registered';
 }
 
+/**
+ * @param {ModelIdentity} model
+ * @param {TitleRegistries} registries
+ * @param {Record<string, string>} [overrideTitles]
+ * @returns {ResolvedTitle | { error: string }}
+ */
 export function resolveLawTitleForModel(model, registries, overrideTitles = {}) {
   const lawId = typeof model?.lawId === 'string' ? model.lawId : '';
   const regKind = normalizeLawRegKind(model);
@@ -150,6 +186,7 @@ export function resolveLawTitleForModel(model, registries, overrideTitles = {}) 
 
   const override = overrideTitles[lawId];
   const isPending = regKind === 'pending';
+  /** @type {Array<[string, () => string | undefined]>} */
   const trySteps = isPending
     ? [
       ['pending-officialTitle', () => (typeof model.lawOfficialTitle === 'string' ? model.lawOfficialTitle.trim() : '')],
@@ -180,6 +217,11 @@ export function resolveLawTitleForModel(model, registries, overrideTitles = {}) 
   };
 }
 
+/**
+ * @param {Array<ModelIdentity & {id: string}>} models
+ * @param {TitleRegistries} registries
+ * @param {Record<string, string>} [overrideTitles]
+ */
 export function resolveLawTitlesOrThrow(models, registries, overrideTitles = {}) {
   if (!overrideTitles || typeof overrideTitles !== 'object' || Array.isArray(overrideTitles)) {
     throw new Error('[law-title] config/upstream.json lawTitles 必须为对象映射（fail-closed）');
@@ -190,23 +232,26 @@ export function resolveLawTitlesOrThrow(models, registries, overrideTitles = {})
     }
   }
 
+  /** @type {Map<string, ResolvedTitle>} */
   const resolvedById = new Map();
+  /** @type {Map<string, import('./law-types.ts').TitleFailure>} */
   const failuresByLawId = new Map();
   for (const m of models) {
     const r = resolveLawTitleForModel(m, registries, overrideTitles);
-    if (r.error) {
-      if (!failuresByLawId.has(m.lawId)) {
+    if ('error' in r) {
+      const failure = failuresByLawId.get(m.lawId);
+      if (failure) failure.count += 1;
+      else {
         failuresByLawId.set(m.lawId, {
           lawId: m.lawId,
           lawRegKind: normalizeLawRegKind(m),
-          count: 0,
+          count: 1,
           sampleModelId: m.id || '',
           sampleArticle: m.article || '',
           sampleQuote: String(m.quote || '').slice(0, 80),
           reason: r.error,
         });
       }
-      failuresByLawId.get(m.lawId).count += 1;
       continue;
     }
     resolvedById.set(m.id, r);
@@ -224,10 +269,17 @@ export function resolveLawTitlesOrThrow(models, registries, overrideTitles = {})
   return resolvedById;
 }
 
+/**
+ * @param {ModelIdentity} model
+ * @param {ResolvedTitle | undefined} resolvedInfo
+ * @param {TitleRegistries} registries
+ */
 export function quoteVerbatimCorpusCandidates(model, resolvedInfo, registries) {
   const lawId = typeof model?.lawId === 'string' ? model.lawId : '';
+  /** @type {string[]} */
   const out = [];
   const seen = new Set();
+  /** @param {string | undefined} key */
   const push = (key) => {
     if (key && !seen.has(key) && registries.nationalDirSet.has(key)) {
       seen.add(key);

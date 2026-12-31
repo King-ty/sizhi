@@ -7,15 +7,18 @@ import os from 'node:os';
 import path from 'node:path';
 
 // Keep __FILE__ and compiler debug locations independent of the builder's username and checkout.
+/** @param {...(string | undefined)} locations */
 export function portableSourceFlags(...locations) {
   const dirs = new Set();
-  for (const location of locations.filter(Boolean)) {
+  for (const location of locations) {
+    if (!location) continue;
     dirs.add(path.resolve(location));
     if (fs.existsSync(location)) dirs.add(fs.realpathSync(location));
   }
   return [...dirs].map(dir => `-ffile-prefix-map=${dir}=.`);
 }
 
+/** @returns {import('./bridge-types.ts').Toolchain} */
 export function resolveEmscriptenEnv(baseEnv = process.env) {
   const env = { ...baseEnv };
   const emRoot = env.EMSDK_ROOT || '';
@@ -42,9 +45,15 @@ export function resolveEmscriptenEnv(baseEnv = process.env) {
   env.EMCC = env.EMCC || 'emcc';
   env.EMXX = env.EMXX || 'em++';
   env.EMAR = env.EMAR || 'emar';
-  return env;
+  return { ...env, EMCC: env.EMCC, EMXX: env.EMXX, EMAR: env.EMAR };
 }
 
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {Pick<import('node:child_process').SpawnOptions, 'cwd' | 'env' | 'stdio'>} [opts]
+ * @returns {Promise<{code:number,stdout:string,stderr:string}>}
+ */
 export function run(cmd, args, opts = {}) {
   const res = spawn(cmd, args, { stdio: opts.stdio || 'pipe', cwd: opts.cwd, env: opts.env || process.env });
   return new Promise((resolve, reject) => {
@@ -57,16 +66,22 @@ export function run(cmd, args, opts = {}) {
       if (code === 0) resolve({ code, stdout, stderr });
       else {
         const err = new Error(`命令失败 (${code}): ${cmd} ${args.slice(0, 4).join(' ')}\n${stderr.slice(-3000)}`);
-        err.stderr = stderr;
-        err.stdout = stdout;
-        reject(err);
+        reject(Object.assign(err, { stderr, stdout }));
       }
     });
   });
 }
 
+/**
+ * @template T, U
+ * @param {readonly T[]} items
+ * @param {number} concurrency
+ * @param {(item: T, index: number) => Promise<U> | U} fn
+ * @returns {Promise<U[]>}
+ */
 export async function mapPool(items, concurrency, fn) {
-  const results = Array.from({ length: items.length });
+  /** @type {U[]} */
+  const results = [];
   let next = 0;
   const workers = Array.from({ length: Math.min(concurrency, Math.max(1, items.length)) }, async () => {
     while (true) {
@@ -81,16 +96,42 @@ export async function mapPool(items, concurrency, fn) {
 
 function githubAuthHeaders() {
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
+  /** @type {Record<string,string>} */
   const h = { 'User-Agent': 'sizhi-build-script' };
   if (token) h.Authorization = `Bearer ${token}`;
   return h;
 }
 
+/** @param {string} s */
 function encodeSegments(s) {
   return String(s).split('/').map(encodeURIComponent).join('/');
 }
 
-async function fetchWithRetry(url, headers, asBinary = false, attempts = 6) {
+/**
+ * @typedef {{tree: {type:string, path:string}[], truncated?:boolean}} RepoTree
+ */
+/**
+ * @overload
+ * @param {string} url
+ * @param {Record<string,string>} headers
+ * @param {true} asBinary
+ * @param {number} [attempts]
+ * @returns {Promise<Buffer>}
+ */
+/**
+ * @overload
+ * @param {string} url
+ * @param {Record<string,string>} headers
+ * @param {false} asBinary
+ * @returns {Promise<RepoTree>}
+ */
+/**
+ * @param {string} url
+ * @param {Record<string, string>} headers
+ * @param {boolean} asBinary
+ * @returns {Promise<Buffer | RepoTree>}
+ */
+async function fetchWithRetry(url, headers, asBinary, attempts = 6) {
   let lastErr = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
@@ -102,7 +143,7 @@ async function fetchWithRetry(url, headers, asBinary = false, attempts = 6) {
       lastErr = new Error(`HTTP ${res.status} ${res.statusText}`);
       if (res.status !== 429 && res.status < 500) break;
     } catch (e) {
-      lastErr = e;
+      lastErr = e instanceof Error ? e : new Error(String(e));
     }
     const backoff = Math.min(20_000, 800 * (2 ** (attempt - 1))) + Math.floor(Math.random() * 500);
     await new Promise((r) => setTimeout(r, backoff));
@@ -112,7 +153,14 @@ async function fetchWithRetry(url, headers, asBinary = false, attempts = 6) {
 
 // Fetch repository source files reliably in ONE tarball HTTP download (avoids 100+ parallel raw requests
 // hitting raw.githubusercontent.com connection limits); falls back to low-concurrency raw downloads.
+/**
+ * @param {string} repo
+ * @param {string} ref
+ * @param {string[] | ((path:string) => boolean)} pathsOrPredicate
+ * @param {string} destDir
+ */
 export async function fetchRepoFiles(repo, ref, pathsOrPredicate, destDir) {
+  /** @type {string[]} */
   let relPaths;
   if (Array.isArray(pathsOrPredicate)) {
     relPaths = pathsOrPredicate;

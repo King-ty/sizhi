@@ -6,6 +6,7 @@ import { readInventory } from '../lib/resources/manifest.ts';
 import fs from 'node:fs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** @satisfies {import('esbuild').BuildOptions} */
 const options = {
   absWorkingDir: root, bundle: true, write: false, platform: 'browser', target: 'es2022',
   legalComments: 'none', charset: 'utf8', minify: true, sourcemap: false,
@@ -19,14 +20,20 @@ export function confirmationScript() {
   return buildSync({ ...options, format: 'iife', entryPoints: ['web/snapshot-confirm.ts'] }).outputFiles[0].text;
 }
 
+/**
+ * @param {unknown} raw
+ * @returns {import("../lib/snapshot/format.ts").PortableBuild}
+ */
 export function portableBuild(raw) {
   const m = readInventory(raw);
   const program = buildSync({ ...options, format: 'esm', entryPoints: ['adapters/portable-check.ts'] }).outputFiles[0].text;
+  /** @type {import('../lib/snapshot/format.ts').Origin['files']} */
   const files = {};
   for (const file of Object.keys(m.files).sort()) {
     const row = m.files[file];
     if (['models', 'wasm', 'corpus'].includes(row.component)) files[file] = [row.bytes, m.hashes[file]];
   }
+  /** @type {import('../lib/snapshot/format.ts').Origin} */
   const origin = {
     format: 'sizhi-portable-origin', version: 1, upstreamCommit: m.upstreamCommit,
     applicationVersion: m.applicationVersion, program: sha256Hex(program), files,

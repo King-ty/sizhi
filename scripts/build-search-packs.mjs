@@ -17,18 +17,30 @@ import { formatArticleDisplay } from '../lib/graph/types.ts';
 import { parseArticleNumber, parseParagraph } from '../lib/verify/citation.ts';
 import { articleRecords } from '../lib/search/article-records.ts';
 
+/** @typedef {import('../lib/search/types.ts').ArticleTextRecord} ArticleRow */
+/** @typedef {import('../lib/search/types.ts').ModelTextRecord} ModelRow */
+/** @typedef {ArticleRow | ModelRow} IndexRow */
+/** @typedef {{publicDir:string, upstreamCommit:string, articleRows:ArticleRow[], modelRows:ModelRow[], wasmSourcePath?:string}} SearchPackInput */
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** @param {string | Uint8Array} buf */
 export function sha256HexOfBytes(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+/**
+ * @param {string} publicDir
+ * @param {import('../lib/verify/citation.ts').CorpusRegistry} corpusRegistry
+ * @returns {ArticleRow[]}
+ */
 export function collectCorpusArticleRows(publicDir, corpusRegistry) {
   const rows = [];
   const seen = new Set();
   for (const law of corpusRegistry.laws || []) {
     const packPath = path.join(publicDir, 'model-data', law.pack);
     if (!fs.existsSync(packPath)) throw new Error(`缺少语料分包（fail-closed）：${packPath}`);
+    /** @type {import('../lib/verify/citation.ts').CorpusPack} */
     const pack = JSON.parse(fs.readFileSync(packPath, 'utf8'));
     for (const f of pack.files || []) {
       if (seen.has(f.file)) continue;
@@ -40,25 +52,38 @@ export function collectCorpusArticleRows(publicDir, corpusRegistry) {
   return rows;
 }
 
+/**
+ * @param {Array<import('../lib/bridge/types.ts').ModelSpec & {lawOfficialTitle?:string}>} models
+ * @returns {ModelRow[]}
+ */
 export function buildModelTextRows(models) {
-  return models.map((m) => ({
-    modelId: m.id,
-    edition: m.edition, canonicalEdition: canonicalEdition(m),
-    lawTitle: m.lawTitle || m.lawOfficialTitle || '',
-    article: m.article !== undefined && m.article !== null ? String(m.article) : '',
-    paragraph: m.paragraph ?? '', supported: m.supported === true,
-    text: [m.lawTitle || m.lawOfficialTitle || '',
-      parseArticleNumber(m.article) ? formatArticleDisplay(parseArticleNumber(m.article).replace('之', '_')) : '',
-      parseParagraph(m.paragraph) ? `第${parseParagraph(m.paragraph).split('.')[0]}款` : '',
-      m.conclusion || '', m.scopeNote || '', m.externalFacts || ''].filter(Boolean).join('\n'),
-  }));
+  return models.map((m) => {
+    const article = parseArticleNumber(m.article);
+    const paragraph = parseParagraph(m.paragraph);
+    return {
+      modelId: m.id,
+      edition: m.edition, canonicalEdition: canonicalEdition(m),
+      lawTitle: m.lawTitle || m.lawOfficialTitle || '',
+      article: m.article !== undefined && m.article !== null ? String(m.article) : '',
+      paragraph: m.paragraph ?? '', supported: m.supported === true,
+      text: [m.lawTitle || m.lawOfficialTitle || '',
+        article ? formatArticleDisplay(article.replace('之', '_')) : '',
+        paragraph ? `第${paragraph.split('.')[0]}款` : '',
+        m.conclusion || '', m.scopeNote || '', m.externalFacts || ''].filter(Boolean).join('\n'),
+    };
+  });
 }
 
+/** @param {SearchPackInput} options */
 export function buildSearchTextPacks({ publicDir, upstreamCommit, articleRows, modelRows }) {
   const dir = path.join(publicDir, 'model-data', 'search-packs');
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
 
+  /**
+   * @param {'articles'|'models'} kind
+   * @param {ArticleRow[] | ModelRow[]} records
+   */
   const writePack = (kind, records) => {
     const obj = {
       format: 'sizhi-search-text-pack',
@@ -80,6 +105,13 @@ export function buildSearchTextPacks({ publicDir, upstreamCommit, articleRows, m
   return { articles, models };
 }
 
+/**
+ * @param {import('@sqlite.org/sqlite-wasm').Sqlite3Static} sqlite3
+ * @param {string} name
+ * @param {IndexRow[]} rows
+ * @param {string} kindTag
+ * @param {string} upstreamCommit
+ */
 async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) {
   const db = new sqlite3.oo1.DB(':memory:', 'c');
   try {
@@ -98,8 +130,8 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
         const title = String(r.lawTitle || '');
         stFts.bind([rowid, bigramTokens(normalizeSearchText(title)).join(' '), bigramTokens(normalizeSearchText(r.text)).join(' ')]).step();
         stFts.reset();
-        stMeta.bind([rowid, String(r.ref || r.modelId || ''), title, String(r.article ?? ''), String(r.edition ?? ''), String(r.canonicalEdition ?? r.edition ?? ''), String(r.text || ''), r.source ? JSON.stringify(r.source) : null,
-          String(r.paragraph ?? ''), r.supported ? 1 : 0, normalizeSearchText(title)]).step();
+        stMeta.bind([rowid, 'ref' in r ? r.ref : r.modelId, title, String(r.article ?? ''), String(r.edition ?? ''), ('canonicalEdition' in r ? r.canonicalEdition : undefined) ?? r.edition ?? '', String(r.text || ''), 'source' in r && r.source ? JSON.stringify(r.source) : null,
+          'paragraph' in r ? r.paragraph ?? '' : '', 'supported' in r && r.supported ? 1 : 0, normalizeSearchText(title)]).step();
         for (const number of articleKeys(r)) {
           stAddress.bind([number, title, rowid]).step();
           stAddress.reset();
@@ -119,21 +151,18 @@ async function buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit) 
       stInfo.finalize();
     }
 
-    const szPtr = sqlite3.capi.sqlite3_malloc(4);
-    const dataPtr = sqlite3.capi.sqlite3_serialize(db.pointer, 'main', szPtr, 0);
-    if (!dataPtr) throw new Error(`sqlite3_serialize 失败：${name}`);
-    const view = new DataView(sqlite3.wasm.heap8u().buffer);
-    const byteLen = view.getUint32(szPtr, true);
-    const out = Buffer.alloc(byteLen);
-    Buffer.from(sqlite3.wasm.heap8u().buffer, dataPtr, byteLen).copy(out);
-    sqlite3.capi.sqlite3_free(szPtr);
-    sqlite3.capi.sqlite3_free(dataPtr);
-    return out;
+    // This helper owns SQLite's 64-bit size out-parameter and releases
+    // serialization buffers on both the success and error paths.
+    if (!db.pointer) throw new Error(`SQLite 数据库未打开 ${name}`);
+    const bytes = sqlite3.capi.sqlite3_js_db_export(db.pointer, 'main');
+    if (!bytes.byteLength) throw new Error(`SQLite 导出失败 ${name}`);
+    return Buffer.from(bytes);
   } finally {
     db.close();
   }
 }
 
+/** @param {SearchPackInput} options */
 export async function buildSqliteFts5Packs({ publicDir, upstreamCommit, articleRows, modelRows, wasmSourcePath }) {
   const dir = path.join(publicDir, 'model-data', 'search-sqlite');
   fs.rmSync(dir, { recursive: true, force: true });
@@ -144,8 +173,16 @@ export async function buildSqliteFts5Packs({ publicDir, upstreamCommit, articleR
   const wasmBuf = fs.readFileSync(srcWasm);
 
   const wasmCopy = new Uint8Array(wasmBuf);
-  const sqlite3 = await sqlite3Init({
+  // The package's declaration lists init() only. The shipped Emscripten
+  // initializer also accepts an in-memory module, as in the runtime adapter.
+  /** @type {(options: import('./package-types.ts').SqliteInit) => ReturnType<typeof sqlite3Init>} */
+  const init = sqlite3Init;
+  const sqlite3 = await init({
     wasmBinary: wasmCopy,
+    /**
+     * @param {WebAssembly.Imports} imports
+     * @param {(instance:WebAssembly.Instance) => void} cb
+     */
     instantiateWasm(imports, cb) {
       const instance = new WebAssembly.Instance(new WebAssembly.Module(wasmCopy), imports);
       cb(instance);
@@ -154,8 +191,11 @@ export async function buildSqliteFts5Packs({ publicDir, upstreamCommit, articleR
     locateFile: () => 'sqlite3.wasm',
   });
 
-  const modelInputRows = modelRows.map((r) => ({ ...r, ref: r.modelId }));
-
+  /**
+   * @param {string} name
+   * @param {IndexRow[]} rows
+   * @param {string} kindTag
+   */
   const buildOne = async (name, rows, kindTag) => {
     const rawBuf = await buildOneFtsDbBytes(sqlite3, name, rows, kindTag, upstreamCommit);
     const gzBuf = zlib.gzipSync(rawBuf, { level: 9 });
@@ -171,7 +211,7 @@ export async function buildSqliteFts5Packs({ publicDir, upstreamCommit, articleR
   };
 
   const articles = await buildOne('articles-fts', articleRows, 'articles');
-  const models = await buildOne('models-fts', modelInputRows, 'models');
+  const models = await buildOne('models-fts', modelRows, 'models');
 
   fs.writeFileSync(path.join(dir, 'sqlite3.wasm'), wasmBuf);
   const sqliteWasm = {
@@ -192,6 +232,7 @@ export async function buildSqliteFts5Packs({ publicDir, upstreamCommit, articleR
   return { index: indexObj, dir };
 }
 
+/** @param {{publicDir:string,outTarPath:string}} options */
 export function createSqliteSearchOfflineTarball({ publicDir, outTarPath }) {
   const srcDir = path.join(publicDir, 'model-data', 'search-sqlite');
   const required = ['sqlite3.wasm', 'articles-fts.sqlite.gz', 'models-fts.sqlite.gz', 'pack-index.json'];

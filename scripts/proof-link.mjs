@@ -4,6 +4,7 @@ import { run } from './wasm-env.mjs';
 
 // Retain upstream replay, constructor and recursor checks. Remove the elaborator-only error formatter
 // and the compatibility shim so a worker does not need the entire Lean command interpreter.
+/** @param {string} prefix */
 function replaySource(prefix) {
   const source = fs.readFileSync(path.join(prefix, 'src/lean/Lean/Replay.lean'), 'utf8');
   const end = source.indexOf('end Kernel.Environment');
@@ -19,6 +20,10 @@ function replaySource(prefix) {
   return adapted + 'end Kernel.BrowserReplay\n\nend Lean\n\n' + fs.readFileSync('bridge/proof/Check.lean', 'utf8');
 }
 
+/**
+ * @param {import('./bridge-types.ts').KernelBuild} options
+ * @param {{cpp:string[],common:string[],libs:string[]}} libs
+ */
 export async function linkProof({ env, dir, prefix, out }, { cpp, common, libs }) {
   const opts = { cwd: dir, env };
   fs.writeFileSync(path.join(dir, 'KernelHarness.lean'), replaySource(prefix));

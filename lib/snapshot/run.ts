@@ -2,13 +2,13 @@ import type { SelfCheckReport } from '../selfcheck/types.ts';
 import { canonicalJson } from '../selfcheck/sha256.ts';
 import { budget } from '../proof/client.ts';
 import {
-  type Members, type Origin, type SnapshotManifest, type SnapshotHost, assetPath, encode, digest,
+  type Members, type Origin, type SnapshotManifest, type SnapshotHost, type ReplayHost, assetPath, encode, digest,
   maxExpandedBytes, maxFiles, maxJsonBytes, readSnapshot, summary, verifyAsset, verifyOrigin,
 } from './format.ts';
 
 interface Limits { signal?: AbortSignal; timeoutMs?: number }
 
-async function calculate(host: SnapshotHost, input: unknown, runtime: { origin: Origin; program: Uint8Array },
+async function calculate(host: ReplayHost, input: unknown, runtime: { origin: Origin; program: Uint8Array },
   archived: Members | undefined, limits: Limits) {
   const { origin, program } = runtime;
   verifyOrigin(origin, program, host);
@@ -88,7 +88,11 @@ export async function capture(host: SnapshotHost, input: unknown, options: Limit
 
 export interface ReplayOptions extends Limits { input?: unknown; current?: boolean }
 
-export async function replay(host: SnapshotHost, files: Members, options: ReplayOptions = {}) {
+function hasCurrent(host: ReplayHost): host is SnapshotHost {
+  return 'origin' in host.build && 'program' in host.build;
+}
+
+export async function replay(host: ReplayHost, files: Members, options: ReplayOptions = {}) {
   const snapshot = readSnapshot(files, host);
   const { manifest, origin, program, assets } = snapshot;
   const input = options.input === undefined ? snapshot.input : options.input;
@@ -101,6 +105,7 @@ export async function replay(host: SnapshotHost, files: Members, options: Replay
   const base = { matching: true, scope: manifest.scope, assets: assets.size, applicationVersion: origin.applicationVersion,
     upstreamCommit: origin.upstreamCommit, report, ...actual };
   if (!options.current) return base;
+  if (!hasCurrent(host)) throw new Error('当前宿主只支持用快照原环境复算。');
   const fresh = await calculate(host, input, { origin: host.build.origin, program: encode(host.build.program) }, undefined, options);
   const checked = summary(fresh.report);
   const changed = (Object.keys(actual) as (keyof typeof actual)[]).filter(k => checked[k] !== actual[k]);

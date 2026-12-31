@@ -8,8 +8,16 @@ import { LAW_BASIS_PACK_FORMAT, LAW_BASIS_PACK_VERSION } from '../lib/search/typ
 
 const QUERY_CANDIDATES = ['不予行政处罚', '从轻', '减轻', '处罚', '许可', '期限', '赔偿', '责任', '义务', '权利', '不得', '应当', '规定'];
 
+/**
+ * @param {string} a
+ * @param {string} b
+ */
 const compareCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+/**
+ * @param {string} filePath
+ * @param {string} label
+ */
 function readJsonStrict(filePath, label) {
   if (!fs.existsSync(filePath)) {
     throw new Error(`[law-basis] 上游${label}不存在（fail-closed）：${path.relative(process.cwd(), filePath)}`);
@@ -17,13 +25,16 @@ function readJsonStrict(filePath, label) {
   try {
     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
   } catch (e) {
-    throw new Error(`[law-basis] 解析上游${label} JSON 失败（fail-closed）：${e.message}`);
+    throw new Error(`[law-basis] 解析上游${label} JSON 失败（fail-closed）：${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
+/** @typedef {import('./law-types.ts').Instrument} Instrument */
+/** @param {Instrument} inst */
 function aliasesForInstrument(inst) {
   const raw = [inst.title, inst.short_title, inst.official_match?.title, inst.official_match?.short_title]
-    .filter((x) => typeof x === 'string' && x.trim());
+    .filter((x) => typeof x === 'string').filter((x) => x.trim());
+  /** @type {Set<string>} */
   const out = new Set();
   for (const a of raw) {
     const t = a.trim();
@@ -34,14 +45,22 @@ function aliasesForInstrument(inst) {
   return [...out];
 }
 
+/**
+ * @param {{publicDir:string, subRoot:string, upstreamCommit:string, models:import('../lib/bridge/types.ts').ModelSpec[], articleRows:Array<{lawTitle:string,text:string}>}} options
+ */
 export function buildLawBasisPack({ publicDir, subRoot, upstreamCommit, models, articleRows }) {
+  /** @type {{instruments:Instrument[]}} */
   const lock = readJsonStrict(path.join(subRoot, 'corpus/catalog/admin_regulations_lock.json'), '行政法规锁定表 admin_regulations_lock.json');
+  /** @type {{corpora:import('./law-types.ts').CorpusSource[]}} */
   const manifest = readJsonStrict(path.join(subRoot, 'corpus/manifest.json'), '语料总清单 manifest.json');
   if (!Array.isArray(lock?.instruments)) throw new Error('[law-basis] admin_regulations_lock.json 缺少 instruments 数组（fail-closed）');
   if (!Array.isArray(manifest?.corpora)) throw new Error('[law-basis] manifest.json 缺少 corpora 数组（fail-closed）');
 
+  /** @type {Map<string, Instrument>} */
   const instByPath = new Map();
+  /** @type {Map<string, Instrument>} */
   const byOfficialLid = new Map();
+  /** @type {Map<string, Set<string>>} */
   const aliasToPaths = new Map();
   for (const inst of lock.instruments) {
     if (!inst || typeof inst.path !== 'string' || !inst.path) continue;
@@ -50,40 +69,45 @@ export function buildLawBasisPack({ publicDir, subRoot, upstreamCommit, models, 
       byOfficialLid.set(String(inst.official_match.law_id), inst);
     }
     for (const alias of aliasesForInstrument(inst)) {
-      if (!aliasToPaths.has(alias)) aliasToPaths.set(alias, new Set());
-      aliasToPaths.get(alias).add(inst.path);
+      aliasToPaths.set(alias, (aliasToPaths.get(alias) ?? new Set()).add(inst.path));
     }
   }
+  /** @type {Map<string, string>} */
   const uniqueAliasToPath = new Map();
   for (const [alias, paths] of aliasToPaths) {
     if (paths.size === 1) uniqueAliasToPath.set(alias, [...paths][0]);
   }
 
+  /** @type {Map<string, Set<string>>} */
   const manNormCandidates = new Map();
   for (const e of manifest.corpora) {
     if (!e || typeof e.title_zh !== 'string' || typeof e.norm_level !== 'string' || !e.norm_level) continue;
-    if (!manNormCandidates.has(e.title_zh)) manNormCandidates.set(e.title_zh, new Set());
-    manNormCandidates.get(e.title_zh).add(e.norm_level);
+    manNormCandidates.set(e.title_zh, (manNormCandidates.get(e.title_zh) ?? new Set()).add(e.norm_level));
   }
+  /** @type {Map<string, string>} */
   const manNorm = new Map();
   for (const [t, s] of manNormCandidates) if (s.size === 1) manNorm.set(t, [...s][0]);
 
+  /** @type {Map<string, {modelCount:number,lawIds:Set<string>}>} */
   const byLawTitle = new Map();
   for (const m of models || []) {
     const lt = typeof m?.lawTitle === 'string' ? m.lawTitle.trim() : '';
     if (!lt) continue;
-    if (!byLawTitle.has(lt)) byLawTitle.set(lt, { modelCount: 0, lawIds: new Set() });
-    const info = byLawTitle.get(lt);
+    const info = byLawTitle.get(lt) ?? { modelCount: 0, lawIds: new Set() };
+    byLawTitle.set(lt, info);
     info.modelCount += 1;
     if (m.lawId !== undefined && m.lawId !== null) info.lawIds.add(String(m.lawId));
   }
 
+  /** @type {Map<string, string>} */
   const ltToInstPath = new Map();
   let conflictSkippedLawTitles = 0;
   for (const [lt, info] of byLawTitle) {
+    /** @type {Set<string>} */
     const idPaths = new Set();
     for (const lid of info.lawIds) {
-      if (byOfficialLid.has(lid)) idPaths.add(byOfficialLid.get(lid).path);
+      const official = byOfficialLid.get(lid);
+      if (official) idPaths.add(official.path);
       if (lid.startsWith('pending:') && instByPath.has(lid.slice('pending:'.length))) idPaths.add(lid.slice('pending:'.length));
     }
     const aliasPath = uniqueAliasToPath.get(lt);
@@ -100,11 +124,13 @@ export function buildLawBasisPack({ publicDir, subRoot, upstreamCommit, models, 
     if (chosen) ltToInstPath.set(lt, chosen);
   }
 
+  /** @type {Map<string, string[]>} */
   const articleRowsByTitle = new Map();
   for (const r of articleRows || []) {
     if (!r || typeof r.lawTitle !== 'string' || typeof r.text !== 'string') continue;
-    if (!articleRowsByTitle.has(r.lawTitle)) articleRowsByTitle.set(r.lawTitle, []);
-    articleRowsByTitle.get(r.lawTitle).push(normalizeSearchText(r.text));
+    const rows = articleRowsByTitle.get(r.lawTitle) ?? [];
+    rows.push(normalizeSearchText(r.text));
+    articleRowsByTitle.set(r.lawTitle, rows);
   }
   const normCandidates = QUERY_CANDIDATES.map((q) => ({ raw: q, norm: normalizeSearchText(q) }));
 
@@ -133,6 +159,7 @@ export function buildLawBasisPack({ publicDir, subRoot, upstreamCommit, models, 
       if (!targetTitle || seenTarget.has(targetTitle)) continue;
       seenTarget.add(targetTitle);
       const clause = b && typeof b.clause === 'string' ? b.clause : '';
+      /** @type {import('../lib/search/types.ts').LawBasisBasisItem} */
       const item = { targetTitle, clause };
       const rows = articleRowsByTitle.get(targetTitle);
       if (rows && rows.length > 0) {
@@ -169,6 +196,7 @@ export function buildLawBasisPack({ publicDir, subRoot, upstreamCommit, models, 
     nonNationalLawNormLevelLawTitles,
   };
 
+  /** @type {import('../lib/search/types.ts').LawBasisPack} */
   const pack = {
     format: LAW_BASIS_PACK_FORMAT,
     version: LAW_BASIS_PACK_VERSION,

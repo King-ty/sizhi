@@ -16,6 +16,10 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-check-install-'));
 const stage = path.join(ROOT, 'public');
 const profile = profileName(process.argv.includes('--full') ? 'full' : 'developer');
 
+/**
+ * @param {string} dir
+ * @param {import('../lib/resources/manifest.ts').Profile} kind
+ */
 function offlineCheck(dir, kind) {
   return execFileSync(process.execPath, ['--experimental-strip-types', '--import', './deny.mjs',
     path.join(ROOT, 'scripts/prepare-vendor.mjs'), '--dir', dir, '--profile', kind],
@@ -39,15 +43,15 @@ try {
     const file = path.join(destDir, relative);
     fs.renameSync(file, file + '.hidden');
     try {
-      assert.throws(() => requireFiles(destDir, required), e => e.message.includes(relative));
+      assert.throws(() => requireFiles(destDir, required), e => e instanceof Error && e.message.includes(relative));
     } finally { fs.renameSync(file + '.hidden', file); }
   }
   console.log(`[resources] ${profile} 全部 ${required.length} 个必需文件逐一移除，全部被拒绝。`);
-  for (const [component, file] of [['sqlite', 'model-data/search-sqlite/sqlite3.wasm'], ['z3', 'wasm-z3/z3_bridge.wasm']]) {
+  for (const [component, file] of /** @type {const} */ ([['sqlite', 'model-data/search-sqlite/sqlite3.wasm'], ['z3', 'wasm-z3/z3_bridge.wasm']])) {
     const full = path.join(destDir, file);
     fs.renameSync(full, full + '.hidden');
     try {
-      for (const blocked of [component, profile]) assert.throws(() => checkResources(destDir, blocked), e => e.message.includes(file));
+      for (const blocked of [component, profile]) assert.throws(() => checkResources(destDir, blocked), e => e instanceof Error && e.message.includes(file));
       offlineCheck(destDir, 'standard');
       offlineCheck(path.join(tmp, 'empty'), 'small');
     } finally { fs.renameSync(full + '.hidden', full); }
@@ -59,6 +63,7 @@ try {
   assert(!fs.existsSync(path.join(standard, 'model-data/search-sqlite')));
   offlineCheck(standard, 'standard');
   const part = required.find(f => f.startsWith('model-data/spec-packs/'));
+  assert.ok(part);
   fs.appendFileSync(path.join(destDir, part), 'x');
   assert.throws(() => installModelDataFromStage({ ...options, stageDir: destDir, destDir: standard, profile: 'standard' }), /摘要/);
   assert.equal(checkResources(standard, 'standard').identity, clean.identity);
@@ -80,7 +85,7 @@ try {
       offlineCheck(legacy, 'standard');
       console.log('[resources] 当前锁定包可用于标准版。');
     } catch (error) {
-      if (!/缺少必需资源|清单缺少必需项/.test(error.message)) throw error;
+      if (!(error instanceof Error) || !/缺少必需资源|清单缺少必需项/.test(error.message)) throw error;
       assert.equal(localInventory(legacy).identity, old.identity);
       console.log(`[resources] 锁定包不可用于标准版，已阻止切换。${error.message}`);
     }

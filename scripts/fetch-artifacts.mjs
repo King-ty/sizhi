@@ -19,10 +19,12 @@ export { installModelDataFromStage };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** @param {string} p */
 export function sha256File(p) {
   return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
+/** @param {string[]} entries */
 export function validateArchiveEntriesList(entries, allowedTopDirs = ['model-data', 'qa-data', 'wasm', 'wasm-z3', 'proof']) {
   if (!Array.isArray(entries) || entries.length === 0) throw new Error('产物压缩包为空');
   for (const entry of entries) {
@@ -37,6 +39,10 @@ export function validateArchiveEntriesList(entries, allowedTopDirs = ['model-dat
   }
 }
 
+/**
+ * @param {string} tarPath
+ * @param {string[]} allowedTopDirs
+ */
 function checkArchiveEntries(tarPath, allowedTopDirs) {
   const out = execFileSync('tar', ['-tzf', tarPath], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   const entries = out.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -48,6 +54,9 @@ function checkArchiveEntries(tarPath, allowedTopDirs) {
   }
 }
 
+/**
+ * @param {{destDir?:string, qaDir?:string, force?:boolean, includeQa?:boolean, profile?:string, archive?:string, sha256?:string, identity?:string}} [opts]
+ */
 export async function fetchArtifacts(opts = {}) {
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/artifacts.json'), 'utf8'));
   const upstreamCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config/upstream.json'), 'utf8'));
@@ -128,6 +137,7 @@ export async function fetchArtifacts(opts = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
+  /** @param {string} flag */
   const value = (flag) => {
     const i = args.indexOf(flag);
     if (i < 0) return undefined;

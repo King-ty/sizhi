@@ -15,6 +15,7 @@ const ENV = {
   PYTHONDONTWRITEBYTECODE: '1',
 };
 
+/** @param {string[]} argv */
 export function parseSyncToArg(argv) {
   const i = argv.indexOf('--to');
   if (i < 0 || !argv[i + 1]) throw new Error('用法：npm run upstream:sync -- --to <40位上游commit>');
@@ -23,10 +24,15 @@ export function parseSyncToArg(argv) {
   return sha.toLowerCase();
 }
 
+/**
+ * @param {string} subRoot
+ * @param {string[]} args
+ */
 function git(subRoot, args) {
   return execFileSync('git', ['-C', subRoot, ...args], { cwd: ROOT, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
+/** @param {string} targetSha */
 export function syncUpstream(targetSha) {
   const cfgPath = path.join(ROOT, 'config/upstream.json');
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));

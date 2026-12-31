@@ -6,22 +6,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getNodeBridge, getNodeLogicEval, loadCorpusBundle, loadNodeCorpusResolver } from '../cli/node-runtime.mjs';
+import { isTri } from '../lib/ir/eval.ts';
 import { runSelfCheck } from '../lib/selfcheck/engine.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** @param {string} article */
 function baseArticleNum(article) {
   return String(article || '').split(/[_.]/)[0];
 }
 
+/**
+ * @param {string} subRoot
+ * @param {string} lawId
+ */
 function readCorpusMeta(subRoot, lawId) {
   const p = path.join(subRoot, 'corpus/national', lawId, 'source.json');
   if (!fs.existsSync(p)) return { title: lawId };
+  /** @type {{title_zh?:string} | Array<{title_zh?:string}>} */
   const j = JSON.parse(fs.readFileSync(p, 'utf8'));
   const m = Array.isArray(j) ? j[0] : j;
   return { title: (m && m.title_zh) || lawId };
 }
 
+/**
+ * @param {string} subRoot
+ * @param {string} lawId
+ * @param {string} article
+ */
 function readArticleText(subRoot, lawId, article) {
   const dir = path.join(subRoot, 'corpus/national', lawId, 'articles');
   const base = baseArticleNum(article);
@@ -32,6 +44,10 @@ function readArticleText(subRoot, lawId, article) {
   return hit ? fs.readFileSync(path.join(dir, hit), 'utf8') : null;
 }
 
+/**
+ * @param {string} fullText
+ * @param {string} [preferredPrefix]
+ */
 function firstSentenceVerbatim(fullText, preferredPrefix) {
   if (preferredPrefix && fullText.includes(preferredPrefix)) return preferredPrefix;
   const bodyLines = fullText.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
@@ -41,8 +57,11 @@ function firstSentenceVerbatim(fullText, preferredPrefix) {
   return s;
 }
 
+/** @param {{id:string,args:import('../lib/bridge/types.ts').JsonValue[]}} claim */
 function buildSyntheticEvidence(claim) {
+  /** @type {string[]} */
   const sentences = [];
+  /** @type {import('../lib/selfcheck/types.ts').ClaimEvidenceInput[]} */
   const evidence = [];
   claim.args.forEach((val, argIndex) => {
     let s = '';
@@ -69,9 +88,16 @@ function buildSyntheticEvidence(claim) {
   };
 }
 
-async function makeBundleFromModel(bridge, m, args, overrides = {}) {
+/**
+ * @param {import('../lib/bridge/types.ts').ModelBridge} bridge
+ * @param {import('../lib/bridge/types.ts').ModelSpec} m
+ * @param {import('../lib/bridge/types.ts').JsonValue[]} args
+ * @returns {Promise<import('../lib/selfcheck/types.ts').SelfCheckRequest>}
+ */
+async function makeBundleFromModel(bridge, m, args) {
   const rr = await bridge.run(m.id, args);
   if (rr.status !== 'ok') throw new Error(`模型 ${m.id} 试算失败：${rr.message}`);
+  if (!isTri(rr.result)) throw new Error(`模型 ${m.id} 未返回三值`);
   const { evidence, material } = buildSyntheticEvidence({ ...m, args });
   const subRoot = path.join(ROOT, 'third_party/lean-cn-law');
   const lawMeta = readCorpusMeta(subRoot, m.lawId);
@@ -79,16 +105,16 @@ async function makeBundleFromModel(bridge, m, args, overrides = {}) {
   if (!artText) throw new Error(`找不到 ${m.id} 对应条文语料`);
   const snippet = firstSentenceVerbatim(artText);
   return {
-    conclusion: overrides.conclusion || 'established',
+    conclusion: rr.result,
     claims: [{
       id: 'c1',
       modelId: m.id,
       args,
       expectedResult: rr.result,
       evidence,
-      ...overrides.claimExtra,
+      expectedConclusion: rr.result,
     }],
-    logic: overrides.logic || { op: 'var', id: 'c1' },
+    logic: { op: 'var', id: 'c1' },
     quotes: [{ lawTitle: lawMeta.title, article: baseArticleNum(m.article), text: snippet }],
     caseMaterials: [material],
   };
@@ -103,6 +129,7 @@ async function main() {
   const corpusResolver = loadNodeCorpusResolver(ROOT);
   const deps = { bridge, logicEval, corpus, corpusResolver, upstreamCommit: corpus.upstreamCommit };
 
+  /** @type {import('./bridge-types.ts').QaManifest} */
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'qa-data/manifest.json'), 'utf8'));
   const supported = manifest.models.filter((m) => m.supported === true);
   console.log(`[gen-stories] 当前 WASM 可算模型 ${supported.length} 个`);
@@ -114,6 +141,7 @@ async function main() {
   if (r42.status !== 'ok') throw new Error('art42 试算失败');
   const spec42 = await bridge.getModelSpec(m42.id);
   const subRootArt = readArticleText(subRoot, m42.lawId, m42.article);
+  if (!subRootArt) throw new Error('找不到演示所需的第 42 条原文');
   const q42Good = firstSentenceVerbatim(subRootArt, '除可以当场作出行政许可决定的外，行政机关应当自受理行政许可申请之日起二十日内作出行政许可决定。');
 
   const materialsA = [{
@@ -163,7 +191,7 @@ async function main() {
     ],
     finalAnswer: `在适用《中华人民共和国行政许可法》第 42 条第 1 款一般期限规则（排除当场作出决定、法律法规另有规定及统一/联合/集中办理特别期限等情形）的前提下：本案核定计期已达 35 个工作日且未经本机关负责人批准延长十日，已超过 20 个工作日一般期限，「超期违反」模型判断成立（实算为 ${String(r42.result)}）。`,
     keyPremiseNote: criticalLinesA.length > 0
-      ? `以下关键前提一旦不实结论即改变，依据的卷宗原话为：${criticalLinesA.join('；')}。另需注意本模型不替代节假日日历核算与「法律、法规另有规定」等外部例外事实判断（口径说明：${spec42.scopeNote.slice(0, 120)}…）。`
+      ? `以下关键前提一旦不实结论即改变，依据的卷宗原话为：${criticalLinesA.join('；')}。另需注意本模型不替代节假日日历核算与「法律、法规另有规定」等外部例外事实判断（口径说明：${(spec42.scopeNote ?? '').slice(0, 120)}…）。`
       : '本次消元未发现改变结论的额外关键前提，但仍需注意模型 scopeNote 的适用边界。',
     storyBundle1: badBundle,
     storyBundle4: goodBundle,
@@ -207,18 +235,14 @@ async function main() {
       variants.push(args);
     }
     for (const args of variants) {
-      const cand = await makeBundleFromModel(bridge, m, args, { conclusion: 'established' });
-      // Compute actual tri first; set conclusion to actual model output so logic matches C.
-      const rr = await bridge.run(m.id, args);
-      if (rr.status !== 'ok' || typeof rr.result !== 'string') continue;
-      cand.conclusion = rr.result;
-      cand.claims[0].expectedConclusion = rr.result;
-      cand.claims[0].expectedResult = rr.result;
+      const cand = await makeBundleFromModel(bridge, m, args);
       const rep = await runSelfCheck(cand, deps);
       if (rep.overall === 'pass' && rep.keyFacts.irrelevant.length >= 1 && rep.keyFacts.critical.length >= 1) {
         // Demonstrate only one jointly tested omission, then verify the edited request independently.
+        /** @param {import('../lib/selfcheck/types.ts').KeyFactItem[]} irrelevantItems */
         const tryMakeB4 = async (irrelevantItems) => {
           const b = structuredClone(cand);
+          /** @type {Set<number>} */
           const touchedClaims = new Set();
           for (const it of irrelevantItems) {
             b.claims[0].args[it.argIndex] = it.unknownValue;
@@ -226,31 +250,28 @@ async function main() {
           }
           b.claims[0].evidence = (b.claims[0].evidence || []).filter((e) => !touchedClaims.has(e.argIndex));
           const rr2 = await bridge.run(m.id, b.claims[0].args);
-          if (rr2.status !== 'ok') return null;
+          if (rr2.status !== 'ok' || !isTri(rr2.result)) return null;
           b.claims[0].expectedResult = rr2.result;
-          b.claims[0].expectedConclusion = typeof rr2.result === 'string' ? rr2.result : b.claims[0].expectedConclusion;
-          if (typeof b.claims[0].expectedConclusion !== 'string') delete b.claims[0].expectedConclusion;
+          b.claims[0].expectedConclusion = rr2.result;
           if (b.conclusion === 'undetermined') return null;
           const rep4 = await runSelfCheck(b, deps);
           return rep4.overall === 'pass' ? b : null;
         };
         const choice = rep.keyFacts.joint?.alternatives[0];
         if (!choice) continue;
-        const b4 = await tryMakeB4(rep.keyFacts.irrelevant.filter(f => choice.omit.includes(f.factId)));
-        const modeLabel = '已联合核验的组合';
+        const b4 = await tryMakeB4(rep.keyFacts.irrelevant.filter(f => f.factId !== undefined && choice.omit.includes(f.factId)));
         if (b4) {
           foundB = m;
           foundBundle1 = cand;
           foundReport1 = rep;
           foundBundle4 = b4;
-          foundB._modeLabel = modeLabel;
           break;
         }
       }
     }
   }
 
-  if (!foundB) throw new Error('未能在候选池中找到同时具有「单项缺失不影响结论」与「关键前提」且改未知后仍通过的模型组合');
+  if (!foundB || !foundReport1 || !foundBundle1 || !foundBundle4) throw new Error('未能在候选池中找到同时具有「单项缺失不影响结论」与「关键前提」且改未知后仍通过的模型组合');
 
   const criticalLinesB = foundReport1.keyFacts.critical.map((f) => `${f.paramName}（参数#${f.argIndex + 1}）当前值 ${JSON.stringify(f.value)}，卷宗原话「${f.excerpt}」`);
   const storyB = {
@@ -286,7 +307,7 @@ async function main() {
   fs.writeFileSync(path.join(exDir, 'selfcheck.elimination.example.json'), JSON.stringify(storyB.storyBundle1, null, 2) + '\n', 'utf8');
   fs.rmSync(path.join(exDir, 'claim.example.json'), { force: true });
 
-  console.log(`[gen-stories] 已生成并实跑验证两个故事与示例文件。故事 B 模型：${foundB.id}，单项缺失不影响结论 ${checkB1.keyFacts.irrelevant.length} 项，关键前提 ${checkB1.keyFacts.critical.length} 项；第 4 步改未知方案：${foundB._modeLabel}。`);
+  console.log(`[gen-stories] 已生成并实跑验证两个故事与示例文件。故事 B 模型：${foundB.id}，单项缺失不影响结论 ${checkB1.keyFacts.irrelevant.length} 项，关键前提 ${checkB1.keyFacts.critical.length} 项；第 4 步改未知方案：已联合核验的组合。`);
 }
 
 main().catch((e) => {

@@ -7,18 +7,25 @@ import {
   buildInventory, checkResources, copyResources, localInventory, saveInventory,
 } from '../adapters/node-resource-inventory.ts';
 import {
-  extensions, inventoryPath, inventoryIdentity, profileName, selectInventory, componentDetails,
+  inventoryPath, inventoryIdentity, profileName, selectInventory, componentDetails,
 } from '../lib/resources/manifest.ts';
 
 export const qaFiles = ['manifest.json', 'catalog.json', 'verification-vectors.json'];
 
+/** @param {string} name */
 function plain(name) {
   if (!fs.lstatSync(name, { throwIfNoEntry: false })?.isFile()) throw new Error(`缺少普通文件 ${path.basename(name)}`);
   return name;
 }
 
+/** @param {string} file */
 function json(file) { return JSON.parse(fs.readFileSync(plain(file), 'utf8')); }
 
+/**
+ * @param {string} src
+ * @param {string} to
+ * @param {string} upstreamCommit
+ */
 function prepareQa(src, to, upstreamCommit) {
   fs.mkdirSync(to, { recursive: true });
   for (const file of [...qaFiles, ...fs.readdirSync(src).filter(n => /^precompute-[\w.-]+\.json$/.test(n))]) {
@@ -33,17 +40,24 @@ function prepareQa(src, to, upstreamCommit) {
 }
 
 /** Convert legacy fat input only inside the disposable stage. */
+/**
+ * @param {string} stage
+ * @param {string} qa
+ * @param {string} commit
+ */
 function convertLegacy(stage, qa, commit) {
   const model = path.join(stage, 'model-data');
   const manifest = path.join(qa, 'manifest.json');
   if (json(manifest).upstreamCommit !== commit) throw new Error('旧包上游提交不同（fail-closed）');
   const catalog = path.join(qa, 'catalog.json');
+  /** @type {import('./bridge-types.ts').Catalog} */
   const raw = json(fs.existsSync(catalog) ? catalog : manifest);
   if (raw.upstreamCommit && raw.upstreamCommit !== commit) throw new Error('旧包目录上游提交不同（fail-closed）');
   exportRuntimeModelData(model, commit, stripFactHintDeep(raw.models || []));
 }
 
 // Roll back all completed renames if a destination is busy (notably on Windows).
+/** @param {Array<[string, string]>} pairs */
 export function switchStages(pairs, rename = fs.renameSync) {
   const backups = [];
   try {
@@ -68,6 +82,10 @@ export function switchStages(pairs, rename = fs.renameSync) {
   for (const step of backups) if (step.backup) fs.rmSync(step.backup, { recursive: true });
 }
 
+/**
+ * @param {import('./bridge-types.ts').StageOptions} options
+ * @returns {import('../lib/resources/manifest.ts').Inventory}
+ */
 export function installModelDataFromStage({
   stageDir, destDir, qaDir, includeQa = false, upstreamCommit, applicationVersion = currentRelease.applicationVersion,
   profile, trustedLegacy = false, identity,
@@ -111,8 +129,9 @@ export function installModelDataFromStage({
   try {
     copyResources(stageDir, incoming, inventory);
     checkResources(incoming, selection, { ...expected, identity: inventory.identity });
+    /** @type {Array<[string,string]>} */
     const pairs = [];
-    if (extensions.includes(selection)) {
+    if (selection === 'proof' || selection === 'z3' || selection === 'sqlite') {
       const target = { sqlite: 'model-data/search-sqlite', z3: 'wasm-z3', proof: 'proof' }[selection];
       if (fs.existsSync(path.join(destDir, inventoryPath))) {
         const old = localInventory(destDir, { upstreamCommit, applicationVersion });
@@ -134,6 +153,7 @@ export function installModelDataFromStage({
       }
     }
     if (includeQa) {
+      if (!qaDir?.trim()) throw new Error('导入开发者验收数据需要明确的独立目标目录。');
       prepareQa(qa, path.join(incoming, 'qa-data'), upstreamCommit);
       pairs.push([path.join(incoming, 'qa-data'), qaDir]);
     }

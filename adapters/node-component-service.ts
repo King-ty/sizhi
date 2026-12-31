@@ -32,7 +32,7 @@ export function describeComponent(source: CatalogSource, id: Extension, opts: Co
     targetIdentity: info.targetIdentity, installedAt: info.installedAt,
     defaultEngine: readPreferences().searchEngine ?? 'scan',
     state: info.broken ? 'incompatible' : info.installed ? 'installed' : bundled ? 'bundled' : 'missing',
-  };
+  } as const;
 }
 
 /** File and origin selection belong only to the local caller. No URL or filesystem path comes from HTTP. */

@@ -86,6 +86,19 @@ test('sizhi serve：仅绑回环、token 鉴权（401）、HTTP run/selfcheck �
     const passBody = JSON.parse(fs.readFileSync(path.join(ROOT, passFile), 'utf8'));
     const rejBody = JSON.parse(fs.readFileSync(path.join(ROOT, rejFile), 'utf8'));
 
+    const verifyQuote = async (article, paragraph) => {
+      const response = await fetch(base + '/api/quotes/verify', {
+        method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify([{ ...passBody.quotes[0], article, paragraph }]),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const numeric = await verifyQuote(42, 1);
+    assert.equal(numeric.passCount, 1);
+    assert.deepEqual(numeric, await verifyQuote('42', '1'));
+    assert.equal((await verifyQuote(42, 2)).failCount, 1);
+
     const apiPass = await (await fetch(base + '/api/selfcheck', {
       method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(passBody),
     })).json();

@@ -99,7 +99,7 @@ export function checkRequest(request: ProofRequest) {
 }
 
 /** Only the host selects the relation, quantifiers, arguments and target. The draft supplies one operand. */
-export async function compileGoals(request: ProofRequest, bridge: ModelBridge, index: ProofIndex, signal?: AbortSignal) {
+export async function compileGoals(request: ProofRequest, bridge: Pick<ModelBridge, 'getModelSpec' | 'getUpstreamCommit'>, index: ProofIndex, signal?: AbortSignal) {
   checkRequest(request);
   const { rule, targets, mode } = request;
   if (rule.vars.length > 64) throw new Error('当前证明最多支持 64 个变量。');

@@ -16,6 +16,7 @@ import { generateRootWrapperSource } from './build-model-data.mjs';
 import { indexCText, collectClosureFromIndex, emitCombinedSpecsC, isPureFunctionBody } from './c-func-extract.mjs';
 import { leanEnv, leanPrefix, leanCompileFile, parseLeanRuntimeImports, computeModuleClosure } from './bridge-compile.mjs';
 
+/** @typedef {import('./bridge-types.ts').CompiledModel} CompiledModel */
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = resolveEmscriptenEnv(process.env);
 const portable = portableSourceFlags(ROOT, env.EMSDK_ROOT, process.env.LEAN_SRC_ROOT);
@@ -35,10 +36,12 @@ const C_DIR = path.join(ROOT, '.cache', 'bridge', 'gen-c');
 const BRIDGE_SRC_DIR = path.join(ROOT, '.cache', 'bridge', 'gen-src');
 for (const d of [CACHE, OBJ_RT, OBJ_INIT, INC_ROOT, LIB_DIR, OBJ_CACHE, PACK_SRC_DIR]) fs.mkdirSync(d, { recursive: true });
 
+/** @param {string|Uint8Array} s */
 function sha256Hex(s) {
   return crypto.createHash('sha256').update(s).digest('hex');
 }
 
+/** @param {string} prefix */
 async function prepareIncludes(prefix) {
   const dstLean = path.join(INC_ROOT, 'lean');
   if (fs.existsSync(path.join(dstLean, 'lean.h'))) return;
@@ -48,6 +51,11 @@ async function prepareIncludes(prefix) {
   fs.writeFileSync(path.join(INC_ROOT, 'githash.h'), '#define LEAN_GITHASH "sizhi-wasm"\n');
 }
 
+/**
+ * @param {string} prefix
+ * @param {import('./bridge-types.ts').Toolchain} env
+ * @param {string} leanSrcRoot
+ */
 async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
   const rtLib = path.join(LIB_DIR, 'libleanrt_wasm.a');
   const initLib = path.join(LIB_DIR, 'libinit_wasm_leanems.a');
@@ -100,6 +108,7 @@ async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
   const stack = ['Init'];
   while (stack.length) {
     const mod = stack.pop();
+    if (mod === undefined) continue;
     const leanFile = path.join(leanSrcRoot, `${mod.replace(/\./g, '/')}.lean`);
     if (!fs.existsSync(leanFile)) continue;
     for (const dep of parseLeanRuntimeImports(fs.readFileSync(leanFile, 'utf8'))) {
@@ -114,13 +123,13 @@ async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
   const initObjDir = path.join(CACHE, 'init-obj-leanems');
   fs.mkdirSync(initCDir, { recursive: true });
   fs.mkdirSync(initObjDir, { recursive: true });
-  await mapPool(modList, conc, (mod) => {
+  await mapPool(modList, conc, async (mod) => {
     const flat = mod.replace(/\./g, '_');
     const cOut = path.join(initCDir, `${flat}.c`);
     if (fs.existsSync(cOut) && fs.statSync(cOut).size > 0) return Promise.resolve();
     const leanFile = path.join(leanSrcRoot, `${mod.replace(/\./g, '/')}.lean`);
     const localEnv = { ...env, LEAN_PATH: path.join(prefix, 'lib', 'lean') };
-    return run('lean', ['-c', cOut, `--root=${leanSrcRoot}`, leanFile], { env: localEnv });
+    await run('lean', ['-c', cOut, `--root=${leanSrcRoot}`, leanFile], { env: localEnv });
   });
   await mapPool(modList, conc, (mod) => {
     const flat = mod.replace(/\./g, '_');
@@ -139,6 +148,7 @@ async function ensureRuntimeAndInitLibs(prefix, env, leanSrcRoot) {
   return { rtLib, initLib };
 }
 
+/** @param {string} cFile */
 function compileCtoObjCached(cFile) {
   const flagsKey = 'wasm-emcc-O2-leanems-ffunction-sections-v4-portable';
   const h = sha256Hex(`${cFile}\n${fs.readFileSync(cFile, 'utf8')}\n${flagsKey}`).slice(0, 24);
@@ -155,6 +165,10 @@ function compileCtoObjCached(cFile) {
   });
 }
 
+/**
+ * @param {string} initSymName
+ * @param {Iterable<string>} extraStubs
+ */
 function makeShimAndStubSource(initSymName, extraStubs) {
   const baseStubs = [
     'initialize_Lean_AddDecl',
@@ -215,6 +229,11 @@ function makeShimAndStubSource(initSymName, extraStubs) {
   return lines.join('\n') + '\n';
 }
 
+/**
+ * @param {string} initSymName
+ * @param {Iterable<string>} extraStubs
+ * @param {string|number} tag
+ */
 function compileShimAndStubs(initSymName, extraStubs, tag) {
   const src = makeShimAndStubSource(initSymName, extraStubs);
   const cppFile = path.join(PACK_SRC_DIR, `shim_stubs_${tag}.cpp`);
@@ -238,6 +257,7 @@ async function main() {
 
   const supportedPath = path.join(ROOT, '.cache/bridge/supported-models.json');
   if (!fs.existsSync(supportedPath)) throw new Error('找不到 .cache/bridge/supported-models.json，请先运行 npm run build:models');
+  /** @type {CompiledModel[]} */
   const supported = JSON.parse(fs.readFileSync(supportedPath, 'utf8'));
   if (!Array.isArray(supported) || supported.length === 0) throw new Error('supported-models.json 为空');
   console.log(`[build:wasm] 待编译可算模型 ${supported.length} 个，开始按法律/领域分组…`);
@@ -252,16 +272,22 @@ async function main() {
   });
 
   // Group by lawId (sorted) in contiguous chunks of target size so each pack covers whole laws where possible.
+  /** @type {Map<string, CompiledModel[]>} */
   const byLaw = new Map();
   for (const m of supported) {
     const k = m.batchTag || 'unknown';
-    if (!byLaw.has(k)) byLaw.set(k, []);
-    byLaw.get(k).push(m);
+    const group = byLaw.get(k) ?? [];
+    group.push(m);
+    byLaw.set(k, group);
   }
   const sortedLaws = [...byLaw.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 
   const lawDivisor = new Map();
 
+  /**
+   * @param {number} targetModels
+   * @returns {CompiledModel[][]}
+   */
   function buildGroups(targetModels) {
     const slices = [];
     for (const [lawKey, ms] of sortedLaws) {
@@ -290,6 +316,7 @@ async function main() {
 
   // Precompute import lists of each Batch_<tag> wrapper for exact module initializer closure.
   const batchImportsCache = new Map();
+  /** @param {string} tag */
   function importsOfBatch(tag) {
     if (!batchImportsCache.has(tag)) {
       const f = path.join(BRIDGE_SRC_DIR, `Batch_${tag}.lean`);
@@ -300,11 +327,13 @@ async function main() {
 
   const TC_C_DIR = path.join(CACHE, 'tc-c');
   fs.mkdirSync(TC_C_DIR, { recursive: true });
+  /** @param {string} m */
   const keepTcMod = (m) => ((m === 'Std' || m.startsWith('Std.')) || m === 'Lean.Data' || m.startsWith('Lean.Data.') || m === 'Lean.PersistentHashMap') && !m.startsWith('Std.Tactic');
   const tcClosureSet = new Set();
   const tcStack = ['Std', 'Lean.Data'];
   while (tcStack.length > 0) {
     const m = tcStack.pop();
+    if (m === undefined) continue;
     if (tcClosureSet.has(m) || !keepTcMod(m)) continue;
     tcClosureSet.add(m);
     const lp = path.join(leanSrcRoot, `${m.replace(/\./g, '/')}.lean`);
@@ -314,6 +343,7 @@ async function main() {
     }
   }
   const candTcMods = [...tcClosureSet].sort();
+  /** @param {string} m */
   const tcCPath = (m) => path.join(TC_C_DIR, `${m.replace(/\./g, '/')}.c`);
   console.log(`[build:wasm] 预生成工具链运行时（Std 非 Tactic + Lean.Data）.c 闭包：${candTcMods.length} 个模块…`);
   await mapPool(candTcMods, 8, async (mod) => {
@@ -335,7 +365,7 @@ async function main() {
     const cFile = tcCPath(mod);
     if (!fs.existsSync(cFile)) return null;
     return compileCtoObjCached(cFile);
-  })).filter(Boolean);
+  })).filter(file => file !== null);
   const tcGlobalDefMap = new Map();
   for (let i = 0; i < candTcObjs.length; i += 100) {
     const batch = candTcObjs.slice(i, i + 100);
@@ -355,6 +385,7 @@ async function main() {
   console.log(`[build:wasm] 工具链运行时全局定义符号索引完成：${tcGlobalDefMap.size} 个符号来自 ${candTcObjs.length} 个 .o`);
 
   // Index functions/prototypes from all runtime .c files already generated in TC_C_DIR (used ONLY for l_/lp_ function body extraction).
+  /** @type {import('./bridge-types.ts').FunctionIndex & {includes:Set<string>}} */
   const globalFuncIdx = {
     includes: new Set(['#include <lean/lean.h>']),
     functions: new Map(),
@@ -363,6 +394,7 @@ async function main() {
     dataPrototypes: new Map(),
   };
   const indexedCPaths = new Set();
+  /** @param {string} cFile */
   function indexCFileIntoGlobal(cFile) {
     if (indexedCPaths.has(cFile) || !fs.existsSync(cFile)) return;
     indexedCPaths.add(cFile);
@@ -373,7 +405,12 @@ async function main() {
     for (const [k, v] of ix.fnPrototypes) if (!globalFuncIdx.fnPrototypes.has(k)) globalFuncIdx.fnPrototypes.set(k, v);
     for (const [k, v] of ix.dataPrototypes) if (!globalFuncIdx.dataPrototypes.has(k)) globalFuncIdx.dataPrototypes.set(k, v);
   }
+  /**
+   * @param {string} dir
+   * @returns {string[]}
+   */
   const walkCFiles = (dir) => {
+    /** @type {string[]} */
     const out = [];
     if (!fs.existsSync(dir)) return out;
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -388,7 +425,12 @@ async function main() {
   }
   console.log(`[build:wasm] 函数级抽取索引就绪：${globalFuncIdx.functions.size} 个已生成函数定义可用于按需抽取纯函数段`);
 
+  /**
+   * @param {string} dir
+   * @returns {string[]}
+   */
   function walkAllLeanFiles(dir) {
+    /** @type {string[]} */
     const out = [];
     if (!fs.existsSync(dir)) return out;
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -398,7 +440,9 @@ async function main() {
     }
     return out;
   }
+  /** @param {string} m */
   const mangleModName = (m) => m.replace(/_/g, '__').replace(/\./g, '_');
+  /** @type {{mod:string, mangled:string, lp:string}[]} */
   const allTcModuleEntries = [];
   for (const dir of ['Lean', 'Std']) {
     for (const lp of walkAllLeanFiles(path.join(leanSrcRoot, dir))) {
@@ -408,6 +452,7 @@ async function main() {
   }
   allTcModuleEntries.sort((a, b) => b.mangled.length - a.mangled.length);
 
+  /** @param {string} mod */
   async function compileAndIndexModuleC(mod) {
     const lp = path.join(leanSrcRoot, `${mod.replace(/\./g, '/')}.lean`);
     if (!fs.existsSync(lp)) return false;
@@ -423,11 +468,13 @@ async function main() {
     return true;
   }
 
+  /** @param {string} sym */
   function isExtractablePure(sym) {
     const f = globalFuncIdx.functions.get(sym);
     return Boolean(f && isPureFunctionBody(f.full, globalFuncIdx));
   }
 
+  /** @param {string} sym */
   async function ensureFunctionIndexed(sym) {
     if (sym.endsWith('___boxed')) {
       await ensureFunctionIndexed(sym.slice(0, -'___boxed'.length));
@@ -454,6 +501,7 @@ async function main() {
       return b.mangled.length - a.mangled.length;
     });
 
+    /** @param {string[]} mods */
     const tryList = async (mods, batchSize = 8, maxCount = 160) => {
       const list = mods.slice(0, maxCount);
       for (let i = 0; i < list.length; i += batchSize) {
@@ -608,7 +656,8 @@ async function main() {
           linked = true;
           break;
         } catch (e) {
-          const msg = String(e.stderr || e.stdout || e.message || e);
+          const msg = e instanceof Error
+            ? String(('stderr' in e && e.stderr) || ('stdout' in e && e.stdout) || e.message) : String(e);
           const undefMatches = [...msg.matchAll(/undefined symbol:\s+(\S+)/g)].map((m) => m[1]);
           if (undefMatches.length === 0) throw e;
 
@@ -703,10 +752,11 @@ async function main() {
     // Remove stale numbered pack files from older runs with more packs.
     for (const fn of fs.readdirSync(outDir)) {
       if (/^bridge_models_p\d+\.(mjs|wasm)$/.test(fn)) {
-        const n = Number(fn.match(/^bridge_models_p(\d+)\./)[1]);
+        const n = Number(fn.match(/^bridge_models_p(\d+)\./)?.[1]);
         if (n >= packResults.length) fs.rmSync(path.join(outDir, fn), { force: true });
       }
     }
+    /** @type {Record<string, number>} */
     const modelToPack = {};
     for (const pr of packResults) for (const id of pr.modelIds) modelToPack[id] = pr.packIndex;
     const publicPacks = packResults.map((pr) => ({ mjs: pr.mjs, wasm: pr.wasm, modelCount: pr.modelCount, bytes: pr.bytes, sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(outDir, pr.wasm))).digest('hex') }));
@@ -721,9 +771,10 @@ async function main() {
     // Fail-closed post-link real execution smoke on every pack (prevents silently stubbed initializers).
     const { pathToFileURL } = await import('node:url');
     const vecPath = path.join(ROOT, 'qa-data/verification-vectors.json');
+    /** @type {import('./bridge-types.ts').TestVector[]} */
     const vecs = JSON.parse(fs.readFileSync(vecPath, 'utf8'));
     for (const pr of packResults) {
-      const mod = await import(pathToFileURL(path.join(outDir, pr.mjs)).href).then((m) => m.default({ locateFile: (f) => path.join(outDir, f) }));
+      const mod = await import(pathToFileURL(path.join(outDir, pr.mjs)).href).then((m) => m.default({ locateFile: /** @param {string} f */ (f) => path.join(outDir, f) }));
       if (mod._bridge_init_c() !== 1) throw new Error(`分包 ${pr.mjs} bridge_init_c 失败（冒烟自检）`);
       const packVecs = vecs.filter((v) => modelToPack[v.modelId] === pr.packIndex).slice(0, 5);
       if (packVecs.length === 0) throw new Error(`分包 ${pr.mjs} 找不到测试向量（冒烟自检）`);

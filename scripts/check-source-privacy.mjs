@@ -30,6 +30,10 @@ const TEXT_EXT = new Set([
 ]);
 const MAX_BYTES = 2 * 1024 * 1024;
 
+/**
+ * @param {string} text
+ * @param {string} label
+ */
 export function scanText(text, label, relPath = label) {
   const findings = [];
   const lines = String(text).split(/\r?\n/);
@@ -51,12 +55,17 @@ export function scanText(text, label, relPath = label) {
   return findings;
 }
 
+/** @param {Buffer} buf */
 function isProbablyText(buf) {
   if (buf.length > MAX_BYTES) return false;
   if (buf.includes(0)) return false;
   return true;
 }
 
+/**
+ * @param {string} rel
+ * @param {string} root
+ */
 function isUpstreamSubmodulePath(rel, root) {
   if (rel.startsWith('upstream/')) return true; // legacy path in pre-rename commits
   try {
@@ -134,6 +143,7 @@ export function scanHistory(root = REPO_ROOT) {
   return findings;
 }
 
+/** @param {ReturnType<typeof scanText>} findings */
 export function formatFindings(findings) {
   return findings.map((f) => `[${f.rule}] ${f.file}:${f.line} ${f.snippet}`).join('\n');
 }

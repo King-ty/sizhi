@@ -4,10 +4,12 @@ import path from 'node:path';
 import { defaultConcurrency, mapPool, portableSourceFlags, run } from './wasm-env.mjs';
 
 // The kernel is C++. Parsing, replay, expression construction and checking use the matching Lean sources.
+/** @param {import('./bridge-types.ts').KernelBuild} options */
 export async function compileProofLibraries({ env, dir, prefix, kernel }) {
   const cache = path.resolve('.cache/wasm-build');
   const root = path.resolve(process.env.SIZHI_LEAN_KERNEL_SOURCE || path.join(dir, 'lean4'));
   if (!fs.existsSync(root)) {
+    /** @param {string[]} args */
     const git = args => execFileSync('git', ['-C', root, ...args], { stdio: 'inherit' });
     fs.mkdirSync(root, { recursive: true });
     git(['init', '-q']);
@@ -17,6 +19,7 @@ export async function compileProofLibraries({ env, dir, prefix, kernel }) {
     git(['fetch', '--depth=1', '--filter=blob:none', 'origin', kernel]);
     git(['checkout', '--detach', 'FETCH_HEAD']);
   }
+  /** @param {string[]} args */
   const gitRead = args => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
   if (gitRead(['rev-parse', 'HEAD']) !== kernel || gitRead(['status', '--porcelain', '--', 'src'])) {
     throw new Error('需要与当前 Lean 一致且未修改的内核源码。');

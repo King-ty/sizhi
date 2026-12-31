@@ -8,6 +8,10 @@ import { profileName, filesFor } from '../lib/resources/manifest.ts';
 import { currentRelease } from './runtime-hashes.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/**
+ * @param {string} name
+ * @param {string} fallback
+ */
 const flag = (name, fallback) => {
   const i = process.argv.indexOf(name);
   if (i < 0) return fallback;
@@ -28,6 +32,6 @@ try {
   }
   console.log(`[vendor] ${profile} 资源就绪，核验 ${m ? filesFor(m, profile).length : 0} 个文件。${m?.identity ?? ''}`);
 } catch (e) {
-  console.error(`[vendor] ${e.message}。未进行下载。可显式获取匹配的发行包，或从锁定上游构建所需组件。`);
+  console.error(`[vendor] ${e instanceof Error ? e.message : String(e)}。未进行下载。可显式获取匹配的发行包，或从锁定上游构建所需组件。`);
   process.exitCode = 1;
 }

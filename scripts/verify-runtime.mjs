@@ -6,9 +6,13 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
-import { binaryName, runtimeRoot, readJson } from '../cli/runtime-binding.mjs';
+import { binaryName, runtimeRoot, readJson, record } from '../cli/runtime-binding.mjs';
 import { inventoryPath } from '../lib/resources/manifest.ts';
 
+/**
+ * @param {import('node:child_process').ChildProcessWithoutNullStreams} child
+ * @returns {Promise<string>}
+ */
 function ready(child) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('serve 未启动')), 20000);
@@ -20,22 +24,27 @@ function ready(child) {
   });
 }
 
+/** @param {import('./package-types.ts').PackageSummary} summary */
 export async function verifyInstall(summary) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-install-'));
   const prefix = path.join(home, 'isolated install');
   const dest = path.join(prefix, 'bin', binaryName);
   const small = path.resolve(summary.smallStageDir);
   const offline = path.resolve(summary.offlineStageDir);
+  /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, HOME: home, USERPROFILE: home, SIZHI_CACHE_DIR: path.join(home, 'cache'),
     SIZHI_CONFIG_DIR: path.join(home, 'config'), TMPDIR: home, TEMP: home, TMP: home,
     SIZHI_OFFLINE: '1', SIZHI_BASE_URL: 'http://127.0.0.1:1/' };
   delete env.SIZHI_RESOURCES_DIR;
+  /** @satisfies {import('node:child_process').ExecFileSyncOptionsWithStringEncoding} */
   const options = { env, cwd: home, stdio: 'pipe', encoding: 'utf8', timeout: 120000 };
+  /** @param {string} dir */
   const install = dir => process.platform === 'win32'
     ? execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dir, 'install.ps1'),
       '-Prefix', prefix, '-Offline', '-NoPath'], options)
     : execFileSync('bash', [path.join(dir, 'install.sh'), '--prefix', prefix, '--offline'], options);
   const info = () => JSON.parse(execFileSync(dest, ['--version', '--json'], options));
+  /** @type {import('node:child_process').ChildProcessWithoutNullStreams | undefined} */
   let server;
   async function stop() {
     if (!server || server.exitCode !== null || server.signalCode) return;
@@ -74,7 +83,9 @@ export async function verifyInstall(summary) {
     assert.notEqual(info().releaseId, initial.releaseId);
     install(small);
     assert.ok(!fs.existsSync(original));
-    assert.equal(readJson(path.join(small, 'package-info.json')).releaseId, info().releaseId);
+    const meta = readJson(path.join(small, 'package-info.json'));
+    assert.ok(record(meta));
+    assert.equal(meta.releaseId, info().releaseId);
     return { installed: true, activeServicePinned: true, retriedBusy: busy, cleanup: true };
   } finally {
     await stop();

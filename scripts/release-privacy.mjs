@@ -13,6 +13,7 @@ const sensitive = [
 ];
 
 /** Never echo the matching bytes or absolute location into build or PR logs. */
+/** @param {string} text */
 function pathOccurrences(text) {
   const found = new Map();
   for (const re of macros) {
@@ -24,6 +25,10 @@ function pathOccurrences(text) {
   return found;
 }
 
+/**
+ * @param {Buffer} data
+ * @param {string} label
+ */
 export function assertPortableBytes(data, label, executable = false) {
   const home = os.homedir();
   if (home.length > 3 && (data.includes(home + path.sep) || data.includes(home.replaceAll('\\', '/') + '/'))) {
@@ -42,7 +47,9 @@ export function assertPortableBytes(data, label, executable = false) {
   if (sensitive.some(re => re.test(raw))) throw new Error(`交付物疑似含敏感凭据（${label}）`);
 }
 
+/** @param {string} root */
 export function inspectDelivery(root) {
+  /** @param {string} dir */
   function visit(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);

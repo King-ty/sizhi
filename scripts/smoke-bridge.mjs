@@ -12,11 +12,13 @@ import { normWs } from './build-model-data.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** @param {Buffer} buf */
 function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
 export function verifyBridgeData(root = ROOT) {
+  /** @type {{ submodulePath:string, commit:string, sourceAnchors?:{file:string,sha256:string}[] }} */
   const cfg = JSON.parse(fs.readFileSync(path.join(root, 'config/upstream.json'), 'utf8'));
   const subRoot = path.resolve(root, cfg.submodulePath);
   const actualCommit = execFileSync('git', ['-C', subRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -24,6 +26,7 @@ export function verifyBridgeData(root = ROOT) {
 
   const dataDir = path.join(root, 'public/model-data');
   const qaDir = path.join(root, 'qa-data');
+  /** @type {import('./bridge-types.ts').QaManifest} */
   const manifest = JSON.parse(fs.readFileSync(path.join(qaDir, 'manifest.json'), 'utf8'));
   if (manifest.format !== 'rule-sandbox-manifest') throw new Error('manifest 格式不正确');
   if (!Array.isArray(manifest.models) || manifest.models.length === 0) throw new Error('manifest 模型目录为空');
@@ -59,6 +62,7 @@ export function verifyBridgeData(root = ROOT) {
   const nativeBin = path.join(root, '.cache/bridge/bin/bridge_native');
   if (!fs.existsSync(nativeBin)) throw new Error('原生桥接可执行文件不存在（.cache/bridge/bin/bridge_native），请先运行 npm run build:models');
 
+  /** @type {import('./bridge-types.ts').ModelJob[]} */
   const sampleJobs = [];
   const expected = new Map();
   const supportedSet = new Set(supported.map((m) => m.id));
