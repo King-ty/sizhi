@@ -7,6 +7,7 @@ import { buildInfo, currentRelease } from './build-info.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startStdioMcp } from './mcp-server.mjs';
+import { runCollideCli } from './collide.mjs';
 import { runVerifyCli } from './verify.mjs';
 import { runInstallCli } from './install.mjs';
 import { runServeCli } from './serve.mjs';
@@ -77,6 +78,10 @@ async function dispatch(argv) {
     const engine = engineArgIdx >= 0 ? (sub[engineArgIdx + 1] || 'wasm') : (process.env.SIZHI_MODEL_ENGINE || 'wasm');
     await startStdioMcp({ engine, bridgeOpts });
     return undefined; // keep process alive on stdio
+  }
+  if (cmd === 'collide') {
+    const { bridgeOpts, rest } = extractBridgeOpts(sub);
+    return runCollideCli(rest, bridgeOpts);
   }
   if (cmd === 'runtime') return runRuntimeCli(sub);
   if (cmd === 'resources') return runResourcesCli(sub);

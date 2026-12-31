@@ -84,7 +84,7 @@ function title(m: ModelSummary) {
 
 interface OptionsProps {
   picker: Picker;
-  kind: 'workbench' | 'builder';
+  kind: 'workbench' | 'builder' | 'target';
   selected: string;
   onSelect: (id: string) => void;
 }
@@ -95,8 +95,8 @@ export function ModelSelect({ picker, kind, selected, onSelect }: OptionsProps) 
   const pinned = selected && !picker.page?.models.some(m => m.id === selected);
   return <div className="model-select">
     <ModelSearch picker={picker} name={kind + '-model-search'} />
-    <select data-testid={kind === 'builder' ? 'builder-model-picker' : 'workbench-model-select'}
-      aria-label={kind === 'builder' ? '选择待添加模型' : '选择对撞模型'} value={selected}
+    <select data-testid={kind === 'builder' ? 'builder-model-picker' : kind + '-model-select'}
+      aria-label={kind !== 'workbench' ? '选择待添加模型' : '选择对撞模型'} value={selected}
       onChange={e => onSelect(e.target.value)}>
       {!selected && <option value="" disabled>选择模型</option>}
       {pinned && <option value={selected}>当前选择 · {selected}</option>}

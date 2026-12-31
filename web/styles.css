@@ -526,3 +526,23 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
   .condition-group { padding-inline: 4px; }
   .condition-group .condition-group .condition-group { padding-inline: 0; }
 }
+
+.multi-targets, .multi-report, .multi-node-result { min-width: 0; overflow-wrap: anywhere; }
+.multi-targets :is(label, input, select, button, details) { max-width: 100%; min-width: 0; }
+.multi-targets details, .multi-report details { margin-block: 10px; }
+.multi-targets .toolbar { margin-block: 12px; }
+.multi-formula {
+  background: var(--subtle); padding: 10px; border-radius: 6px; font-size: 13px; overflow: auto;
+  max-width: 100%; max-height: 200px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.multi-scene, .multi-root, .multi-node-result {
+  padding: 12px; border: 1px solid var(--line); border-radius: 8px; margin: 10px 0;
+}
+.multi-root { background: var(--info-bg); }
+.multi-scene { background: var(--subtle); }
+.multi-scene > p { margin: 4px auto; }
+.multi-scene > div { font-size: 14px; }
+@media print {
+  .multi-formula { max-height: none; overflow: visible; }
+  .multi-scene { break-inside: avoid; }
+}

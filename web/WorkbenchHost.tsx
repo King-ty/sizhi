@@ -3,8 +3,7 @@ import { useRunGuard } from './useRunGuard.ts';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ModelBridge } from '../lib/bridge/types.ts';
 
-import type { CollisionReport } from '../lib/collide/report.ts';
-import { renderMarkdownReport } from '../lib/collide/report.ts';
+import type { WorkbenchReport } from './components/ReportPage.tsx';
 import type { Z3WorkerClient } from '../lib/z3/client.ts';
 import type { WorkspaceSnapshot } from './state.ts';
 import { makeBackup } from './state.ts';
@@ -17,7 +16,7 @@ import { WorkbenchPage } from './components/WorkbenchPage.tsx';
 import { ReportPage } from './components/ReportPage.tsx';
 import type { TaskProps } from './TaskView.tsx';
 
-export default function WorkbenchHost({ active: visible, requested }: TaskProps) {
+export default function WorkbenchHost({ active: visible, requested, builder }: TaskProps) {
   const wasmBridge = getWebWasmBridge();
   const [workspace] = useState(() => new DraftWorkspace());
   const workspaceView = useSyncExternalStore(workspace.subscribe, workspace.snapshot);
@@ -31,12 +30,12 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
     window.addEventListener('focus', refresh);
     return () => { window.removeEventListener('focus', refresh); workspace.close(); };
   }, [workspace]);
-  const [lastReport, setLastReport] = useState<CollisionReport | null>(null);
+  const [lastReport, setLastReport] = useState<WorkbenchReport | null>(null);
   const [lastMarkdown, setLastMarkdown] = useState('');
   const [switchError, setSwitchError] = useState('');
   const [switchingTo, setSwitchingTo] = useState('');
   const beginSelection = useRunGuard();
-  const onReport = useCallback((report: CollisionReport | null, markdown: string) => {
+  const onReport = useCallback((report: WorkbenchReport | null, markdown: string) => {
     setLastReport(report);
     setLastMarkdown(markdown);
   }, []);
@@ -119,12 +118,21 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
               onNew={() => void initStarterFor(selectedModelId, 'new')} />
             <WorkbenchPage
               draftId={active.id}
+              builder={builder}
+              logicEval={wasmBridge.logicEval()}
+              targets={active.snapshot.targets}
+              setTargets={targets => workspace.change(active.id, { targets })}
+              migrateTargets={targets => {
+                resetSelection();
+                const rule = { ...active.snapshot.rule, title: `${active.snapshot.rule.title} · 多模型迁移副本` };
+                workspace.create(makeBackup({ ...active.snapshot, rule, targets }), 'migration');
+              }}
               target={active.snapshot.target}
               onMigrate={(target, mapping) => {
                 resetSelection();
                 const original = active.snapshot.rule;
                 const rule = { ...original, title: `${original.title} · 迁移副本` };
-                workspace.create(makeBackup({ selectedModelId: target.modelId, target, engine: 'wasm', rule, mapping }), 'migration');
+                workspace.create(makeBackup({ selectedModelId: target.modelId, target, targets: active.snapshot.targets, engine: 'wasm', rule, mapping }), 'migration');
               }}
               bridge={activeBridge}
               engine="wasm"
@@ -147,7 +155,7 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
             <div style={{ marginTop: 16 }}>
               <ReportPage
                 report={lastReport}
-                markdown={lastReport ? (lastMarkdown || renderMarkdownReport(lastReport)) : ''}
+                markdown={lastMarkdown}
               />
             </div>
           </>
