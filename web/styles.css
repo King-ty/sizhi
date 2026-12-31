@@ -322,3 +322,17 @@ input[type="text"], input[type="number"], select, textarea { min-width: 0; }
 .target-candidate code { max-width: 100%; }
 
 .brand-home { border: 0; background: transparent; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
+
+.model-select, .model-pager { display: flex; min-width: 0; max-width: 100%; flex-wrap: wrap; gap: 8px; align-items: center; }
+.model-select { flex: 1 1 100%; }
+.model-select select, .model-filter { min-width: 0; width: 100%; max-width: 100%; flex: 1 1 17rem; }
+.model-select select { flex-grow: 2; }
+.model-pager { flex-basis: 100%; margin-block: 4px; }
+.model-pager button { min-height: 34px; }
+.model-pager button:disabled { color: var(--muted); cursor: default; }
+.model-item { flex: none; width: 100%; text-align: left; color: var(--ink); background: var(--panel); overflow-wrap: anywhere; }
+.model-item > .small { display: block; }
+.model-item[aria-pressed=true] { border-color: var(--accent); background: var(--info-bg); }
+.model-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+@media (pointer: coarse) { .model-select :is(input, select), .model-pager button { min-height: 44px; } }
+@media print { .model-pager, .model-select { display: none; } }

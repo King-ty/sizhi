@@ -1,3 +1,4 @@
+import { chooseTarget } from './choose-target.ts';
 import { test, expect, type Page } from '@playwright/test';
 
 const target = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit';
@@ -13,7 +14,7 @@ async function importTo(page: Page, snapshot: unknown) {
 }
 async function startWithCurrent(page: Page) {
   await page.goto('/#workbench');
-  await page.getByTestId('workbench-model-select').selectOption(target);
+  await chooseTarget(page, target);
   await expect(page.getByTestId('run-check-btn')).toBeEnabled();
   const snapshot = JSON.parse(await page.getByTestId('backup-json-text').inputValue());
   expect(snapshot.target.modelId).toBe(target);

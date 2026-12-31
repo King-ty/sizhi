@@ -1,7 +1,8 @@
+import { ModelPager, ModelSearch, useModelPicker } from './ModelPicker.tsx';
 import { namingIssue, parseExactJson, positionalArgs } from '../../lib/bridge/model-arguments.ts';
 import { useRunGuard } from '../useRunGuard.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import type { JsonValue, ModelBridge, ModelSpec, ModelSummary } from '../../lib/bridge/types.ts';
+import type { JsonValue, ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
 import { defaultArgForParam, sampleArgsForParams } from '../../lib/bridge/param-defaults.ts';
 import { validateParamValues } from '../../lib/bridge/schema-validate.ts';
 import { buildModelReviewMarkdown, computeModelReviewHash, triToZhLabel } from '../../lib/selfcheck/review-export.ts';
@@ -57,11 +58,8 @@ function ArgsJsonPanel({ args, params, onApply, onInvalid }: {
 }
 
 export function ModelCorpusPage({ bridge, onUseModel }: Props) {
-  const [search, setSearch] = useState('');
-  const [includeUnsupported, setIncludeUnsupported] = useState(true);
-  const [models, setModels] = useState<ModelSummary[]>([]);
-  const [listLoading, setListLoading] = useState(false);
-  const [totalMatch, setTotalMatch] = useState(0);
+  const picker = useModelPicker(bridge, true);
+  const models = picker.page?.models ?? [];
   const [selected, setSelected] = useState<ModelSpec | null>(null);
   const [lockedArticle, setLockedArticle] = useState<LockedFileInfo | null>(null);
   const [otherSource, setOtherSource] = useState<LockedFileInfo | null>(null);
@@ -80,31 +78,14 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
   const [trialInputError, setTrialInputError] = useState('');
   const [reviewMdOpen, setReviewMdOpen] = useState(false);
   const [copyHint, setCopyHint] = useState('');
-  const [upstreamCommit, setUpstreamCommit] = useState('');
+  const { upstreamCommit } = picker;
 
   const [quoteCitation, setQuoteCitation] = useState('《中华人民共和国行政许可法》第四十二条');
   const [quoteText, setQuoteText] = useState('');
   const { corpus, resolver, corpusError, retryCorpus } = useWebCorpus(Boolean(requestedId || quoteText));
-  const [listFailed, setListFailed] = useState(false);
-  const [listAttempt, setListAttempt] = useState(0);
   const [selectionAttempt, setSelectionAttempt] = useState(0);
   const [quoteChecking, setQuoteChecking] = useState(false);
   const [quoteResult, setQuoteResult] = useState<{ status: 'pass' | 'fail'; message: string; expectedText?: string; matchedText?: string; matchedFile?: string } | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setListLoading(true);
-    setListFailed(false);
-    bridge.listModels({ text: search.trim() || undefined, includeUnsupported })
-      .then((list) => {
-        if (cancelled) return;
-        setTotalMatch(list.length);
-        setModels(list.slice(0, 200));
-        setListLoading(false);
-      })
-      .catch(() => { if (!cancelled) { setListFailed(true); setListLoading(false); } });
-    return () => { cancelled = true; };
-  }, [bridge, search, includeUnsupported, listAttempt]);
 
   const findLockedFileByPath = async (lawTitle: string | undefined, lawId: string | undefined, filePath: string): Promise<LockedFileInfo | null> => {
     if (!resolver) return null;
@@ -161,15 +142,6 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     if (section) setOtherSource({ file: file.file, text: file.text.slice(section.start, section.end),
       sha256: file.sha256, canonicalTitle: law.canonicalTitle });
   }, [resolver]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const b = bridge as unknown as { getUpstreamCommit?: () => Promise<string> };
-    if (typeof b.getUpstreamCommit === 'function') {
-      b.getUpstreamCommit().then((c) => { if (!cancelled) setUpstreamCommit(c); }).catch(() => {});
-    }
-    return () => { cancelled = true; };
-  }, [bridge, listAttempt]);
 
   useLayoutEffect(() => {
     if (!requestedId) return;
@@ -337,8 +309,6 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
     }
   };
 
-  const lawsCountLabel = useMemo(() => `${listLoading ? '检索中 · ' : ''}匹配 ${totalMatch} 个模型${totalMatch > 200 ? '（列表显示前 200 个，可继续输入关键词缩小范围）' : ''}`, [totalMatch, listLoading]);
-
   return (
     <div data-testid="library-page">
       {corpusError && <div className="warn-banner" role="alert">
@@ -357,38 +327,28 @@ export function ModelCorpusPage({ bridge, onUseModel }: Props) {
             模型来自上游 lean-cn-law 全库 LegalModel 扫描（非白名单）。「可算」模型可在本地用编译后的原版 Lean WASM 真算；其余模型保留在目录中并标明原因。给用户看的法条原文一律取自哈希锁定的上游语料，不拿非逐字 quote 冒充。
           </p>
           <div className="toolbar">
-            <input
-              type="search"
-              placeholder="搜索法名、条号、模型名或上游结论"
-              data-testid="lib-search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+            <ModelSearch picker={picker} name="lib-search" />
           </div>
           <label className="inline-label small">
-            <input type="checkbox" data-testid="lib-include-unsupported" checked={includeUnsupported} onChange={(e) => setIncludeUnsupported(e.target.checked)} />
+            <input type="checkbox" data-testid="lib-include-unsupported" checked={picker.includeUnsupported} onChange={e => picker.setSupport(e.target.checked)} />
             同时显示暂不可算的全库目录模型
           </label>
-          {listFailed
-            ? <p role="alert">模型目录读取失败。<button type="button" className="btn" onClick={() => setListAttempt(n => n + 1)}>重新加载目录</button></p>
-            : <div className="muted small" data-testid="lib-count">{lawsCountLabel}</div>}
-          {!listLoading && models[0]?.matchedFields?.includes('conclusion') &&
-            <p className="small" role="status" data-testid="lib-match-reason">目录字段没有直接命中，以下结果来自上游结论。</p>}
-          <div className="model-list" data-testid="lib-model-list">
+          <ModelPager picker={picker} prefix="lib" />
+          <div className="model-list" key={picker.offset} data-testid="lib-model-list" aria-busy={picker.loading}>
             {models.map((m) => (
-              <div key={m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={() => setRequestedId(m.id)}>
-                <div className="row-between">
+              <button type="button" key={m.id} aria-pressed={requestedId === m.id} className="model-item" data-testid="lib-model-item" data-model-id={m.id} data-supported={String(m.supported)} onClick={() => setRequestedId(m.id)}>
+                <span className="row-between">
                   <strong>{m.lawTitle || m.lawId} · 第 {m.article} 条</strong>
                   <span className="row-inline">
                     <span className={`tag ${m.supported ? 'tag-ok' : 'tag-warn'}`}>{m.supported ? '可算' : '暂不可算'}</span>
                     <span className={`tag ${m.sourceStatus === 'verified' ? 'tag-ok' : ''}`}>{m.quoteVerbatim ? '引文逐字' : '引文非逐字'}</span>
                   </span>
-                </div>
-                {m.matchedFields?.includes('conclusion') && <div className="small">{m.conclusion}</div>}
-                {m.quoteVerbatim && <div className="small">{sourceDescription(m)}</div>}
-                <div className="mono small">{m.id}</div>
-                <div className="muted small quote-clamp">版次 {editionLabel(m)} · 参数 {m.paramCount} 个</div>
-              </div>
+                </span>
+                {m.matchedFields?.includes('conclusion') && <span className="small">{m.conclusion}</span>}
+                {m.quoteVerbatim && <span className="small">{sourceDescription(m)}</span>}
+                <span className="mono small">{m.id}</span>
+                <span className="muted small quote-clamp">版次 {editionLabel(m)} · 参数 {m.paramCount} 个</span>
+              </button>
             ))}
           </div>
         </section>

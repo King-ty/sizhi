@@ -1,3 +1,4 @@
+import { chooseTarget } from './choose-target.ts';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,7 +67,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
     await expect(page.getByTestId('workbench-page')).toBeVisible();
 
     const m42 = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit';
-    await page.getByTestId('workbench-model-select').selectOption(m42);
+    await chooseTarget(page, m42);
     await expect(page.getByTestId('workbench-model-quote')).not.toBeEmpty();
     await page.getByTestId('run-mode').selectOption('z3');
     await page.getByTestId('z3-target').selectOption('draft-yes');
@@ -109,7 +110,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
 
     let foundConflict = false;
     for (const mid of exIds.slice(0, 15)) {
-      await page.getByTestId('workbench-model-select').selectOption(mid);
+      await chooseTarget(page, mid);
       await expect(page.getByTestId('workbench-model-quote')).not.toBeEmpty();
       await page.getByTestId('run-mode').selectOption('exhaustive');
       await page.getByTestId('conflict-mode').selectOption('both-opposite');
@@ -206,7 +207,7 @@ test.describe('司直草案对撞与模型库工作台（纯静态无后端）',
 test('列表选择位置、数值变量、单位和方向。越界失败不宣称已穷举', async ({ page }) => {
   await page.goto('/#workbench');
   await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
-  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.ActiveOfficers.Service.direct3');
+  await chooseTarget(page, 'CnLaw.Semantics.Administrative.ActiveOfficers.Service.direct3');
   await expect(page.getByTestId('mapping-issue')).toBeVisible();
   const run = page.getByTestId('run-check-btn');
   await expect(run).toBeDisabled();
@@ -236,7 +237,7 @@ test('列表选择位置、数值变量、单位和方向。越界失败不宣�
 test('工作台计划 20,000 组，在 0、3、22 次真实返回时取消，导出与页面一致', async ({ page }) => {
   await page.goto('/#workbench');
   await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
-  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
+  await chooseTarget(page, 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
   await expect(page.getByTestId('run-check-btn')).toBeEnabled();
   for (let i = 0; i < 8; i++) await page.getByTestId('add-tri-var-btn').click();
   for (const at of [0, 3, 22]) {
@@ -276,7 +277,7 @@ test('工作台计划 20,000 组，在 0、3、22 次真实返回时取消，导
 test('Z3 加载期间取消仍可导出，下一次使用新 Worker', async ({ page }) => {
   await page.goto('/#workbench');
   await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
-  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
+  await chooseTarget(page, 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art42GeneralTimeLimit');
   await page.getByTestId('run-mode').selectOption('z3');
   let release!: () => void;
   const hold = new Promise<void>(resolve => { release = resolve; });
@@ -297,7 +298,7 @@ test('Z3 加载期间取消仍可导出，下一次使用新 Worker', async ({ p
 test('行政许可第 41 条，对照只取第一条件的草案。方向、确定性、严格等价与 Z3 一致', async ({ page }) => {
   await page.goto('/#workbench');
   await expect(page.getByTestId('wasm-status')).toHaveAttribute('data-status', 'idle', { timeout: 60_000 });
-  await page.getByTestId('workbench-model-select').selectOption('CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art41NationalEffect');
+  await chooseTarget(page, 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art41NationalEffect');
   await page.getByTestId('add-when-btn').click();
   await expect(page.getByTestId('when-trivar-0')).toHaveValue('x1');
   for (const [mode, conflicts, useSolver] of [

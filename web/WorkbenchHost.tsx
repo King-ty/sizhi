@@ -1,3 +1,4 @@
+import { catalogFor } from '../lib/bridge/catalog.ts';
 import { useRunGuard } from './useRunGuard.ts';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ModelBridge } from '../lib/bridge/types.ts';
@@ -30,7 +31,6 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
     window.addEventListener('focus', refresh);
     return () => { window.removeEventListener('focus', refresh); workspace.close(); };
   }, [workspace]);
-  const [modelOptions, setModelOptions] = useState<{ id: string; title: string }[]>([]);
   const [lastReport, setLastReport] = useState<CollisionReport | null>(null);
   const [lastMarkdown, setLastMarkdown] = useState('');
   const [switchError, setSwitchError] = useState('');
@@ -41,22 +41,7 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
     setLastMarkdown(markdown);
   }, []);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [catalogError, setCatalogError] = useState(false);
-  useEffect(() => {
-    let live = true;
-    setCatalogError(false);
-    wasmBridge.listModels()
-      .then((list) => {
-        if (!live) return;
-        setModelOptions(list.map((m) => ({
-          id: m.id,
-          title: `${m.lawTitle || m.lawId} 第${m.article}条 · ${m.name.split('.').pop()}`,
-        })));
-      })
-      .catch(() => { if (live) setCatalogError(true); });
-    return () => { live = false; };
-  }, [wasmBridge, catalogAttempt]);
-
+  const [catalogError, setCatalogError] = useState('');
   const pending = useRef<{ id: string; origin: 'new' | 'example' } | null>(null);
   const initStarterFor = useCallback(async (id: string, origin: 'new' | 'example' = 'example') => {
     const current = beginSelection();
@@ -87,12 +72,18 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
       void initStarterFor(requested.id);
       return;
     }
-    if (!modelOptions.length || switchingTo || switchError) return;
-    if (!selectedModelId) {
-      const preferred = modelOptions.find(m => m.id.endsWith('art41NationalEffect')) ?? modelOptions[0];
-      void initStarterFor(preferred.id);
-    }
-  }, [modelOptions, selectedModelId, initStarterFor, visible, requested, switchingTo, switchError, workspaceView.ready]);
+    if (selectedModelId || switchingTo || switchError) return;
+    let live = true;
+    setCatalogError('');
+    void catalogFor(wasmBridge).then(catalog => {
+      if (!live) return;
+      const modelId = 'CnLaw.Semantics.Administrative.Licensing.DecisionAndTimeLimits.art41NationalEffect';
+      const preferred = catalog.page({ modelId, limit: 1 }).models[0] ?? catalog.page({ limit: 1 }).models[0];
+      if (preferred) void initStarterFor(preferred.id);
+      else setCatalogError('当前目录里没有可算的模型。');
+    }).catch(() => { if (live) setCatalogError('模型目录读取失败。'); });
+    return () => { live = false; };
+  }, [wasmBridge, catalogAttempt, selectedModelId, initStarterFor, visible, requested, switchingTo, switchError, workspaceView.ready]);
 
   const resetSelection = () => {
     beginSelection();
@@ -113,8 +104,8 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
   if (!visible) return null;
   return (
     <>
-        {!catalogError && !modelOptions.length && <p role="status">正在读取模型目录…</p>}
-        {catalogError && <p role="alert">模型目录读取失败。<button type="button" className="btn" onClick={() => setCatalogAttempt(n => n + 1)}>重新加载目录</button></p>}
+        {!catalogError && !selectedModelId && !switchError && !switchingTo && workspaceView.ready && <p role="status">正在读取模型目录…</p>}
+        {catalogError && !selectedModelId && <p role="alert">{catalogError}<button type="button" className="btn" onClick={() => setCatalogAttempt(n => n + 1)}>重新加载目录</button></p>}
         {switchError && <button type="button" className="btn" onClick={() => {
           if (pending.current) void initStarterFor(pending.current.id, pending.current.origin);
         }}>重试模型加载</button>}
@@ -148,7 +139,6 @@ export default function WorkbenchHost({ active: visible, requested }: TaskProps)
               onReport={onReport}
               z3ClientRef={z3ClientRef}
               z3InitRef={z3InitRef}
-              modelOptions={modelOptions}
             />
             <div style={{ marginTop: 16 }}>
               <ReportPage

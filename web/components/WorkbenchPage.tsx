@@ -1,3 +1,4 @@
+import { ModelSelect, useModelPicker } from './ModelPicker.tsx';
 import { modelTarget, targetIssue, type ModelTarget } from '../../lib/collide/model-target.ts';
 import { UnknownModelError } from '../../lib/bridge/index-model-bridge.ts';
 import { TargetReview } from './TargetReview.tsx';
@@ -43,7 +44,6 @@ interface Props {
   onReport: (r: CollisionReport | null, markdown: string) => void;
   z3ClientRef: { current: Z3WorkerClient | null };
   z3InitRef: { current: boolean };
-  modelOptions: { id: string; title: string }[];
 }
 
 const LEVEL_TEXT: Record<string, string> = {
@@ -57,6 +57,7 @@ const LEVEL_TEXT: Record<string, string> = {
 export function WorkbenchPage(props: Props) {
   const { bridge, engine, selectedModelId, draft, setDraft, mapping, setMapping, z3ClientRef, z3InitRef } = props;
   const { switchingTo, onReport } = props;
+  const picker = useModelPicker(bridge);
   const [attempt, setAttempt] = useState(0);
   const [check, setCheck] = useState<{ id: string; attempt: number; loaded?: ModelSpec; actual?: ModelTarget; problem?: string }>();
   const checked = !switchingTo && check?.id === selectedModelId && check.attempt === attempt ? check : undefined;
@@ -283,10 +284,7 @@ export function WorkbenchPage(props: Props) {
         <section className="panel">
           <h2>1. 上游模型与法源原文</h2>
           <div className="toolbar">
-            <select data-testid="workbench-model-select" value={switchingTo || selectedModelId} onChange={(e) => props.onSelectModel(e.target.value)}>
-              {!props.modelOptions.some(m => m.id === selectedModelId) && <option value={selectedModelId}>{selectedModelId}（当前目录不可用）</option>}
-              {props.modelOptions.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-            </select>
+            <ModelSelect picker={picker} kind="workbench" selected={switchingTo || selectedModelId} onSelect={props.onSelectModel} />
             {spec && (
               <button type="button" className="btn" data-testid="regen-starter-btn" onClick={() => props.onSelectModel(spec.id)}>
                 另建此模型的示例草案
