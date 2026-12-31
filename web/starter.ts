@@ -57,6 +57,8 @@ export function buildStarterForModel(spec: ModelSpec): { rule: DraftRule; mappin
     when: [...when],
     unless: [],
     then: 'established',
+    else: 'negated',
+    exception: 'negated',
     effectKind: 'permission',
     sourceNote: '由工作台根据上游模型参数自动生成的虚构示例草案，可自由修改条件或结论。',
   };

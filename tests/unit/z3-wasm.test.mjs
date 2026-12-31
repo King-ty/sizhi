@@ -101,3 +101,35 @@ test('Z3 不限结论时保留 9 组，未确定可单独选取，数值范围�
     solve, { target: 'draft-any', numericBounds: { n: { lo: 3000, hi: 3000 } }, count: 2 });
   assert.deepEqual(ints.bindings, [{ n: 3000 }]);
 });
+
+test('真实 Z3 WASM 与旧版和三分支解释器在 270 组上逐项一致', async () => {
+  const { draftConclusionTerm, triToSmtInt } = await import('../../lib/z3/smt-term.ts');
+  const { evalRule, TRI_ORDER } = await import('../../lib/ir/eval.ts');
+  const solve = await loadZ3();
+  const names = ['condition', 'exception'];
+  const eq = (a, t) => ({ k: 'cmp', op: '==', a, b: { k: 'int', v: triToSmtInt(t) } });
+  let count = 0;
+  for (const then of TRI_ORDER) {
+    const legacy = {
+      format: 'rule-sandbox-rule', id: 'test', title: '对拍', effectKind: 'duty',
+      vars: names.map(id => ({ id, label: id, type: 'tri' })), then,
+      when: [{ kind: 'var', name: names[0] }], unless: [{ kind: 'var', name: names[1] }],
+    };
+    const rules = [legacy, ...TRI_ORDER.flatMap(other => TRI_ORDER.map(exception => ({ ...legacy, else: other, exception })))];
+    for (const rule of rules) {
+      const term = draftConclusionTerm(rule);
+      const differences = [];
+      for (const condition of TRI_ORDER) for (const exception of TRI_ORDER) {
+        const answer = evalRule(rule, { condition, exception }).conclusion;
+        differences.push({ k: 'and', as: [
+          eq({ k: 'numVar', name: names[0] }, condition), eq({ k: 'numVar', name: names[1] }, exception),
+          { k: 'not', a: eq(term, answer) },
+        ] });
+        count++;
+      }
+      const result = await solve(buildZ3SolveRequest(rule, [{ k: 'or', as: differences }], 'draft-any'));
+      assert.equal(result.status, 'unsat', JSON.stringify({ rule, result }));
+    }
+  }
+  assert.equal(count, 270);
+});

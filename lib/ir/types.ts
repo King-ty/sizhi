@@ -33,6 +33,9 @@ export interface DraftRule {
   when: Expr[];
   unless: Expr[];
   then: Tri;
+  /** Legacy rules omit both remaining branches. A new rule must specify both. */
+  else?: Tri;
+  exception?: Tri;
   effectKind: EffectKind;
   sourceNote?: string;
 }

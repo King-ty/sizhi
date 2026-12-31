@@ -1,3 +1,4 @@
+import { hasBranches } from './eval.ts';
 import type { DraftRule, Expr, Tri, UnitTag, VarDecl } from './types.ts';
 
 const TRI_ZH: Record<Tri, string> = {
@@ -68,6 +69,13 @@ export function ruleToZhLines(rule: DraftRule): string[] {
   const unlessText = rule.unless.length ? rule.unless.map((e) => exprToZh(e, rule.vars)).join(' 或 ') : '无例外';
   lines.push(`例外条件（unless，优先于一般规则）：${unlessText}`);
   lines.push(`满足条件且不触发例外时，结论为：${triToZh(rule.then)}`);
+  if (hasBranches(rule)) {
+    lines.push(`明确不满足且不触发例外（else）时，结论为 ${triToZh(rule.else)}`);
+    lines.push(`命中例外（exception）时，优先给出 ${triToZh(rule.exception)}`);
+    lines.push('判断未确定时，只有可能分支的结果一致才能给出该结果，否则保留未确定。');
+  } else {
+    lines.push('旧版规则。明确不满足或命中例外时不成立，仍不能判断是否适用时保留未确定。');
+  }
   if (rule.sourceNote) lines.push(`备注：${rule.sourceNote}`);
   return lines;
 }

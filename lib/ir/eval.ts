@@ -84,9 +84,30 @@ function evalNumberish(expr: Expr, binding: Binding): VarValue | undefined {
   return undefined;
 }
 
+export function hasBranches(rule: DraftRule): rule is DraftRule & { else: Tri; exception: Tri } {
+  if (rule.else === undefined && rule.exception === undefined) return false;
+  if (!isTri(rule.else) || !isTri(rule.exception)) throw new Error('三分支草案需要同时指定合法的 else 与 exception 结果。');
+  return true;
+}
+
+/** Unknown selects neither branch. Only a common answer survives both possibilities. */
+function choose(condition: Tri, yes: Tri, no: Tri): Tri {
+  if (condition === 'established') return yes;
+  if (condition === 'negated') return no;
+  return yes === no ? yes : 'undetermined';
+}
+
 export function evalRule(rule: DraftRule, binding: Binding): RuleOutcome {
   const whenOk = andTri(rule.when.map((e) => evalExpr(e, binding)));
   const unlessOk = rule.unless.length === 0 ? 'negated' : orTri(rule.unless.map((e) => evalExpr(e, binding)));
+  if (hasBranches(rule)) {
+    const ordinary = choose(whenOk, rule.then, rule.else);
+    return {
+      applies: andTri([whenOk, notTri(unlessOk)]),
+      conclusion: choose(unlessOk, rule.exception, ordinary),
+    };
+  }
+  // Version 1 preserved unknowns even when changing the condition could not change the output.
   if (whenOk === 'negated') {
     return { applies: 'negated', conclusion: 'negated' };
   }
