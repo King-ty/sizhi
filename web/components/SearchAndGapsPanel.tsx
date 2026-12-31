@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ModelBridge } from '../../lib/bridge/types.ts';
 import type { SearchRequest, SearchResponse, SearchSuggestedCall } from '../../lib/search/types.ts';
 import { GUIDANCE_KIND_LABELS } from '../../lib/search/guidance.ts';
@@ -38,16 +38,20 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
   const [sqliteProgress, setSqliteProgress] = useState('');
   const [sqliteError, setSqliteError] = useState('');
 
-  const [gapsInput, setGapsInput] = useState('');
+  // null means follow the selection. Even an intentionally empty manual list is preserved.
+  const [manualIds, setManualIds] = useState<string | null>(null);
+  const gapsInput = manualIds ?? currentModelId;
   const [gapsStrict, setGapsStrict] = useState(false);
   const [gapsLoading, setGapsLoading] = useState(false);
   const [gapsResult, setGapsResult] = useState<CheckGapsResponse | null>(null);
   const [gapsError, setGapsError] = useState('');
-  const gapsTouched = useRef(false);
-
-  useEffect(() => {
-    if (!gapsTouched.current && !gapsInput && currentModelId) setGapsInput(currentModelId);
-  }, [currentModelId, gapsInput]);
+  const gapsRun = useRef(0);
+  useLayoutEffect(() => {
+    setGapsError('');
+    setGapsResult(null);
+    setGapsLoading(false);
+    return () => { gapsRun.current += 1; };
+  }, [gapsInput, gapsStrict, bridge]);
 
   const installSqlite = async (): Promise<boolean> => {
     setSqliteError('');
@@ -122,22 +126,25 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
 
   const runGaps = async () => {
     setGapsError('');
-    const raw = gapsInput.trim() || currentModelId;
+    const runId = ++gapsRun.current;
+    const raw = gapsInput.trim();
     const ids = [...new Set(raw.split(/[\s,，、]+/).map((s) => s.trim()).filter(Boolean))];
     if (ids.length === 0) {
       setGapsError('请先在下方选择一个模型，或在输入框填入至少一个模型 ID');
       setGapsResult(null);
       return;
     }
+    setGapsResult(null);
     setGapsLoading(true);
     try {
       const res = await runWebCheckGaps({ modelIds: ids, strict: gapsStrict, maxDepth: 1, limit: 30, perGapModelLimit: 5 }, bridge);
-      setGapsResult(res);
+      if (runId === gapsRun.current) setGapsResult(res);
     } catch (e) {
+      if (runId !== gapsRun.current) return;
       setGapsResult(null);
       setGapsError(`图资源或查漏计算不可用：${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setGapsLoading(false);
+      if (runId === gapsRun.current) setGapsLoading(false);
     }
   };
 
@@ -354,10 +361,17 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
             type="text"
             data-testid="gaps-model-input"
             value={gapsInput}
-            placeholder="模型 ID（多个用逗号或空格分隔；留空取当前详情模型）"
-            onChange={(e) => { gapsTouched.current = true; setGapsInput(e.target.value); }}
-            style={{ flex: '1 1 320px', minWidth: 240 }}
+            aria-label="查漏模型 ID"
+            placeholder="输入模型 ID，多个用逗号或空格分隔"
+            onChange={(e) => setManualIds(e.target.value)}
+            style={{ flex: '1 1 320px', minWidth: 'min(100%, 240px)' }}
           />
+          {manualIds === null ? (
+            <span className="small muted" data-testid="gaps-following">跟随当前模型</span>
+          ) : (
+            <button type="button" className="btn-small" data-testid="gaps-follow"
+              disabled={!currentModelId} onClick={() => setManualIds(null)}>使用当前模型</button>
+          )}
           <label className="inline-label small">
             <input type="checkbox" data-testid="gaps-strict-checkbox" checked={gapsStrict} onChange={(e) => setGapsStrict(e.target.checked)} />
             严格模式（strict）
@@ -383,6 +397,9 @@ export function SearchAndGapsPanel({ bridge, currentModelId, onLoadModel }: Prop
               </div>
               <div className="small muted" style={{ marginBottom: 8 }}>
                 输入 {gapsResult.inputModelCount} 个模型，已检查 {gapsResult.checkedModelIds.length} 个，共 {gapsResult.totalGaps} 项关联提示（本次显示 {gapsResult.gapCount} 项{gapsResult.truncated ? '，已截断' : ''}）；严格口径缺口 {gapsResult.strictGapCount} 项。
+              </div>
+              <div className="small mono" data-testid="gaps-checked-models">
+                实际检查的模型：{gapsResult.checkedModelIds.join('、') || '无'}
               </div>
               {gapsResult.gaps.map((g) => (
                 <div key={g.gapId} className="model-item" data-testid="gap-item" style={{ cursor: 'default', marginBottom: 8 }}>
