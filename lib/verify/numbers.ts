@@ -1,3 +1,4 @@
+import type { Bounds } from './interval.ts';
 import { clockCalculation, clockMinutes } from '../bridge/filing-clock.ts';
 import { unitLabels } from '../ir/units.ts';
 import type { UnitTag } from '../ir/types.ts';
@@ -90,7 +91,7 @@ function parseDecimal(token: string): Fraction | null {
 
 const labels = { ...unitLabels, none: '无量纲', day: '日', workday: '工作日', month: '月' };
 type Unit = UnitTag | 'unknown';
-type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null; parts?: Token[]; problem?: string };
+type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null; parts?: Token[]; problem?: string; edge?: 'left' | 'right' | 'chain' };
 export type NumberMatch = {
   raw: string; start: number; end: number; sourceUnit: Unit; modelUnit: UnitTag;
   value: number; conversion: string;
@@ -279,8 +280,7 @@ function* scalarTokens(text: string): Generator<Token> {
     if (unit === 'fen' && u?.[1] === '分' && !moneyPrefix && !source.startsWith('人民币', end)) unit = 'unknown';
     if (/[0-9][.,]?$/.test(prefix)) value = null;
     if (/^(?:[.,]\s*|\s+|\s+[.,]\s*)\d/.test(source.slice(numericEnd))) value = null;
-    if (source[start - 1] === '.' || /[~～/／]$/.test(prefix) || /^[~～至/／]/.test(source.slice(end))) value = null;
-    if (/[0-9]+(?:至|到)$/.test(prefix) || /^[0-9]+(?:[-—~～至]|到)/.test(source.slice(start))) value = null;
+    if (source[start - 1] === '.' || /[/／]$/.test(prefix) || /^[/／]/.test(source.slice(end))) value = null;
     if (/^[.,点]/.test(source.slice(numericEnd)) && /^[.,点]+\s*(?:元|分|日|天|万|亿|工作日)/.test(source.slice(numericEnd))) value = null;
     if (/^(?:余|多|左右|上下|约|几|数|来)/.test(source.slice(numericEnd)) || /(?:约|大约|约为|近)$/.test(prefix)) value = null;
     if (unit === 'none' && (prefix.endsWith('第') || /^(?:个|份|页|条|号|项|次|章|款|人|件|笔|名|吨|公里|公顷|平方米|英镑|欧元|美元|港币|块|点|秒)/.test(source.slice(numericEnd)))) unit = 'unknown';
@@ -352,7 +352,8 @@ function* tokens(text: string): Generator<Token> {
     if (previous) {
       const join = text.slice(previous.end, next.start).trim();
       if (/^(?:到|至|[-—–~～－])$/.test(join) || (!join && /^[-－]/.test(next.raw))) {
-        previous.value = next.value = null;
+        previous.edge = previous.edge ? 'chain' : 'left';
+        next.edge = 'right';
         previous.problem = next.problem = '区间端点不能单独证明确定数值，请引用明确数值的原文';
       }
       yield previous;
@@ -388,6 +389,7 @@ function durationCalculation(token: Token, target: UnitTag): string {
 }
 
 function convert(token: Token, target?: UnitTag): number | string {
+  if (token.edge) return token.problem ?? '区间端点';
   if (!token.value) return token.problem ?? '数字格式、分组或精度不明确';
   const source = token.unit;
   if (!target || source === 'unknown') return '单位不明确';
@@ -475,6 +477,40 @@ export function numberIndex(text: string) {
 }
 
 type IndexedSource = string | ReturnType<typeof numberIndex>;
+
+export type IntervalMatch = {
+  raw: string; start: number; end: number; bounds: Bounds;
+  conversion: string;
+};
+
+type IntervalResult = { ok: true; match: IntervalMatch } | { ok: false; reason: string };
+
+// Use an explicit numeric pair in the original material, not two numbers found
+// independently. Only the first unit in a simple pair may be elided.
+export function matchInterval(source: ReturnType<typeof numberIndex>, bounds: Bounds, from: number, to: number): IntervalResult {
+  const { text } = source;
+  if (!Object.hasOwn(labels, bounds.unit)) return { ok: false, reason: '区间单位不明确' };
+  let left: Token | undefined;
+  for (const token of source.numbers(from, to)) {
+    if (token.start < from || token.end > to) continue;
+    if (token.edge === 'left') { left = token; continue; }
+    if (left && token.edge === 'right' && /^(?:至|到|～|~|—|–)$/.test(text.slice(left.end, token.start).trim())) {
+      const { start } = left, { end } = token;
+      const a = { ...left, edge: undefined }, b = { ...token, edge: undefined };
+      if (!a.value || !b.value) continue;
+      if (a.unit === 'none' && b.unit !== 'none') {
+        if (/[百千万亿萬億佰仟]/.test(token.raw)) continue;
+        a.unit = b.unit;
+      }
+      if (convert(a, bounds.unit) !== bounds.gte || convert(b, bounds.unit) !== bounds.lte) continue;
+      const raw = text.slice(start, end);
+      return { ok: true, match: { raw, start, end, bounds,
+        conversion: raw + ' = [' + bounds.gte + ', ' + bounds.lte + '] ' + labels[bounds.unit] } };
+    }
+    left = undefined;
+  }
+  return { ok: false, reason: '上下界与同一处明确区间的原文、单位或精度不符，不能拼接两条独立数值' };
+}
 
 // Tokenize the enclosing material so an excerpt cannot start in the middle of an amount.
 function readings(source: IndexedSource, from: number, to: number) {

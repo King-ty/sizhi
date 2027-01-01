@@ -1,3 +1,4 @@
+import { assessInterval, IntervalInputError, intervalReason, intervalSlot, type IntervalAssessment } from './interval-run.ts';
 import { parseSpan } from './span.ts';
 import { resolveFilingClocks, type ClockConversion } from '../bridge/filing-clock.ts';
 import { calendarWarnings } from '../bridge/calendar.ts';
@@ -151,6 +152,8 @@ export async function runSelfCheck(
   const deps = await checkedStep('prepare', 'runtime', checks, () => typeof source === 'function' ? source() : source);
   const specs = new Map<string, ModelSpec>();
   const runs = verificationRuns(deps, checks);
+  const upstreamCommit = deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown';
+  const intervals = new Map<string, IntervalAssessment>();
 
   // ① 原版模型真值核对：所有论据用真实 Lean 模型重算，logic 代入也只使用真算输出。
   const blocked = new Set<string>();
@@ -184,8 +187,12 @@ export async function runSelfCheck(
     const modelSource = { lawTitle, article, edition, editionLink, quoteVerbatim, sourceStatus, quoteLocation, quoteSourceFile, quoteFileSha256 };
     const argPath = `claims[${i}].args`;
     let result: JsonValue;
+    let range: IntervalAssessment | undefined;
     try {
+      const slot = await checkedStep('input', argPath, checks, () => intervalSlot(spec, args, upstreamCommit, argPath));
+      if (slot && intervals.size) throw new IntervalInputError('本次核验只支持一个变化的整数参数');
       for (const [index, p] of spec.params.entries()) {
+        if (slot?.argIndex === index) continue;
         if (p.kind === 'tri' && typeof args[index] === 'boolean') continue;
         const issue = inspectArgument(p, args[index], `${argPath}[${index}]`);
         if (issue instanceof FormulaInputError) throw issue;
@@ -201,13 +208,24 @@ export async function runSelfCheck(
         });
         continue;
       }
-      result = await runs.model(c.modelId, c.args, `claims[${i}].model`, 'model');
+      if (slot) {
+        range = await assessInterval(slot, c.modelId, c.args, runs, 'model');
+        intervals.set(c.id, range);
+        if (range.status !== 'uniform') {
+          blocked.add(c.id);
+          checks.push({ code: 'model-truth', title: '区间核验', modelSource, target: label, actual: range,
+            expected: expectedBox, ok: false, reason: intervalReason(range),
+            help: '请核对原文约束及模型参数，不能自行选取一个端点作为确定事实。' });
+          continue;
+        }
+        result = range.samples[0].result;
+      } else result = await runs.model(c.modelId, c.args, `claims[${i}].model`, 'model');
     } catch (error) {
       const cause = error instanceof SelfCheckFailure ? error.cause : error;
       if (!(cause instanceof FormulaInputError || cause instanceof ModelInputError)) throw error;
       blocked.add(c.id);
       const reason = cause instanceof ModelInputError
-        ? argPath + ' 不满足模型声明的取值约束。' : cause.message.replace(/^公式 \$/, argPath);
+        ? argPath + ' 不满足模型声明的取值约束。' + (cause instanceof IntervalInputError ? cause.message : '') : cause.message.replace(/^公式 \$/, argPath);
       checks.push({
         code: 'model-truth', title: '论据模型真值核对', modelSource, target: label, ok: false,
         actual: { error: reason }, expected: expectedBox, reason,
@@ -233,7 +251,7 @@ export async function runSelfCheck(
         code: 'model-truth', modelSource,
         title: '论据模型真值核对',
         target: label,
-        actual: result,
+        actual: range ?? result,
         expected: '至少提供 expectedResult 或 expectedConclusion 之一',
         ok: false,
         reason: '论据没有声明期望结果（expectedResult / expectedConclusion），无法核对 Agent 声称是否属实',
@@ -244,7 +262,7 @@ export async function runSelfCheck(
         code: 'model-truth', modelSource,
         title: '论据模型真值核对',
         target: label,
-        actual: result,
+        actual: range ?? result,
         expected: expectedBox,
         ok: false,
         reason: `声称与原版模型真算结果不一致：${problems.join('；')}`,
@@ -255,10 +273,10 @@ export async function runSelfCheck(
         code: 'model-truth', modelSource,
         title: '论据模型真值核对',
         target: label,
-        actual: result,
+        actual: range ?? result,
         expected: expectedBox,
         ok: true,
-        reason: 'Agent 声称与原版 Lean 模型实算结果一致',
+        reason: range ? intervalReason(range) : 'Agent 声称与原版 Lean 模型实算结果一致',
         help: '该项已通过，无需修改。',
       });
     }
@@ -279,7 +297,11 @@ export async function runSelfCheck(
 
   // ② 连接公式由 Lean 编译代码求值，与 C 一致且不得为 undetermined。
   let computedConclusion: TriResult | null = null;
-  const plan = prepareLogic(req.logic, actualResults, blocked);
+  const pending = [...intervals].find(([, row]) => row.status !== 'uniform');
+  const plan = pending
+    ? { ok: false as const, path: 'logic', reason: '论据 ' + pending[0] + ' 的区间没有已验证的唯一模型输出。',
+      help: '请先核对区间内的差异或补充更精确的事实。' }
+    : prepareLogic(req.logic, actualResults, blocked);
   const logicError = plan.ok ? '' : plan.reason;
   if (plan.ok) {
     computedConclusion = await runs.logic(req.logic, actualResults, 'logic');
@@ -296,8 +318,8 @@ export async function runSelfCheck(
     logicReason = `连接公式在 Lean 编译代码中代入模型真值后得到 ${computedConclusion}，与结论 C 一致且为确定成立态`;
     logicHelp = '该项已通过，无需修改。';
   } else if (logicError) {
-    logicReason = `连接公式未执行，结构或提取方式错误。${logicError}`;
-    logicHelp = '检查 logic JSON AST：op 支持 var/claim、lit、not、and、or、implies、cmp；var 用 id 引用论据 id，论据输出为多字段结构体时在 var 节点加 extract: { "field": "三值字段名" }。';
+    logicReason = pending ? logicError : `连接公式未执行，结构或提取方式错误。${logicError}`;
+    logicHelp = !plan.ok && pending ? plan.help : '检查 logic JSON AST：op 支持 var/claim、lit、not、and、or、implies、cmp；var 用 id 引用论据 id，论据输出为多字段结构体时在 var 节点加 extract: { "field": "三值字段名" }。';
   } else if (computedConclusion === 'undetermined') {
     logicReason = `连接公式实算结果为 undetermined（即使结论 C 也是 undetermined，未定结论不得算作成立）`;
     logicHelp = '关键事实标为未知导致公式未定：请补充能确定该事实的卷宗原话与参数取值，或调整 logic 结构使结论在现有证据下确定成立。';
@@ -331,13 +353,13 @@ export async function runSelfCheck(
   const keyFacts: SelfCheckReport['keyFacts'] = overall === 'pass' && computedConclusion !== null && plan.ok
     ? await eliminateFacts({ req, specs, verified, actualResults, computedConclusion, runs,
       orGroups: plan.alternativeGroups, jointBudget: deps.jointBudget, dependenceBudget: deps.dependenceBudget,
-      dependenceProof: deps.dependenceProof, upstreamCommit: deps.upstreamCommit ?? deps.corpus.upstreamCommit })
+      dependenceProof: intervals.size ? undefined : deps.dependenceProof, upstreamCommit, intervals })
     : { irrelevant: [], critical: [] };
 
-  const upstreamCommit = deps.upstreamCommit || deps.corpus.upstreamCommit || 'unknown';
   const corpusContentHash = computeCorpusContentHash(deps.corpus);
-  const clockInfo = clocks.length ? { clockConversions: clocks } : {};
-  const reproducibility = { upstreamCommit, corpusContentHash, modelOutputs: { ...actualResults }, ...clockInfo };
+  const traces = { ...(clocks.length ? { clockConversions: clocks } : {}),
+    ...(intervals.size ? { intervals: Object.fromEntries(intervals) } : {}) };
+  const reproducibility = { upstreamCommit, corpusContentHash, modelOutputs: { ...actualResults }, ...traces };
   const hashPayload = {
     upstreamCommit,
     corpusContentHash,
@@ -351,7 +373,7 @@ export async function runSelfCheck(
     sourceChecks: sourceChecks.map(({ origin, quoteIndex, modelIds, actual }) => ({ origin, quoteIndex, modelIds, actual })),
     jointElimination: keyFacts.joint,
     modelOutputs: reproducibility.modelOutputs,
-    ...clockInfo,
+    ...traces,
     overall,
     computedConclusion,
   };
