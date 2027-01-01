@@ -6,18 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { EXAMPLE_NAMES, SKILL_DIR_NAME, loadRecords, saveRecords, writeFileAtomic,
+  type Receipt, type SharedSkill } from './install-records.ts';
 import { REPO_ROOT } from './node-runtime.ts';
 
 const MCP_ENTRY_KEY = 'sizhi';
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
-const SKILL_DIR_NAME = 'legal-verifier';
-const EXAMPLE_NAMES = [
-  'selfcheck.example.json',
-  'selfcheck.reject.example.json',
-  'selfcheck.elimination.example.json',
-];
-
 export const AGENT_PRESETS = {
+  claude: { label: 'Claude（共享 Skill）', configKey: 'mcpServers', projectConfigRel: [], skillRel: ['.claude', 'skills'] },
   'claude-code': { label: 'Claude Code', configKey: 'mcpServers', projectConfigRel: ['.mcp.json'], skillRel: ['.claude', 'skills'] },
   cursor: { label: 'Cursor', configKey: 'mcpServers', projectConfigRel: ['.cursor', 'mcp.json'], skillRel: ['.cursor', 'skills'] },
   'claude-desktop': { label: 'Claude Desktop', configKey: 'mcpServers', projectConfigRel: null, skillRel: ['.claude', 'skills'] },
@@ -31,7 +27,7 @@ type Config = Record<string, unknown>;
 type Candidate = { agentKey: AgentKey; agentLabel: string; configPath: string };
 type Target = Omit<Candidate, 'agentKey'> & {
   agentKey: AgentKey | null; scope: Scope | 'custom'; scopeLabel: string;
-  skillBase: string; presetKey: string; autoPicked?: boolean;
+  skillBase: string; presetKey: string; autoPicked?: boolean; shared?: SharedSkill;
 };
 export interface IntegrationOptions {
   configPath?: string;
@@ -59,25 +55,6 @@ export interface IntegrationOptions {
   yes?: boolean;
   json?: boolean;
 }
-interface Receipt {
-  version: 1;
-  configKey: string;
-  createdConfigFile: boolean;
-  skillFiles: Record<string, string>;
-  skillDir?: string | null;
-  serverEntry: unknown;
-  serverEntrySha256: string;
-}
-
-function validReceipt(value: unknown): value is Receipt {
-  return isPlainObject(value) && value.version === 1 && typeof value.configKey === 'string' &&
-    typeof value.createdConfigFile === 'boolean' && typeof value.serverEntrySha256 === 'string' &&
-    (value.skillDir == null || typeof value.skillDir === 'string') &&
-    isPlainObject(value.skillFiles) && Object.entries(value.skillFiles).every(([name, hash]) =>
-      (name === 'SKILL.md' || EXAMPLE_NAMES.some(file => 'examples/' + file === name))
-      && typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash));
-}
-
 export class IntegrationError extends Error {
   readonly code: string;
   readonly exitCode: number;
@@ -123,13 +100,6 @@ function sha256Hex(input: string | Buffer) {
 
 function fileSha256(filePath: string) {
   return sha256Hex(fs.readFileSync(filePath));
-}
-
-function writeFileAtomic(filePath: string, content: string | Buffer) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-  fs.writeFileSync(tmp, content);
-  fs.renameSync(tmp, filePath);
 }
 
 function timestampStamp() {
@@ -184,7 +154,7 @@ function userConfigPathFor(agentKey: AgentKey, homeDir: string, platform: string
   throw usageError(`未知 --agent：${agentKey}`);
 }
 
-function buildPresetTarget(agentKey: AgentKey, scope: Scope, opts: IntegrationOptions) {
+function buildPresetTarget(agentKey: AgentKey, scope: Scope, opts: IntegrationOptions): Target & Candidate {
   const preset = AGENT_PRESETS[agentKey];
   if (!preset) throw usageError(`未知 --agent：${agentKey}（支持 ${Object.keys(AGENT_PRESETS).join('/')}）`);
   const homeDir = path.resolve(opts.homeDir || process.env.SIZHI_INSTALL_HOME || os.homedir());
@@ -192,13 +162,18 @@ function buildPresetTarget(agentKey: AgentKey, scope: Scope, opts: IntegrationOp
   if (scope === 'project' && !preset.projectConfigRel) {
     throw usageError(`${preset.label} 不支持项目级 MCP 配置（不支持 --scope project）。请改用 --scope user（全局用户级）或 --config 指定配置文件路径。`);
   }
-  const configPath = scope === 'project' && preset.projectConfigRel
-    ? path.join(projectDir, ...preset.projectConfigRel)
-    : userConfigPathFor(agentKey, homeDir, opts.platform || process.platform, opts.processEnv || process.env);
+  const clientConfig = (key: AgentKey) =>
+    userConfigPathFor(key, homeDir, opts.platform || process.platform, opts.processEnv || process.env);
   const skillRootBase = scope === 'user' ? homeDir : projectDir;
   const skillBase = opts.skillDir ? path.resolve(opts.skillDir) : path.join(skillRootBase, ...preset.skillRel);
+  const skillOnly = agentKey === 'claude';
+  const configPath = skillOnly ? path.join(skillBase, SKILL_DIR_NAME)
+    : scope === 'project' && preset.projectConfigRel ? path.join(projectDir, ...preset.projectConfigRel) : clientConfig(agentKey);
+  const shared = skillOnly || agentKey === 'claude-code' || agentKey === 'claude-desktop'
+    ? { skillOnly, legacyConfigs: scope === 'project' ? [path.join(projectDir, '.mcp.json')]
+      : [clientConfig('claude-code'), clientConfig('claude-desktop')] } : undefined;
   return {
-    configPath,
+    configPath, shared,
     skillBase,
     presetKey: opts.configKey || preset.configKey,
     scope,
@@ -251,6 +226,15 @@ export function resolveSingleTarget(opts: IntegrationOptions, action: Action): T
   }
 
   const agent = opts.agent || 'auto';
+  if (agent === 'claude-desktop' && opts.scope === 'project' && !opts.withMcp && !opts.skipSkill
+    && (action === 'uninstall' || opts.optionalMcp)) return buildPresetTarget('claude', opts.scope, opts);
+  if (agent === 'claude' && (opts.withMcp || opts.skipSkill)) {
+    const code = buildPresetTarget('claude-code', opts.scope, opts);
+    if (opts.scope === 'project') return code;
+    throw classedError('SIZHI_AMBIGUOUS_AGENT',
+      'Claude 的 MCP 需要指定客户端，请用 --agent claude-code 或 --agent claude-desktop。', 1,
+      { candidates: [code, buildPresetTarget('claude-desktop', opts.scope, opts)] });
+  }
   if (agent !== 'auto') {
     return buildPresetTarget(agent, opts.scope, opts);
   }
@@ -258,7 +242,7 @@ export function resolveSingleTarget(opts: IntegrationOptions, action: Action): T
   const scope = opts.scope;
   const candidates = Object.keys(AGENT_PRESETS)
     .filter((key): key is AgentKey => Object.hasOwn(AGENT_PRESETS, key))
-    .filter((k) => !(opts.scope === 'project' && k === 'claude-desktop'))
+    .filter(k => k !== 'claude' && !(opts.scope === 'project' && k === 'claude-desktop'))
     .map((k) => buildPresetTarget(k, scope, opts));
   const existing = candidates.filter((t) => fs.existsSync(t.configPath));
   if (existing.length === 1) {
@@ -347,28 +331,12 @@ function resolveSkillExampleBuffers(opts: IntegrationOptions) {
   return out;
 }
 
-function receiptPathFor(configPath: string) {
-  return `${configPath}.sizhi-install.json`;
-}
-
-function readReceipt(configPath: string): { receipt: Receipt | null; warning: string | null } {
-  const p = receiptPathFor(configPath);
-  if (!fs.existsSync(p)) return { receipt: null, warning: null };
-  try {
-    const j: unknown = JSON.parse(fs.readFileSync(p, 'utf8'));
-    if (!validReceipt(j)) {
-      return { receipt: null, warning: `安装记录文件版本或格式无法识别，已按无安装记录处理：${p}` };
-    }
-    return { receipt: j, warning: null };
-  } catch (e) {
-    return { receipt: null, warning: `安装记录文件不是合法 JSON，已按无安装记录处理：${p}（${messageOf(e)}）` };
-  }
-}
-
 export function planInstall(opts: IntegrationOptions = {}) {
   const target = resolveSingleTarget(opts, 'install');
-  const { receipt, warning: receiptWarning } = readReceipt(target.configPath);
-  const register = !opts.optionalMcp || !!opts.withMcp || !!opts.skipSkill || !!receipt?.serverEntrySha256;
+  const records = loadRecords(target, opts.skillDir);
+  const { receipt, warning: receiptWarning } = records;
+  const register = !target.shared?.skillOnly
+    && (!opts.optionalMcp || !!opts.withMcp || !!opts.skipSkill || !!receipt?.serverEntrySha256);
   const executable = register ? resolveDefaultExecutable(opts) : '';
   const args = Array.isArray(opts.args) ? opts.args.slice() : ['mcp'];
   const skipSkill = Boolean(opts.skipSkill || (opts.optionalMcp && receipt?.serverEntrySha256 && !receipt.skillDir && !opts.withMcp));
@@ -409,7 +377,7 @@ export function planInstall(opts: IntegrationOptions = {}) {
   const nextRaw = existed ? formatJsonLike(raw, next) : JSON.stringify(next, null, 2) + '\n';
   const configChanged = register && (!existed || nextRaw !== raw);
 
-  const skillDir = path.join(target.skillBase, SKILL_DIR_NAME);
+  const skillDir = records.skillDir;
   const skillItems = [];
   if (!skipSkill) {
     const filesToWrite: Array<{ rel: string; content: Buffer }> = [
@@ -464,7 +432,8 @@ export function planInstall(opts: IntegrationOptions = {}) {
     args,
     serverEntry,
     serverEntrySha256,
-    receiptPath: receiptPathFor(target.configPath),
+    records,
+    receiptPath: records.skillPath && !register ? records.skillPath : records.clientPath,
     receiptFound: Boolean(receipt),
     previousSkillDir: receipt?.skillDir ?? null,
     previousSkillFiles: receipt?.skillFiles ?? {},
@@ -513,7 +482,7 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
 
   if (p.configChanged) writeFileAtomic(p.configPath, p.nextRaw);
 
-  const receipt = {
+  const receipt: Receipt = {
     version: 1,
     tool: 'sizhi',
     configPath: p.configPath,
@@ -525,7 +494,7 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
     createdConfigFile: p.createdConfigFile,
     installedAt: new Date().toISOString(),
   };
-  writeFileAtomic(p.receiptPath, JSON.stringify(receipt, null, 2) + '\n');
+  saveRecords(p.records, receipt, !p.skipSkill);
 
   const notes = [];
   if (p.receiptWarning) notes.push(p.receiptWarning);
@@ -546,6 +515,7 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
     backupPaths: backups,
     backups,
     receiptPath: p.receiptPath,
+    skillReceiptPath: p.records.skillPath,
     configChanged: p.configChanged,
     changed: p.configChanged || p.skillItems.some((s) => s.action !== 'unchanged'),
     notes,
@@ -555,8 +525,13 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
 
 export function planUninstall(opts: IntegrationOptions = {}) {
   const target = resolveSingleTarget(opts, 'uninstall');
-  const { receipt, warning: receiptWarning } = readReceipt(target.configPath);
-  const { existed, raw, obj } = receipt?.serverEntry === null && !receipt.serverEntrySha256
+  const records = loadRecords(target, opts.skillDir);
+  const { receipt, warning: receiptWarning } = records;
+  // A concrete Claude client with a registered MCP owns only that MCP.
+  // With no registration its old name remains an alias of the shared Skill.
+  const skipSkill = opts.skipSkill || (target.shared && !!receipt?.serverEntrySha256);
+  const onlySkill = target.shared?.skillOnly || (receipt?.serverEntry === null && !receipt.serverEntrySha256);
+  const { existed, raw, obj } = onlySkill
     ? { existed: false, raw: '', obj: {} as Config } : readConfigFileSafe(target.configPath);
   const configKey = opts.configKey || (receipt && receipt.configKey) || target.presetKey || (isPlainObject(obj.servers) && !isPlainObject(obj.mcpServers) ? 'servers' : 'mcpServers');
   const group = isPlainObject(obj[configKey]) ? obj[configKey] : {};
@@ -573,12 +548,10 @@ export function planUninstall(opts: IntegrationOptions = {}) {
     entryState = ownedUnmodified ? 'unmodified-owned' : 'modified-or-untracked';
   }
 
-  const skillDir = (!opts.skillDir && receipt && typeof receipt.skillDir === 'string' && receipt.skillDir)
-    ? path.resolve(receipt.skillDir)
-    : path.join(target.skillBase, SKILL_DIR_NAME);
+  const skillDir = records.skillDir;
   const skillRelCandidates = ['SKILL.md', ...EXAMPLE_NAMES.map((n) => `examples/${n}`)];
   const skillFilesPlan = [];
-  if (!opts.skipSkill) {
+  if (!skipSkill) {
     for (const rel of skillRelCandidates) {
       const p = path.join(skillDir, ...rel.split('/'));
       const onDisk = fs.existsSync(p);
@@ -611,7 +584,7 @@ export function planUninstall(opts: IntegrationOptions = {}) {
     plan: true,
     target: {
       configPath: target.configPath,
-      skillDir: opts.skipSkill ? null : skillDir,
+      skillDir: skipSkill ? null : skillDir,
       skillBase: target.skillBase,
       configKey,
       scopeLabel: target.scopeLabel,
@@ -620,7 +593,7 @@ export function planUninstall(opts: IntegrationOptions = {}) {
     scopeLabel: target.scopeLabel,
     agentLabel: target.agentLabel,
     configPath: target.configPath,
-    skillDir: opts.skipSkill ? null : skillDir,
+    skillDir: skipSkill ? null : skillDir,
     configKey,
     configExisted: existed,
     rawBefore: existed ? raw : null,
@@ -629,7 +602,8 @@ export function planUninstall(opts: IntegrationOptions = {}) {
     entryState,
     skillFilesPlan,
     hasReceipt: Boolean(receipt),
-    receiptPath: receiptPathFor(target.configPath),
+    records,
+    receiptPath: records.skillPath && !skipSkill ? records.skillPath : records.clientPath,
     receiptWarning,
     receiptCreatedConfigFile: receipt ? Boolean(receipt.createdConfigFile) : null,
     receipt,
@@ -707,25 +681,23 @@ export function uninstallAgentIntegration(opts: IntegrationOptions = {}) {
     const remainingSkillFiles: Record<string, string> = {};
     if (p.receipt.skillFiles && typeof p.receipt.skillFiles === 'object') {
       for (const [rel, h] of Object.entries(p.receipt.skillFiles)) {
-        const absP = path.join(p.skillDir || path.join(p.target.skillBase, SKILL_DIR_NAME), ...rel.split('/'));
+        const absP = path.join(p.records.skillDir, ...rel.split('/'));
         if (fs.existsSync(absP)) remainingSkillFiles[rel] = h;
       }
     }
-    if ((!entryRemoved && p.receipt.serverEntry !== null) || Object.keys(remainingSkillFiles).length > 0) {
-      const updatedReceipt = {
-        ...p.receipt,
-        serverEntry: entryRemoved ? null : p.receipt.serverEntry,
-        serverEntrySha256: entryRemoved ? '' : p.receipt.serverEntrySha256,
-        skillFiles: remainingSkillFiles,
-      };
-      writeFileAtomic(p.receiptPath, JSON.stringify(updatedReceipt, null, 2) + '\n');
-    } else if (fs.existsSync(p.receiptPath)) {
-      fs.rmSync(p.receiptPath, { force: true });
-    }
+    saveRecords(p.records, {
+      ...p.receipt,
+      serverEntry: entryRemoved || !p.entryPresent ? null : p.receipt.serverEntry,
+      serverEntrySha256: entryRemoved || !p.entryPresent ? '' : p.receipt.serverEntrySha256,
+      skillFiles: remainingSkillFiles,
+    }, !!p.skillDir);
   }
 
   const notes = [];
   if (p.receiptWarning) notes.push(p.receiptWarning);
+  if (p.records.skillPath && !p.skillDir && p.receipt?.skillDir) {
+    notes.push('共享 Skill 保留。如需移除，请单独卸载 --agent claude。');
+  }
   if (!p.hasReceipt) {
     notes.push('未找到新版安装记录文件：无记录匹配的现有 sizhi 项按「对不上」处理，默认保留，确认要清除可加 --force 重跑（非交互需同时加 --yes）');
   }
@@ -749,6 +721,7 @@ export function uninstallAgentIntegration(opts: IntegrationOptions = {}) {
     deletedConfigFile,
     configChanged,
     receiptPath: p.receiptPath,
+    skillReceiptPath: p.records.skillPath,
     notes,
   };
   return { ...item, results: [item] };

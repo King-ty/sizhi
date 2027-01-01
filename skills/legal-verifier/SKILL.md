@@ -121,6 +121,8 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 已保存的报告可用 `sizhi report show <id> --summary` 按编号读取。用户自行导出的报告可用 `sizhi report show --file report.json --full` 还原。仅在用户要求清理时先用 `sizhi report clean --dry-run` 预览，确认范围后再用 `sizhi report clean --yes`。不要公开报告、卷宗原话或续跑凭据。
 
+Claude 的共享 Skill 使用 `--agent claude`。只有选装或单独卸载 MCP 才需要区分 `claude-code` 和 `claude-desktop`。
+
 ### 方式一：本地已装 MCP（可选接入）
 
 - 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install --with-mcp` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。
