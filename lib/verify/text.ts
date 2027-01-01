@@ -19,25 +19,38 @@ export function findNormalizedSpan(text: string, needle: string): { start: numbe
 
 export type TextSpan = { start: number; end: number };
 
-/** Preserve original offsets, including surrogate pairs. Move by one code
- * unit after each hit so that overlapping occurrences are not lost. */
-export function* excerptSpans(text: string, needle: string, span?: TextSpan): Generator<TextSpan> {
-  if (!needle) return;
-  if (span) {
-    if (span.end <= text.length && normWs(text.slice(span.start, span.end)) === needle
-      && normWs(text[span.start]) && normWs(text[span.end - 1])) yield span;
-    return;
+/** Request-owned text. No normalized copy for an explicitly located excerpt,
+ * and no offset table until the first match. */
+export function indexText(text: string) {
+  let normalized: string | undefined;
+  let offsets: Uint32Array | undefined;
+  function* spans(needle: string, span?: TextSpan): Generator<TextSpan> {
+    if (!needle) return;
+    if (span) {
+      if (span.end <= text.length && normWs(text.slice(span.start, span.end)) === needle
+        && normWs(text[span.start]) && normWs(text[span.end - 1])) yield span;
+      return;
+    }
+    normalized ??= normWs(text);
+    let at = normalized.indexOf(needle);
+    if (at < 0) return;
+    if (!offsets && normalized.length !== text.length) {
+      offsets = new Uint32Array(normalized.length);
+      let k = 0;
+      for (let i = 0; i < text.length; i++) {
+        if (!/[\s\u3000\u00a0\u200b]/.test(text[i])) offsets[k++] = i;
+      }
+    }
+    while (at >= 0) {
+      yield offsets ? { start: offsets[at], end: offsets[at + needle.length - 1] + 1 }
+        : { start: at, end: at + needle.length };
+      // Include overlapping occurrences.
+      at = normalized.indexOf(needle, at + 1);
+    }
   }
-  const normalized = normWs(text);
-  let at = normalized.indexOf(needle);
-  if (at < 0) return;
-  const offsets = new Uint32Array(normalized.length);
-  let k = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (!/[\s\u3000\u00a0\u200b]/.test(text[i])) offsets[k++] = i;
-  }
-  while (at >= 0) {
-    yield { start: offsets[at], end: offsets[at + needle.length - 1] + 1 };
-    at = normalized.indexOf(needle, at + 1);
-  }
+  return { text, spans };
 }
+
+export type TextIndex = ReturnType<typeof indexText>;
+export const excerptSpans = (source: string | TextIndex, needle: string, span?: TextSpan) =>
+  (typeof source === 'string' ? indexText(source) : source).spans(needle, span);

@@ -4,13 +4,13 @@ import { resolvedUnit } from '../bridge/quantity.ts';
 import type { JsonValue, ModelSpec, ParamSpec } from '../bridge/types.ts';
 import { argumentFields, pathSuffix } from '../bridge/argument-tree.ts';
 import type { UnitTag } from '../ir/types.ts';
-import { indexNumbers, matchNumber } from '../verify/numbers.ts';
-import { excerptSpans, normWs } from '../verify/text.ts';
+import { indexNumbers, matchNumber, numberIndex } from '../verify/numbers.ts';
+import { indexText, normWs, type TextIndex } from '../verify/text.ts';
 import type { ClaimEvidenceInput, SelfCheckItem, SelfCheckRequest, VerifiedEvidence } from './types.ts';
 
 const NOTE = '卷宗原话核对仅确认文字在卷宗出现，不等于事实已在法律上被证明为真。';
 const MIN_LENGTH = 6;
-type Material = SelfCheckRequest['caseMaterials'][number];
+type Material = TextIndex & { id: string; values: ReturnType<typeof numberIndex> };
 type Verification = { ok: true; hit: VerifiedEvidence } | { ok: false; reason: string; help: string };
 
 function verifyExcerpt(
@@ -24,9 +24,9 @@ function verifyExcerpt(
   let mismatch: string | undefined;
   let hit: VerifiedEvidence | undefined;
   for (const material of candidates) {
-    for (const range of excerptSpans(material.text, needle, ev.span)) {
+    for (const range of material.spans(needle, ev.span)) {
       const result = typeof value === 'number'
-        ? matchNumber(material.text, value, ev.period ? periodUnit(resolvedUnit(param, args), ev.period) : resolvedUnit(param, args),
+        ? matchNumber(material.values, value, ev.period ? periodUnit(resolvedUnit(param, args), ev.period) : resolvedUnit(param, args),
           range.start, range.end, !!ev.period)
         : undefined;
       if (result && !result.ok) {
@@ -74,7 +74,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
       if (byId.has(m.id)) duplicateIds.add(m.id);
       add(`caseMaterials[${i}].id`, { materialId: m.id }, false,
         m.id.trim() ? `重复的材料 ID ${m.id}` : '材料 ID 不能为空', '请给每份材料分配唯一 ID，并更新相应摘录的 materialId。');
-    } else byId.set(m.id, m);
+    } else byId.set(m.id, { id: m.id, ...indexText(m.text), values: numberIndex(m.text) });
   });
   const unique = [...byId.values()].filter(m => !duplicateIds.has(m.id));
 
@@ -122,7 +122,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
       const result = verifyExcerpt(ev, i, value, params[argIndex], candidates, claim.args);
       if (period) {
         const id = period.basis?.materialId;
-        const basis = checkPeriodBasis(period, id && !duplicateIds.has(id) ? byId.get(id)?.text : undefined);
+        const basis = checkPeriodBasis(period, id && !duplicateIds.has(id) ? byId.get(id) : undefined);
         const conflict = conflicts(claim.id, period);
         const ok = basis.ok && !conflict;
         const reason = conflict ?? (!basis.ok ? basis.reason : '已定位计期依据，适用性仍须由提交人核实');
@@ -158,7 +158,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
           if (unit) requested.add(unit);
         }
         const sources = anchors[i].map(hit => ({ hit,
-          numbers: indexNumbers(byId.get(hit.materialId)!.text, hit.start, hit.end, requested),
+          numbers: indexNumbers(byId.get(hit.materialId)!.values, hit.start, hit.end, requested),
         }));
         for (const field of fields) {
           const unit = resolvedUnit(field.spec, claim.args, value, field.path);
