@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { getNodeRuntimeDeps, resolveNodeResourceSource } from '../../cli/node-runtime.mjs';
 import { nodeProofHost } from '../../adapters/node-proof.ts';
 import { disposeProofKernel } from '../../lib/proof/session.ts';
 import { proofIndexPath } from '../../lib/proof/resources.ts';
 import { runSelfCheck } from '../../lib/selfcheck/engine.ts';
 import { transientReceipts } from '../../lib/selfcheck/proof-progress.ts';
+import { unpackReport } from '../../lib/selfcheck/report-codec.ts';
 
 const modelId = 'CnLaw.Semantics.Administrative.ExitEntryAndPassport.LegalLiabilityAndDefects.art86BorderOnSiteDecision';
 function request(n, conclusion = 'negated') {
@@ -23,7 +28,7 @@ function request(n, conclusion = 'negated') {
 
 const deps = await getNodeRuntimeDeps('wasm', process.cwd(), { offline: true });
 const real = nodeProofHost(resolveNodeResourceSource(process.cwd(), { offline: true }));
-const available = { skip: !existsSync('public/' + proofIndexPath) && 'Run build:proof for kernel cases' };
+const available = { skip: !fs.existsSync('public/' + proofIndexPath) && 'Run build:proof for kernel cases' };
 const receipts = transientReceipts();
 
 async function run(req, options, dependenceBudget) {
@@ -153,3 +158,52 @@ function priceRequest() {
   req.caseMaterials[0].text = excerpt;
   return req;
 }
+
+function cliCase(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sizhi-resume-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  function save(name, value) {
+    const file = path.join(root, name + '.json');
+    fs.writeFileSync(file, JSON.stringify(value));
+    return file;
+  }
+  function cli(args, status = 0) {
+    const res = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', 'cli/sizhi.mjs', ...args], {
+      env: { ...process.env, SIZHI_CONFIG_DIR: root, SIZHI_OFFLINE: '1' }, encoding: 'utf8', maxBuffer: 32 << 20, timeout: 90_000,
+    });
+    assert.equal(res.error, undefined);
+    assert.equal(res.status, status, 'CLI exit ' + res.status);
+    return JSON.parse(status === 2 ? res.stderr : res.stdout);
+  }
+  const input = save('input', request(33));
+  return { root, save, cli, input };
+}
+
+test('CLI 从去重文件无损导出完整报告，可复用首批 32 个证明并完成剩余 2 个', available, t => {
+  const { save, cli, input } = cliCase(t);
+  const packed = cli(['selfcheck', input, '--prove-dependence', '--deduplicate']);
+  const file = save('original', packed);
+  const original = unpackReport(packed);
+  const first = original.keyFacts.dependence.proofBatch;
+  assert.equal(first.attempted, 32);
+  assert.equal(first.items.length, 34);
+  assert.ok(first.continuation);
+  const show = (...args) => cli(['report', 'show', '--file', file, ...args]);
+  const full = show('--full');
+  assert.ok(full.keyFacts.dependence.proofBatch.continuation === first.continuation, '完整导出须保留凭据');
+  assert.ok(isDeepStrictEqual(full, original), '还原结果须与原报告完全相同');
+  assert.equal(fs.readFileSync(file, 'utf8') === JSON.stringify(packed), true);
+  const summary = show('--summary');
+  const page = show('--status', 'proved', '--limit', '1');
+  for (const view of [summary, page, show('--item', page.items[0].id)]) {
+    assert.equal('reportId' in view, false);
+    assert.equal(view.nextCall, null);
+  }
+  assert.ok(summary.proofBatch.continuation === first.continuation);
+  const result = cli(['selfcheck', input, '--resume-dependence', save('exported', full)]);
+  const batch = result.keyFacts.dependence.proofBatch;
+  assert.equal(result.reportHash, original.reportHash);
+  assert.equal(batch.reused, 32);
+  assert.equal(batch.attempted, 2);
+  assert.equal(batch.counts.proved, 34);
+});
