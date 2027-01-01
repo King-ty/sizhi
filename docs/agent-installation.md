@@ -1,0 +1,24 @@
+# 安装与卸载 Agent 组件
+
+安装前选定用户级 `--scope user` 或项目级 `--scope project`。项目级默认使用当前目录，也可传 `--project-dir`。用 `--dry-run` 预览。命令行脚本执行需要 `--yes`，不会自动开启报告保存。
+
+## Claude 的共享 Skill
+
+```sh
+sizhi install --scope user --agent claude
+sizhi install --scope user --agent claude-code --with-mcp
+sizhi install --scope user --agent claude-desktop --no-skill
+```
+
+第一条管理共享目录 `.claude/skills/legal-verifier/`。第二条给 Claude Code 加装 MCP。第三条只配置 Claude Desktop 的 MCP。用户级选装 MCP 时要指定客户端，交互终端也可以从列表选择。Claude Desktop 没有项目级 MCP 配置。
+
+```sh
+sizhi uninstall --scope user --agent claude-desktop --no-skill
+sizhi uninstall --scope user --agent claude
+```
+
+第一条只移除 Desktop 的 MCP，保留 Code 的配置和共享 Skill。第二条移除共享 Skill，会影响使用此目录的所有客户端。卸载指定客户端时，有该客户端的受管 MCP 就只处理该 MCP。没有注册时，旧名称 `claude-code` 和 `claude-desktop` 仍可用来管理共享 Skill。若只希望操作 MCP，请加 `--no-skill`。
+
+## 记录与兼容性
+
+Claude 共享 Skill 只有一份 `.claude/skills/legal-verifier.sizhi-install.json`，各客户端的 MCP 记录位于各自配置文件旁。旧版本将两者合并记录。升级时按安装目录合并旧 Skill 记录，保留各端独立的 MCP 登记。仅预览不会迁移记录。修改过的文件在默认卸载时保留，备份独立于安装记录。
