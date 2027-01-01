@@ -35,7 +35,9 @@ MCP 通过同一次会话读取。下面是一组参数示意，报告 ID 和项
 
 `reportView: "full"` 一次返回原报告。兼容旧调用时，显式指定 `includeTextDiagnostic` 也会请求完整结构，值为 `false` 时省略可重建的诊断正文。网页提供普通 JSON、支持时的 gzip，以及带证明批次的去重 JSON。CLI 的 `--compact` 仅控制排版，`--deduplicate` 使用独立编码，可用于 `--resume-dependence`。一次性完整输出（MCP `reportView: "full"` 与 CLI 不带 `--summary` 的输出）不另存报告文件，也不挤占会话内存名额；导出只在用户要求时操作。
 
-用 `sizhi report show --file report.json --full` 可将去重报告还原为完整报告，原有证明续跑凭据随报告保留。通过文件查询摘要、分页或明细时没有可用的会话编号，`nextCall` 为空。继续证明时在同一台机器上提供原输入和原件或还原件。报告和凭据都应保存在本机，避免贴入公开日志。
+用 `sizhi report show --file report.json --full` 可将去重报告还原为完整报告，原有证明续跑凭据随报告保留。通过文件查询摘要、分页或明细时没有可用的会话编号，`nextCall` 为空。继续证明时在同一台机器上提供原输入和上一份摘要、完整报告或去重报告。报告和凭据都应保存在本机，避免贴入公开日志。
+
+如果用户已明确要求继续全部剩余命题，可运行 `sizhi selfcheck input.json --resume-dependence summary.json --summary`。即使没有启用本地保存，也可以使用此前已导出的 `--summary` 结果。摘要本身不能替代原输入。续跑只提取凭据，由本机校验并核对原始输入、模型和证明资源。摘要的计数不会用于判定证明结果。版本或格式错误会被拒绝，凭据无效时检查 `proofBatch.status` 的 `invalid-resume`，不能把主核验通过当作续跑成功。
 
 ## 去重与复验
 
