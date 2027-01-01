@@ -1,7 +1,7 @@
 import type { JsonValue } from '../bridge/types.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import { isObj } from './claim-value.ts';
-import type { IntervalAssessment } from './interval-run.ts';
+import { intervalArgument, type IntervalAssessment } from './interval-run.ts';
 import type { SelfCheckClaimInput, SelfCheckRequest } from './types.ts';
 import type { TriResult, VerificationRuns } from './verification-runs.ts';
 
@@ -61,7 +61,7 @@ export async function intervalLogic(req: SelfCheckRequest, ranges: ReadonlyMap<s
       const outputs: Output = Object.create(null);
       for (const { claim, range } of group) {
         const args = (changes?.get(claim.id) ?? claim.args).slice();
-        args[range.argIndex] = value;
+        args[range.argIndex] = intervalArgument(value, range.ratio);
         outputs[claim.id] = await runs.model(claim.modelId, args, key, stage === 'logic' ? 'model' : stage);
       }
       const fingerprint = canonicalKey(outputs);

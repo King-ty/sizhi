@@ -1,3 +1,5 @@
+import { convertInteger, type UnitRatio } from '../ir/unit-scale.ts';
+import { scaledTerm } from '../proof/scale.ts';
 import { argumentFields, type ArgumentPath } from '../bridge/argument-tree.ts';
 import type { JsonValue, ModelSpec, ParamFieldSpec } from '../bridge/types.ts';
 import { modelTarget } from '../collide/model-target.ts';
@@ -33,6 +35,18 @@ function scalar(v: JsonValue): Term {
 }
 
 type Binding = { domain: Goal['domains'][number]; term: Term };
+
+// Validate the exact argument before placing the common source variable
+// in a direct declaration or a generated JSON bridge invocation.
+export function referenceTerm(id: number, type: Binding['domain'], original: JsonValue, argument: JsonValue,
+  ratio: UnitRatio | undefined, index: ProofIndex): Term {
+  const x: Term = ['x', id];
+  if (!ratio) { requireShape(original === argument); return x; }
+  requireShape(typeof original === 'number' && typeof argument === 'number' && convertInteger(original, ratio) === argument);
+  const term = scaledTerm(x, type, ratio, index);
+  requireShape(term);
+  return term;
+}
 
 // A finite variable ranges over the entire declared set via a surjection
 // from Nat. This is independent of examples, observed values and test data.
@@ -119,12 +133,22 @@ export function bridgeGoal(ctx: Context, variables: Varying, index: ProofIndex) 
         const key = JSON.stringify(field.path);
         const id = paths.get(key);
         if (id === undefined) continue;
-        requireShape(!changes.has(key) && field.value === variables[id].current);
-        const entry = binding(field.spec, id, field.value);
+        requireShape(!changes.has(key));
+        const ratio = claim.scales?.[position];
+        const current = variables[id].current;
+        const knownNat = ratio && field.spec.kind === 'option-int' && field.spec.typeLabel === 'Option Nat';
+        const entry = binding(knownNat ? { ...field.spec, kind: 'int', typeLabel: 'Nat' } : field.spec, id, field.value);
         const previous = bindings.get(id);
         requireShape(!previous || JSON.stringify(previous) === JSON.stringify(entry));
         bindings.set(id, entry);
-        changes.set(key, entry.term);
+        if (ratio && ratio.from !== ratio.to) {
+          requireShape(entry.term[0] === 'vNat' || entry.term[0] === 'vInt');
+          const term = referenceTerm(id, entry.domain, current, field.value, ratio, index);
+          changes.set(key, [entry.term[0], term]);
+        } else {
+          requireShape(field.value === current);
+          changes.set(key, entry.term);
+        }
       }
       return encode(arg, changes);
     });

@@ -7,6 +7,7 @@ type Data = Item & { rawBytes: number; rawSha256: string };
 export type Pack = Data & { models: number; environmentBytes: number; environmentSha256: string };
 export type Manifest = {
   format: 'sizhi-proof-index'; version: 2; upstreamCommit: string; kernel: string; lean: string;
+  unitScaling?: boolean;
   models: [string, string, number][]; files: Item[]; shared: Data; shards: Pack[];
 };
 const hash = (s: string) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
@@ -19,6 +20,7 @@ const bad = () => new Error('证明分包索引不兼容，版本或模型位置
  * worker. A missing model cannot be substituted by the first pack. */
 export function preparePacks(m: Manifest, upstream: string) {
   if (!m || !upstream || m.version !== 2 || m.format !== 'sizhi-proof-index' || m.kernel !== proofKernel
+    || (m.unitScaling !== undefined && typeof m.unitScaling !== 'boolean')
     || m.lean !== '4.36.0' || m.upstreamCommit !== upstream || !Array.isArray(m.models) || !m.models.length
     || !Array.isArray(m.shards) || !size(m.shards.length, 4096) || !part(m.shared, 'common.gz.bin')
     || !Array.isArray(m.files) || m.files.length !== 2
@@ -60,7 +62,7 @@ export function preparePacks(m: Manifest, upstream: string) {
     const environmentSha256 = sha256Hex(JSON.stringify(slots ? { hashes, slots } : hashes));
     return {
       format: m.format, version: 2, kernel: m.kernel, upstreamCommit: upstream, lean: m.lean,
-      models, files: m.files,
+      models, files: m.files, ...(m.unitScaling === true ? { unitScaling: true } : {}),
       environmentBytes, environmentSha256, packs: { shared: m.shared, shards, slots },
     };
   };

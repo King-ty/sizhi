@@ -4,7 +4,7 @@ import {
   type ProofMode, type ProgressListener, type ProofTask, type Receipt, type ReceiptStore,
 } from './proof-progress.ts';
 import type { JsonValue, ModelSpec, ParamFieldSpec } from '../bridge/types.ts';
-import { bridgeGoal, proofSlot, ProofBudget, requireShape, Unsupported } from './bridge-proof.ts';
+import { bridgeGoal, proofSlot, referenceTerm, ProofBudget, requireShape, Unsupported } from './bridge-proof.ts';
 import { interruptible, type ProofHost, type Strategy } from '../proof/client.ts';
 import { acquireKernel } from '../proof/session.ts';
 import { proofDirectory, proofIndexPath, type ProofIndex } from '../proof/resources.ts';
@@ -87,12 +87,14 @@ function directGoal(ctx: Context, variables: Varying, index: ProofIndex) {
       const key = location(id, i, []);
       const variable = changes.get(key);
       if (variable === undefined) return constant(p, value);
-      const type = domain(p);
+      const ratio = claim!.scales?.[i];
+      const knownNat = !!ratio && p.kind === 'option-int' && p.typeLabel === 'Option Nat' && !p.allowedNumbers?.length;
+      const type = knownNat ? 'nat' : domain(p);
       requireShape(!domains[variable] || domains[variable] === type);
-      requireShape(value === variables[variable].current);
+      const term = referenceTerm(variable, type, variables[variable].current, value, ratio, index);
       domains[variable] = type;
       visited.add(key);
-      return ['x', variable];
+      return knownNat ? ['known', term] : term;
     }
     const term: Term = ['model', slot, ...model.params.map((p,i) => argument(p, claim.args[i], i))];
     if (model.result.typeLabel === 'Bool' && model.result.kind === 'bool') return ['boolean', term];
@@ -121,6 +123,16 @@ function directGoal(ctx: Context, variables: Varying, index: ProofIndex) {
 }
 
 export function independenceGoal(ctx: Context, variables: Varying, index: ProofIndex) {
+  // A multiplier selected by a different argument is fixed only while
+  // that selector is fixed. A varying selector needs a new piecewise goal.
+  const selectors = new Set<string>();
+  for (const claim of ctx.req.claims) for (const i of Object.keys(claim.scales ?? {})) {
+    const from = ctx.specs.get(claim.modelId)?.params[Number(i)]?.unitSource?.selection?.from;
+    if (typeof from === 'number') selectors.add(JSON.stringify([claim.id, from]));
+  }
+  for (const row of variables) for (const ref of row.refs) {
+    requireShape(!selectors.has(JSON.stringify([ref.claimId, ref.argIndex])));
+  }
   try { return directGoal(ctx, variables, index); }
   catch (error) {
     if (!(error instanceof Unsupported)) throw error;

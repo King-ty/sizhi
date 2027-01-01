@@ -10,6 +10,7 @@ export type Pins = Partial<Record<string, string>>;
 export interface ProofIndex {
   format: 'sizhi-proof-index';
   version: 1 | 2;
+  unitScaling?: boolean;
   packs?: Pick<Manifest, 'shared' | 'shards'> & { slots?: number[][] };
   upstreamCommit: string;
   kernel: string;

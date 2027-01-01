@@ -1,3 +1,4 @@
+import { conversionText, convertInteger, unitRatio, type UnitRatio } from '../ir/unit-scale.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import { resolvedUnit } from '../bridge/quantity.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
@@ -74,6 +75,7 @@ export function bindShared(claim: SelfCheckClaimInput, spec: ModelSpec, variable
   }
   if (!bindings.size) return claim;
   const shared: Record<number, string> = {};
+  const scales: Record<number, UnitRatio> = {};
   const evidence = [...claim.evidence ?? []];
   for (const [i, entry] of bindings) {
     const param = spec.params[i];
@@ -83,7 +85,14 @@ export function bindShared(claim: SelfCheckClaimInput, spec: ModelSpec, variable
     if (hasInterval(v) || typeof v === 'number') {
       if (!['int', 'option-int'].includes(param.kind)) throw new Error(label + ' 需要整数参数');
       const unit = resolvedUnit(param, args);
-      if (!unit || unit !== entry.unit) throw new Error(label + ' 的单位与变量不一致');
+      const ratio = unitRatio(entry.unit, unit);
+      if (!ratio) throw new Error(label + ' 的原单位与模型单位不明或没有固定换算关系');
+      scales[i] = ratio;
+      if (typeof v === 'number') {
+        const result = convertInteger(v, ratio);
+        if (typeof result !== 'number') throw new Error(label + ' ' + conversionText(ratio) + '，' + result);
+        args[i] = result;
+      }
       type = param.typeLabel === 'Int' ? 'Int' : 'Nat';
     } else if (!((param.kind === 'tri' && isTriStr(v) && v !== 'undetermined')
       || (param.kind === 'bool' && typeof v === 'boolean') || (param.kind === 'string' && typeof v === 'string')
@@ -96,5 +105,5 @@ export function bindShared(claim: SelfCheckClaimInput, spec: ModelSpec, variable
     shared[i] = entry.id;
     for (const source of entry.evidence) evidence.push({ ...source, argIndex: i });
   }
-  return { ...claim, args, shared, evidence };
+  return { ...claim, args, shared, scales, evidence };
 }

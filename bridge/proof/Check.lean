@@ -68,7 +68,7 @@ public def loadBase (input : String) (selection : String := "") : IO Loaded := d
 private def status := mkConst `CnLaw.Organization.FactStatus
 
 private def vocabulary : List String :=
-  ["yes", "no", "unknown", "boolYes", "boolNo", "boolean", "known", "missing", "signed", "negative",
+  ["yes", "no", "unknown", "boolYes", "boolNo", "boolean", "known", "missing", "signed", "negative", "scaleNat", "scaleInt",
    "both", "either", "invert", "implies", "choose", "legacy", "branches",
    "below", "above", "atMost", "atLeast", "equal",
    "vNull", "vBool", "vNat", "vInt", "vString", "vFin", "vChoice",

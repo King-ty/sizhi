@@ -67,5 +67,5 @@ export function exportProofPacks({ dir, out, prefix, kernel }) {
     return { ...write('pack-' + id + '.gz.bin', data.subarray(common.length)), models: part.models,
       environmentBytes: part.bytes, environmentSha256: part.sha256 };
   });
-  return { version: 2, lean: leanVersion, format: 'sizhi-proof-index', kernel, upstreamCommit: version, models: index, shared, shards };
+  return { version: 2, unitScaling: true, lean: leanVersion, format: 'sizhi-proof-index', kernel, upstreamCommit: version, models: index, shared, shards };
 }

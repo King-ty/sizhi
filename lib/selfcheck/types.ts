@@ -118,6 +118,7 @@ export type SharedInput = { id: string; value: JsonValue; unit?: import('../ir/u
 export interface SelfCheckClaimInput {
   /** Set by the resolver only. The wire format uses {ref} in args. */
   shared?: Record<number, string>;
+  scales?: Record<number, import('../ir/unit-scale.ts').UnitRatio>;
   id: string;
   modelId: string;
   args: JsonValue[];
@@ -139,7 +140,8 @@ export interface SelfCheckRequest {
 
 export interface SelfCheckReproducibility {
   variables?: SharedInput[];
-  sharedBindings?: { variable: string; claimId: string; modelId: string; argIndex: number; argument: JsonValue }[];
+  sharedBindings?: { variable: string; claimId: string; modelId: string; argIndex: number;
+    argument: JsonValue; ratio?: import('../ir/unit-scale.ts').UnitRatio }[];
   intervalLogic?: import('./interval-logic.ts').FormulaCoverage;
   intervals?: Record<string, import('./interval-run.ts').IntervalAssessment>;
   clockConversions?: (ClockConversion & { claimId: string; modelId: string })[];
