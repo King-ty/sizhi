@@ -8,7 +8,7 @@ interface Files {
 }
 
 // Each client owns its own set of handles, even when the file directory is shared.
-export function createReportStore(limit = 4, files?: Files) {
+export function createReportStore(limit = 4, files?: Files, allowFiles = () => true) {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('报告缓存数量须为正整数。');
   const readers = new Map<string, ReturnType<typeof reportReader>>();
   const saved = new Map<string, string | undefined>();
@@ -21,23 +21,25 @@ export function createReportStore(limit = 4, files?: Files) {
     remember(report: SelfCheckReport, resume?: string) {
       const reader = reportReader(report);
       const id = reader.summary.reportId;
-      files?.put(id, report);
+      const disk = files && allowFiles() ? files : undefined;
+      disk?.put(id, report);
       if (resume && report.keyFacts.dependence?.proofBatch?.status !== 'invalid-resume') {
         for (const [key, prior] of readers) {
           if (prior.summary.proofBatch?.continuation === resume) readers.delete(key);
         }
         for (const [key, token] of saved) if (token === resume) saved.delete(key);
       }
-      if (files) saved.set(id, reader.summary.proofBatch?.continuation);
+      if (disk) saved.set(id, reader.summary.proofBatch?.continuation);
       touch(id, reader);
       return reader.summary;
     },
     read(id: string, query: ReportQuery) {
-      if (files && saved.has(id) && !files.exists(id)) {
+      const disk = files && saved.has(id) && allowFiles() ? files : undefined;
+      if (disk && !disk.exists(id)) {
         saved.delete(id);
         readers.delete(id);
       }
-      const reader = readers.get(id) ?? (files && saved.has(id) ? reportReader(files.get(id), id) : undefined);
+      const reader = readers.get(id) ?? (disk && saved.has(id) ? reportReader(disk.get(id), id) : undefined);
       if (!reader) throw new Error('报告已失效或不属于本会话，请使用最新报告 ID。');
       const result = reader.read(query);
       touch(id, reader);

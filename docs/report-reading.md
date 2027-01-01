@@ -41,4 +41,6 @@ MCP 通过同一次会话读取。下面是一组参数示意，报告 ID 和项
 
 ## 本机文件和会话
 
-用 `sizhi config set save-reports on` 明确允许保存分级摘要对应的报告，关闭用 `off`。报告可能含原话。已有会话需重开以读取新设置；普通 `selfcheck` 在 `--summary` 时按该开关决定是否写入专用目录并输出 `storage: "file"`（带可回查 `reportId`）或 `storage: "none"`（不含 `reportId` 与 `nextCall`），MCP 在返回分级摘要时同样按开关落盘并仅留会话内句柄。关闭 `save-reports` 不删除历史文件，但 `report list` 不再列出可回查编号、`report show <id>` 拒绝按编号读取；仍可用 `sizhi report show --file report.json` 查看自有导出文件（输出不附带会话内可回查的 `reportId`），并用 `sizhi report clean --dry-run` 预览、确认后加 `--yes` 清理受管目录中的历史报告。`sizhi config set report-limit 4` 设置会话内最近使用的份数（正整数）。删除单份用 `sizhi report delete <id> --yes`。清理只作用于专用目录中的报告文件，不触碰用户自有导出文件与正式快照。正式快照需另行授权。
+用 `sizhi config set save-reports on` 明确允许保存分级摘要对应的报告，关闭用 `off`。报告可能含原话。已连接的 stdio 和 HTTP MCP 在下一次访问报告文件前检查保存许可，无需重启。关闭时保留会话内存中的结果，已淘汰的结果不能从磁盘读回。重新开启后不会补存关闭期间的报告。配置丢失、损坏或不可读时禁止自动读写报告文件。缓存容量 `report-limit` 在新会话生效。
+
+普通 `selfcheck` 在 `--summary` 时按该开关决定是否写入专用目录并输出 `storage: "file"`（带可回查 `reportId`）或 `storage: "none"`（不含 `reportId` 与 `nextCall`），MCP 在返回分级摘要时同样按开关落盘并仅留会话内句柄。关闭 `save-reports` 不删除历史文件，但 `report list` 不再列出可回查编号、`report show <id>` 拒绝按编号读取；仍可用 `sizhi report show --file report.json` 查看自有导出文件（输出不附带会话内可回查的 `reportId`），并用 `sizhi report clean --dry-run` 预览、确认后加 `--yes` 清理受管目录中的历史报告。`sizhi config set report-limit 4` 设置会话内最近使用的份数（正整数）。删除单份用 `sizhi report delete <id> --yes`。清理只作用于专用目录中的报告文件，不触碰用户自有导出文件与正式快照。正式快照需另行授权。

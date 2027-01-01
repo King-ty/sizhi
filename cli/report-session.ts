@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { reportCategories, reportViews } from '../lib/selfcheck/report-reader.ts';
 import { createReportStore } from '../lib/app/report-store.ts';
-import { readPreferences } from '../adapters/node-network.ts';
+import { sessionPreferences, type Preferences } from '../adapters/node-network.ts';
 import { reportFiles } from '../adapters/node-report-files.ts';
 
 export const readReportSchema = z.strictObject({
@@ -15,8 +15,10 @@ export const readReportSchema = z.strictObject({
 });
 
 /** Created once per actual client session. Retain only results, never requests. */
-export function reportSession(prefs = readPreferences()) {
-  const store = createReportStore(prefs.reportLimit, prefs.saveReports === true ? reportFiles() : undefined);
+export function reportSession(prefs?: Preferences) {
+  const current = sessionPreferences();
+  const limit = (prefs ?? current())?.reportLimit;
+  const store = createReportStore(limit, reportFiles(), () => current()?.saveReports === true);
   return {
     ...store,
     read(input: z.infer<typeof readReportSchema>) {

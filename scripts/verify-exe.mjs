@@ -440,10 +440,12 @@ async function verifySmall({ tmp, summary, binName, report }) {
     report.checks.smallOfflineCacheRerun = { code: offRun.code, overall: offPass.overall, serverListening: httpSrv.server.listening };
     assertTrue(offRun.code === 0 && offPass.overall === 'pass', `--offline 离线缓存复跑失败：${offRun.stderr.slice(0, 300)}`);
 
+    const policyDir = path.join(tmp, 'live-mcp-policy');
+    const policyEnv = { ...baseEnv, SIZHI_CONFIG_DIR: policyDir };
     await withMcpClient({
       command: smallBin,
       args: ['mcp'],
-      env: { ...cleanEnv(homeDir, tmp), SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir, SIZHI_BASE_URL: httpSrv.url, SIZHI_SEARCH_SQLITE_DIR: sqliteInstallDir },
+      env: { ...policyEnv, SIZHI_OFFLINE: '1', SIZHI_CACHE_DIR: cacheDir, SIZHI_BASE_URL: httpSrv.url, SIZHI_SEARCH_SQLITE_DIR: sqliteInstallDir },
       cwd: cleanCwd,
     }, async (client) => {
       const tools = await client.listTools();
@@ -454,6 +456,20 @@ async function verifySmall({ tmp, summary, binName, report }) {
         'stdio MCP 应保留七个只读工具并另设快照请求');
       const pr = await client.callTool({ name: 'legal_selfcheck', arguments: { request: JSON.parse(fs.readFileSync(PASS_EX, 'utf8')) } });
       assertTrue(pr.isError !== true && parseTool(pr).overall === 'pass', 'MCP stdio legal_selfcheck pass 失败');
+
+      const liveDir = path.join(policyDir, 'reports-v1');
+      assertTrue(!fs.existsSync(liveDir), '默认 MCP 不应写报告文件');
+      for (const setting of ['on', 'off', 'on']) {
+        const set = await runBin(smallBin, ['config', 'set', 'save-reports', setting], { env: policyEnv, cwd: cleanCwd });
+        assertTrue(set.code === 0, '另一进程切换保存设置失败');
+        const latest = parseTool(await client.callTool({ name: 'legal_selfcheck', arguments: {
+          request: JSON.parse(fs.readFileSync(PASS_EX, 'utf8')), proveDependence: false,
+        } }));
+        assertTrue(latest.overall === 'pass' && /^[a-f0-9]{32}$/.test(latest.reportId), '已连接的 MCP 应返回摘要');
+        assertTrue(fs.existsSync(path.join(liveDir, latest.reportId + '.json')) === (setting === 'on'), '已连接的 MCP 未遵守最新保存许可');
+      }
+      assertTrue(fs.readdirSync(liveDir).length === 2, '重开保存后不得补存');
+      report.checks.mcpLiveReportPolicy = { ok: true, saved: 2 };
 
       const sSearchMcp = await client.callTool({ name: 'legal_search', arguments: { query: '哺乳', limit: 3 } });
       assertTrue(sSearchMcp.isError !== true && parseTool(sSearchMcp).articleHits.length > 0, 'MCP stdio 离线缓存 legal_search(scan) 失败');
