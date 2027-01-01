@@ -114,7 +114,7 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
           : '粘贴 Agent 生成的 JSON，或从本机选择文件。切换功能会保留本次输入和报告，刷新或关闭页面后清除。'}</p>
         <details className="small" data-testid={prefix + '-interval-help'}>
           <summary>金额只知道范围时怎样填写</summary>
-          <p>在一个整数参数处填入明确的上下界和模型单位。例中 180 至 190 元按分输入。引用完整区间原话，不能把两个独立金额拼成范围。</p>
+          <p>在一个整数参数处填入明确的上下界和模型单位。例中 180 至 190 元按分输入。引用完整区间原话，不能把两个独立金额拼成范围。大于用 gt，小于用 lt，含边界用 gte 或 lte。只给出一端时请省略另一端。</p>
           <pre>{JSON.stringify({ interval: { unit: 'fen', gte: 18000, lte: 19000 } }, null, 2)}</pre>
           <p>只有经过证明的端点法或完整分段才能确认跨多个整数的统一结果。结果不同或证明不适用时，请看报告中的具体原因。</p>
         </details>
