@@ -61,7 +61,8 @@ test('mapping converts units, constants and extracts tuple/field results', () =>
       { argIndex: 1, source: 'var', varId: 'amountYuan', factor: 100 },
     ],
   };
-  assert.deepEqual(buildModelArgs(mapping, { amountYuan: 20 }), ['established', 2000]);
+  assert.deepEqual(buildModelArgs(mapping, { amountYuan: 20 },
+    [{ id: 'amountYuan', label: '金额', type: 'int', unit: 'yuan' }], modelSpec), ['established', 2000]);
   assert.equal(extractModelConclusion(['negated', 'established'], { kind: 'index', index: 0 }), 'negated');
   assert.equal(extractModelConclusion({ ok: true }, { kind: 'field', field: 'ok' }), 'established');
   assert.equal(extractModelConclusion({ bad: 1 }, { kind: 'field', field: 'missing' }), null);

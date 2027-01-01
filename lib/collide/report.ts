@@ -1,3 +1,4 @@
+import { conversionLine } from './input-conversion.ts';
 import type { ResultExtract } from './result-conversion.ts';
 import { triToZh } from '../ir/print.ts';
 import type { Tri } from '../ir/types.ts';
@@ -107,6 +108,9 @@ export function renderMarkdownReport(r: CollisionReport): string {
   lines.push('');
   lines.push(`- 有效比较 ${r.validCount} 组，其中含未确定值 ${r.unknownCount} 组。执行失败 ${r.executionFailureCount} 组，提取失败 ${r.extractionFailureCount} 组。`);
   if (r.conversion) lines.push(`- 结果转换 \`${JSON.stringify(r.conversion)}\``);
+  if (r.firstConversion) {
+    lines.push('', '### 首个有效数值输入 #' + r.firstConversion.index, ...r.firstConversion.values.map(c => '- ' + conversionLine(c)), '');
+  }
   for (const f of r.failures) lines.push(`- 输入 #${f.index} · ${f.reason}`);
   lines.push('');
   const article = r.sources?.lockedArticle;
@@ -149,6 +153,7 @@ export function renderMarkdownReport(r: CollisionReport): string {
         const val = typeof v === 'string' ? triToZh(v as Tri) : String(v);
         lines.push(`| ${k} | ${val} |`);
       }
+      for (const item of c.conversions ?? []) lines.push('| 实际换算 | ' + conversionLine(item) + ' |');
       lines.push(`| 草案结论 | ${triToZh(c.draftConclusion)} |`);
       lines.push(`| 模型输出结论 | ${triToZh(c.modelConclusion)} |`);
       if (c.simplified) lines.push('', `经实算复核的简化输入 ${JSON.stringify(c.simplified.input)}`);

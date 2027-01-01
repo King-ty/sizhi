@@ -1,3 +1,4 @@
+import { conversionLine } from './input-conversion.ts';
 import { ruleToZhLines, triToZh } from '../ir/print.ts';
 import { conflictLabels, relationLabels, type CollisionSummary } from './engine.ts';
 import { comparisonLine, countLine } from './report.ts';
@@ -43,8 +44,12 @@ export function multiHeadline(r: MultiResult) {
 function detail(s: CollisionSummary) {
   const lines = [countLine(s), comparisonLine(s), `有效 ${s.validCount} 组，冲突 ${s.conflictCount} 组。`,
     ...s.notes, ...s.failures.map(f => `- 输入 #${f.index} · ${f.reason}`)];
+  if (s.firstConversion) {
+    lines.push('首个有效数值输入 #' + s.firstConversion.index, ...s.firstConversion.values.map(c => '- ' + conversionLine(c)));
+  }
   for (const c of [...s.cases, ...s.otherDifferences]) {
     lines.push(`- ${relationLabels[c.relation]} · 草案${triToZh(c.draftConclusion)} · 目标${triToZh(c.modelConclusion)} · 输入 ${JSON.stringify(c.input)} · 参数 ${JSON.stringify(c.modelArgs)}`);
+    for (const line of c.conversions ?? []) lines.push('  - ' + conversionLine(line));
     if (c.simplified) lines.push(`  - 简化后实算复核 ${JSON.stringify(c.simplified.input)}`);
   }
   return lines;
