@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { EXAMPLE_NAMES, SKILL_DIR_NAME, loadRecords, saveRecords, writeFileAtomic,
+import { EXAMPLE_NAMES, SKILL_DIR_NAME, loadRecords, readReceipt, saveRecords, writeFileAtomic,
   type Receipt, type SharedSkill } from './install-records.ts';
 import { REPO_ROOT } from './node-runtime.ts';
 
@@ -191,6 +191,30 @@ function validateAgentOpt(agent?: string): asserts agent is AgentKey | 'auto' | 
   }
 }
 
+type PresetTarget = Target & Candidate;
+
+// Only probe the selected scope and known receipt paths. Never walk the
+// user's directories or let a copied record redirect an automatic operation.
+function recordedTargets(candidates: PresetTarget[], opts: IntegrationOptions) {
+  const selected = new Map<string, PresetTarget>();
+  for (const target of candidates) {
+    const { receipt } = readReceipt(target.configPath);
+    if (!receipt || receipt.tool !== 'sizhi' || receipt.configPath !== target.configPath) continue;
+    if (!target.shared?.skillOnly && isPlainObject(receipt.serverEntry)
+      && receipt.serverEntrySha256 === sha256Hex(canonical(receipt.serverEntry))) {
+      selected.set('mcp:' + target.configPath, target);
+      if (!target.shared) continue;
+    }
+    if (opts.skipSkill || !receipt.skillDir || !Object.keys(receipt.skillFiles).length) continue;
+    const dir = path.resolve(receipt.skillDir);
+    if (dir !== path.join(target.skillBase, SKILL_DIR_NAME)) continue;
+    // Old Code/Desktop receipts and the shared Claude receipt denote one Skill.
+    const owner = target.shared ? candidates.find(t => t.shared?.skillOnly && t.configPath === dir) : target;
+    if (owner) selected.set('skill:' + dir, owner);
+  }
+  return [...selected.values()];
+}
+
 export function resolveSingleTarget(opts: IntegrationOptions, action: Action): Target {
   validateAgentOpt(opts.agent);
   if (opts.configPath && opts.scope) {
@@ -243,24 +267,30 @@ export function resolveSingleTarget(opts: IntegrationOptions, action: Action): T
   const scope = opts.scope;
   const candidates = Object.keys(AGENT_PRESETS)
     .filter((key): key is AgentKey => Object.hasOwn(AGENT_PRESETS, key))
-    .filter(k => k !== 'claude' && !(opts.scope === 'project' && k === 'claude-desktop'))
+    .filter(k => !(opts.scope === 'project' && k === 'claude-desktop'))
     .map((k) => buildPresetTarget(k, scope, opts));
-  const existing = candidates.filter((t) => fs.existsSync(t.configPath));
+  const recorded = recordedTargets(candidates, opts);
+  const existing = recorded.length ? recorded
+    : candidates.filter(t => !t.shared?.skillOnly && fs.existsSync(t.configPath));
   if (existing.length === 1) {
-    return { ...existing[0], autoPicked: true };
+    const target = existing[0];
+    if (target.shared?.skillOnly && opts.withMcp) {
+      return resolveSingleTarget({ ...opts, agent: target.agentKey }, action);
+    }
+    return { ...target, autoPicked: true };
   }
   if (existing.length > 1) {
     const lines = existing.map((t, i) => `  ${i + 1}) ${t.agentLabel} -> ${t.configPath}`).join('\n');
     throw classedError(
       'SIZHI_AMBIGUOUS_AGENT',
-      `--agent auto 检测到多个已存在的 ${opts.scope === 'user' ? '全局' : '项目级'}配置文件，拒绝擅自多选/批量写入：\n${lines}\n请用 --agent <${Object.keys(AGENT_PRESETS).join('|')}> 明确指定其中一个`,
+      `--agent auto 检测到多个已存在的 ${opts.scope === 'user' ? '全局' : '项目级'}${recorded.length ? '安装目标' : '配置文件'}，拒绝擅自多选/批量写入：\n${lines}\n请用 --agent <${Object.keys(AGENT_PRESETS).join('|')}> 明确指定其中一个`,
       1,
       { candidates: existing.map((t) => ({ agentKey: t.agentKey, agentLabel: t.agentLabel, configPath: t.configPath })) },
     );
   }
   throw classedError(
     'SIZHI_NO_AGENT_FOUND',
-    `在当前 ${opts.scope === 'user' ? '全局用户级' : '项目级'}范围内没有找到已存在的 Agent 配置文件（auto 模式不擅自新建任何配置）。请显式传 --agent <claude-code|cursor|claude-desktop|vscode> 指定目标，或传 --config 指定配置文件路径`,
+    `在当前 ${opts.scope === 'user' ? '全局用户级' : '项目级'}范围内没有找到有效安装记录或 Agent 配置文件（auto 模式不擅自新建任何配置）。请显式传 --agent <claude-code|cursor|claude-desktop|vscode> 指定目标，或传 --config 指定配置文件路径`,
     1,
   );
 }
