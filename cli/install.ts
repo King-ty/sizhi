@@ -13,6 +13,7 @@ import { REPO_ROOT } from './node-runtime.ts';
 const MCP_ENTRY_KEY = 'sizhi';
 const IS_BUNDLED = Boolean(globalThis.__SIZHI_BUNDLED__);
 export const AGENT_PRESETS = {
+  universal: { label: '通用 Skill', configKey: 'mcpServers', projectConfigRel: [], skillRel: ['.agents', 'skills'] },
   claude: { label: 'Claude（共享 Skill）', configKey: 'mcpServers', projectConfigRel: [], skillRel: ['.claude', 'skills'] },
   'claude-code': { label: 'Claude Code', configKey: 'mcpServers', projectConfigRel: ['.mcp.json'], skillRel: ['.claude', 'skills'] },
   cursor: { label: 'Cursor', configKey: 'mcpServers', projectConfigRel: ['.cursor', 'mcp.json'], skillRel: ['.cursor', 'skills'] },
@@ -50,6 +51,8 @@ export interface IntegrationOptions {
   withMcp?: boolean;
   overwriteApproved?: boolean;
   adoptExistingMcp?: boolean;
+  /** Selected separately in the interactive universal installer. */
+  mcpClient?: AgentKey;
   force?: boolean;
   removeModified?: boolean;
   dryRun?: boolean;
@@ -167,10 +170,11 @@ function buildPresetTarget(agentKey: AgentKey, scope: Scope, opts: IntegrationOp
     userConfigPathFor(key, homeDir, opts.platform || process.platform, opts.processEnv || process.env);
   const skillRootBase = scope === 'user' ? homeDir : projectDir;
   const skillBase = opts.skillDir ? path.resolve(opts.skillDir) : path.join(skillRootBase, ...preset.skillRel);
-  const skillOnly = agentKey === 'claude';
+  const skillOnly = agentKey === 'claude' || agentKey === 'universal';
   const configPath = skillOnly ? path.join(skillBase, SKILL_DIR_NAME)
     : scope === 'project' && preset.projectConfigRel ? path.join(projectDir, ...preset.projectConfigRel) : clientConfig(agentKey);
-  const shared = skillOnly || agentKey === 'claude-code' || agentKey === 'claude-desktop'
+  const shared = agentKey === 'universal' ? { skillOnly: true, legacyConfigs: [] }
+    : skillOnly || agentKey === 'claude-code' || agentKey === 'claude-desktop'
     ? { skillOnly, legacyConfigs: scope === 'project' ? [path.join(projectDir, '.mcp.json')]
       : [clientConfig('claude-code'), clientConfig('claude-desktop')] } : undefined;
   return {
@@ -197,9 +201,16 @@ type PresetTarget = Target & Candidate;
 // user's directories or let a copied record redirect an automatic operation.
 function recordedTargets(candidates: PresetTarget[], opts: IntegrationOptions) {
   const selected = new Map<string, PresetTarget>();
+  let requiresSkillDir = false;
   for (const target of candidates) {
     const { receipt } = readReceipt(target.configPath);
     if (!receipt || receipt.tool !== 'sizhi' || receipt.configPath !== target.configPath) continue;
+    if (!opts.skipSkill && receipt.skillDir && Object.keys(receipt.skillFiles).length
+      && path.resolve(receipt.skillDir) !== path.join(target.skillBase, SKILL_DIR_NAME)) {
+      // Do not follow an unexpected path or turn a custom install into a second copy.
+      requiresSkillDir = true;
+      continue;
+    }
     if (!target.shared?.skillOnly && isPlainObject(receipt.serverEntry)
       && receipt.serverEntrySha256 === sha256Hex(canonical(receipt.serverEntry))) {
       selected.set('mcp:' + target.configPath, target);
@@ -207,15 +218,45 @@ function recordedTargets(candidates: PresetTarget[], opts: IntegrationOptions) {
     }
     if (opts.skipSkill || !receipt.skillDir || !Object.keys(receipt.skillFiles).length) continue;
     const dir = path.resolve(receipt.skillDir);
-    if (dir !== path.join(target.skillBase, SKILL_DIR_NAME)) continue;
     // Old Code/Desktop receipts and the shared Claude receipt denote one Skill.
     const owner = target.shared ? candidates.find(t => t.shared?.skillOnly && t.configPath === dir) : target;
     if (owner) selected.set('skill:' + dir, owner);
   }
+  if (!selected.size && requiresSkillDir) {
+    throw usageError('发现非标准 Skill 目录的安装记录，请用 --skill-dir 指定原目录或用 --agent 选择目标。');
+  }
   return [...selected.values()];
 }
 
+export function isUniversalAlias(agent?: string) {
+  return agent === 'codex' || agent === 'kimi-code' || agent === 'kimi';
+}
+
+function universalTarget(scope: Scope, opts: IntegrationOptions): PresetTarget {
+  const skill = buildPresetTarget('universal', scope, opts);
+  if (!opts.withMcp && !opts.skipSkill) return skill;
+  const clients = (['claude-code', 'cursor', 'claude-desktop', 'vscode'] as const)
+    .filter(key => scope === 'user' || AGENT_PRESETS[key].projectConfigRel !== null)
+    .map(key => buildPresetTarget(key, scope, opts));
+  const client = clients.find(candidate => candidate.agentKey === opts.mcpClient);
+  if (!client) throw classedError('SIZHI_MCP_CLIENT',
+    'MCP 需单独选择客户端。脚本请用 --agent 指定客户端，只注册 MCP 可加 --no-skill。', 1,
+    { candidates: clients });
+  if (opts.skipSkill) return client;
+  if (readReceipt(client.configPath).receipt?.skillDir) {
+    throw usageError('这个客户端已有专用安装，请使用原目标升级，或用 --no-skill 单独管理 MCP。');
+  }
+  return { ...client, agentLabel: '通用 Skill + ' + client.agentLabel, skillBase: skill.skillBase,
+    shared: { skillOnly: false, legacyConfigs: [] } };
+}
+
 export function resolveSingleTarget(opts: IntegrationOptions, action: Action): Target {
+  if (isUniversalAlias(opts.agent)) {
+    if (opts.withMcp || opts.skipSkill || opts.configPath) {
+      throw usageError('此名称仅用于通用 Skill。该客户端的 MCP 请按客户端说明单独配置。');
+    }
+    return resolveSingleTarget({ ...opts, agent: 'universal' }, action);
+  }
   validateAgentOpt(opts.agent);
   if (opts.configPath && opts.scope) {
     throw usageError('--config 与 --scope 不能同时指定，请二选一');
@@ -251,6 +292,7 @@ export function resolveSingleTarget(opts: IntegrationOptions, action: Action): T
   }
 
   const agent = opts.agent || 'auto';
+  if (agent === 'universal') return universalTarget(opts.scope, opts);
   if (agent === 'claude-desktop' && opts.scope === 'project' && !opts.withMcp && !opts.skipSkill
     && (action === 'uninstall' || opts.optionalMcp)) return buildPresetTarget('claude', opts.scope, opts);
   if (agent === 'claude' && (opts.withMcp || opts.skipSkill)) {
@@ -270,6 +312,10 @@ export function resolveSingleTarget(opts: IntegrationOptions, action: Action): T
     .filter(k => !(opts.scope === 'project' && k === 'claude-desktop'))
     .map((k) => buildPresetTarget(k, scope, opts));
   const recorded = recordedTargets(candidates, opts);
+  // An MCP config on its own says nothing about the preferred Skill location.
+  if (!recorded.length && action === 'install' && opts.optionalMcp) {
+    return universalTarget(scope, opts);
+  }
   const existing = recorded.length ? recorded
     : candidates.filter(t => !t.shared?.skillOnly && fs.existsSync(t.configPath));
   if (existing.length === 1) {
@@ -290,7 +336,7 @@ export function resolveSingleTarget(opts: IntegrationOptions, action: Action): T
   }
   throw classedError(
     'SIZHI_NO_AGENT_FOUND',
-    `在当前 ${opts.scope === 'user' ? '全局用户级' : '项目级'}范围内没有找到有效安装记录或 Agent 配置文件（auto 模式不擅自新建任何配置）。请显式传 --agent <claude-code|cursor|claude-desktop|vscode> 指定目标，或传 --config 指定配置文件路径`,
+    `在当前 ${opts.scope === 'user' ? '全局用户级' : '项目级'}范围内没有找到有效安装记录或 Agent 配置文件（auto 模式不擅自新建任何配置）。请显式传 --agent <universal|claude|claude-code|cursor|claude-desktop|vscode> 指定目标，或传 --config 指定配置文件路径`,
     1,
   );
 }
@@ -542,7 +588,7 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
   const item = {
     ok: true,
     action: 'install' as const,
-    configPath: p.configPath,
+    configPath: p.records.skillOnly ? null : p.configPath,
     configKey: p.configKey,
     command: p.command,
     args: p.args,
@@ -747,7 +793,7 @@ export function uninstallAgentIntegration(opts: IntegrationOptions = {}) {
   const item = {
     ok: true,
     action: 'uninstall' as const,
-    configPath: p.configPath,
+    configPath: p.records.skillOnly ? null : p.configPath,
     configKey: p.configKey,
     scopeLabel: p.scopeLabel,
     agentLabel: p.agentLabel,

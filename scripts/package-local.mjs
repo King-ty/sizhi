@@ -140,7 +140,7 @@ export async function buildLocalPackages(opts = {}) {
   fs.writeFileSync(path.join(smallStage, 'runtime-index.json'), JSON.stringify(offered) + '\n');
   await buildLightweightWebUiToStage(smallStage);
   fs.cpSync(path.join(smallStage, 'web-ui'), path.join(offlineStage, 'web-ui'), { recursive: true });
-  const agentHelp = '接入 Agent 默认只安装 Skill。终端可分步选择。脚本用 --setup-agent --scope user --agent cursor --yes，选装 MCP 再加 --with-mcp。PowerShell 用 -SetupAgent -Scope user -Agent cursor -Yes，选装用 -WithMcp。';
+  const agentHelp = '首次接入默认使用通用目录 .agents/skills。终端可分步选择。脚本用 --setup-agent --scope user --yes，PowerShell 用 -SetupAgent -Scope user -Yes。选装专用 Skill 和 MCP 可追加 --agent cursor --with-mcp 或 -Agent cursor -WithMcp。';
   fs.writeFileSync(path.join(smallStage, 'README-PACKAGE.txt'), [
     '司直 sizhi 小首包（不含模型 WASM 分包；首次调用自动从静态资源站拉取并缓存）',
     agentHelp,

@@ -483,6 +483,22 @@ async function verifySmall({ tmp, summary, binName, report }) {
     assertTrue(defaultUninst.code === 0 && fs.readFileSync(defaultCfgPath, 'utf8') === defaultOrigRaw, 'Skill-only uninstall 不得改动已有 MCP 配置');
     report.checks.defaultCliSkillInstallUninstall = { ok: true, configUntouched: true };
 
+    const projectRoot = path.join(tmp, 'universal project');
+    const sharedDir = path.join(projectRoot, '.agents', 'skills', 'legal-verifier');
+    const projectArgs = ['--scope', 'project', '--project-dir', projectRoot, '--yes', '--json'];
+    /** @param {'install'|'uninstall'} action */
+    const sharedRun = async action => parseJsonOut(await runBin(smallBin, [action, ...projectArgs],
+      { env: baseEnv, cwd: cleanCwd }), action + ' universal Skill');
+    const shared = await sharedRun('install');
+    assertTrue(shared.skillDir === sharedDir && !shared.managesMcp && fs.existsSync(path.join(sharedDir, 'SKILL.md'))
+      && fs.readdirSync(path.join(sharedDir, 'examples')).length === 3
+      && fs.readdirSync(projectRoot).join() === '.agents' && fs.existsSync(shared.receiptPath), '项目首次安装应仅写入通用 Skill 和安装记录');
+    assertTrue(!(await sharedRun('install')).changed, '通用 Skill 重装应复用原位置');
+    const removedShared = await sharedRun('uninstall');
+    assertTrue(removedShared.removedFiles.length === 4 && !fs.existsSync(shared.receiptPath)
+      && !fs.existsSync(path.join(sharedDir, 'SKILL.md')), '项目级自动卸载未移除通用 Skill 和记录');
+    report.checks.universalSkillInstallUpgradeUninstall = { ok: true, examples: 3, managedMcp: false };
+
     // 第 74/75 项：真实二进制 config set save-reports 与 report list/show/clean 隔离闭环（仅在显式 --summary 时落盘）
     const repEnv = { ...baseEnv, SIZHI_CONFIG_DIR: path.join(tmp, 'report-policy-prefs') };
     const repCommonArgs = ['--base-url', httpSrv.url, '--cache-dir', cacheDir];

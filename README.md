@@ -1,6 +1,6 @@
 # sizhi（司直）— 给 AI 法律回答「验真」的规则核验器
 
-> **本地接入** · 首次运行 `sizhi install` 默认使用 CLI 和 Skill（不修改 MCP 配置）；需要注册 MCP 时加 `--with-mcp`，`--no-skill` 保留只注册 MCP 的兼容用法。交互环境可分步选择，脚本环境需指定范围并使用 `--yes`。分级报告可经 `--summary` 与 `sizhi report` 在本机授权范围内回查，详见[报告读取和清理](docs/report-reading.md)。
+> **本地接入** · 首次运行 `sizhi install` 时选择用户级或项目级，默认使用 CLI 和 [通用 Skill](docs/agent-installation.md)（`.agents/skills/legal-verifier/`）。升级沿用已登记的位置。需要 MCP 时选择具体客户端，`--no-skill` 可单独管理 MCP。交互环境可分步选择，脚本环境需指定范围并使用 `--yes`。分级报告可经 `--summary` 与 `sizhi report` 在本机授权范围内回查，详见[报告读取和清理](docs/report-reading.md)。
 
 > **许可证与边界（先读）**
 > - 许可证为 **MITNC-1.1**（`LicenseRef-MITNC-1.1`，源码可见许可，非 OSI 开源定义），版权 `Copyright (c) 2026 King-ty`，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。上游模型库 `lean-cn-law` 以 git submodule 固定版本引用并保持其 Apache-2.0 授权，不把上游源码复制进本仓库。
@@ -126,17 +126,17 @@ npm run package:local -- --with-extensions    # 另提供 SQLite、Z3、Lean 证
 npm run package:local -- --profile full      # 完整离线版
 
 # 在解压后的发行包目录内安装（自动校验包内 SHA256SUMS）：
-bash install.sh --prefix ~/.local --setup-agent --scope user --agent cursor
+bash install.sh --prefix ~/.local --setup-agent --scope user
 # Windows PowerShell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -SetupAgent -Scope user -Agent cursor
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -SetupAgent -Scope user
 ```
 
-安装脚本只在指定 `--setup-agent`（PowerShell 用 `-SetupAgent`）时接入 Agent。默认只装 Skill。加装 MCP 用 `--with-mcp`（`-WithMcp`），仅注册 MCP 用 `--no-skill`（`-NoSkill`）。首次交互会单独询问报告保存许可。脚本无人值守时显式指定范围并加 `--yes`（`-Yes`），这不会开启报告保存。取消接入不影响已安装的 CLI。只需预览接入计划时直接用 `sizhi install --dry-run` 并指定范围。
+安装脚本只在指定 `--setup-agent`（PowerShell 用 `-SetupAgent`）时接入 Agent。首次接入默认只装通用 Skill。指定客户端可安装到专用目录，例如 `--agent cursor`（`-Agent cursor`）。加装对应 MCP 用 `--with-mcp`（`-WithMcp`），仅注册 MCP 用 `--no-skill`（`-NoSkill`）。首次交互会单独询问报告保存许可。脚本无人值守时显式指定范围并加 `--yes`（`-Yes`），这不会开启报告保存。取消接入不影响已安装的 CLI。只需预览接入计划时直接用 `sizhi install --dry-run` 并指定范围。
 
 - 直接运行二进制：`./sizhi --version`、`./sizhi selfcheck <bundle.json>`（退出码 `0`/`1`/`2`）。
 - 多份自证用 `./sizhi selfcheck a.json b.json c.json --compact`。按输入顺序返回 `sizhi-selfcheck-batch` v1，`results[]` 含从 0 起的 `index`、文件名 `source`、`status`、`exitCode` 和 `report` 或 `error`。任一读取、格式或运行错误退出 2，其余有打回退出 1，全通过退出 0。加 `--text` 分段看诊断。单份沿用原协议，`--stdin` 一次只读一份，不能与文件混用。
-- [Claude 共享 Skill、独立 MCP 和旧安装升级](docs/agent-installation.md)
-- 安全接入 Agent（`install` / `uninstall`）：目标三选一——`--scope user`（全局用户级）或 `--scope project [--project-dir <目录>]`（项目级，Claude Code 写 `<项目>/.mcp.json`、Cursor 写 `.cursor/mcp.json`、VS Code 写 `.vscode/mcp.json`），或直接 `--config <配置文件> [--skill-dir <目录>]` 显式指定；不默认写全局，`--agent auto` 遇到多个候选不擅自多选。默认打印中文计划（含目标配置/Skill 路径、备份位置与重启 Agent 提醒），支持 `--dry-run` 零写入预览；交互终端询问确认，非交互环境必须显式传 `--yes` 才写盘，`--json` 输出纯 JSON。安装前做带时间戳的备份（不覆盖旧备份），并写安装记录文件 `<配置>.sizhi-install.json`（记录写入条目与文件 SHA-256 哈希）：有记录且未改过的条目可直接升级（如换新版二进制路径）；来历不明或被改过的同名条目/Skill 文件默认拒绝覆盖（交互确认或 `--force` 才覆盖，覆盖前备份）。卸载只锁定单一目标：未改动项正常删除，被改过或无记录的项只给「保留 / 清除」两档（交互询问默认保留；非交互默认保留、`--force` 清除），逐项输出 `keptItems`；只清理记录内且未改动的 Skill 文件（含 `SKILL.md` 与 3 个示例），原有配置文件绝不删除，仅本次新建且清空后的配置文件会移除。写入 `command` 为二进制绝对路径、`args: ["mcp"]`，保留其他配置与 CRLF/缩进格式；测试只用临时目录。
+- [通用 Skill、Claude 共享目录、独立 MCP 和旧安装升级](docs/agent-installation.md)
+- 安全接入 Agent（`install` / `uninstall`）：目标三选一——`--scope user`（全局用户级）或 `--scope project [--project-dir <目录>]`（项目级，Claude Code 写 `<项目>/.mcp.json`、Cursor 写 `.cursor/mcp.json`、VS Code 写 `.vscode/mcp.json`），或直接 `--config <配置文件> [--skill-dir <目录>]` 显式指定；不默认写全局，`--agent auto` 遇到多个候选不擅自多选。默认打印中文计划（含目标配置/Skill 路径、备份位置与重启 Agent 提醒），支持 `--dry-run` 零写入预览；交互终端询问确认，非交互环境必须显式传 `--yes` 才写盘，`--json` 输出纯 JSON。安装前做带时间戳的备份（不覆盖旧备份），并写安装记录文件 `<配置>.sizhi-install.json` 或共享目录旁的 `legal-verifier.sizhi-install.json`（记录写入条目与文件 SHA-256 哈希）：有记录且未改过的条目可直接升级（如换新版二进制路径）；来历不明或被改过的同名条目/Skill 文件默认拒绝覆盖（交互确认或 `--force` 才覆盖，覆盖前备份）。卸载只锁定单一目标：未改动项正常删除，被改过或无记录的项只给「保留 / 清除」两档（交互询问默认保留；非交互默认保留、`--force` 清除），逐项输出 `keptItems`；只清理记录内且未改动的 Skill 文件（含 `SKILL.md` 与 3 个示例），原有配置文件绝不删除，仅本次新建且清空后的配置文件会移除。写入 `command` 为二进制绝对路径、`args: ["mcp"]`，保留其他配置与 CRLF/缩进格式；测试只用临时目录。
 - 桌面安装器配置：`packaging/windows/inno-setup.iss` 与 `scripts/build-macos-pkg.sh` 作为发行打包配置提供（桌面图形安装器不作为本地硬验收）。三平台二进制构建工作流 `.github/workflows/build-exe.yml` 仅支持 `workflow_dispatch` 手动触发，不会自动创建 Release 或部署 Pages。
 - **npm 辅助渠道（如实说明）**：本仓库 `package.json` 当前保持 `"private": true`（防止误发 npm registry）且版本号为 `0.4.1`，npm registry 上目前没有可直接 `npm install -g sizhi` 的官方包；有 Node 环境的源码使用者在本地仓库执行 `npm link`（`package.json` 已配置 `"bin": { "sizhi": "cli/sizhi.mjs" }`）可链接出本地 `sizhi` 命令（Node 22 下可用 `NODE_OPTIONS=--experimental-strip-types`，或直接运行 `npm run sizhi -- ...`，Node 24 原生支持类型剥离）。若未来正式发布 npm 包，需所有者去掉 `private` 并另行授权发布。
 

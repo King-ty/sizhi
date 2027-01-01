@@ -2,6 +2,27 @@
 
 安装前选定用户级 `--scope user` 或项目级 `--scope project`。项目级默认使用当前目录，也可传 `--project-dir`。用 `--dry-run` 预览。命令行脚本执行需要 `--yes`，不会自动开启报告保存。
 
+## 第一次接入
+
+默认使用本机 CLI 和一份通用 Skill。用户级安装在 `~/.agents/skills/legal-verifier/`，项目级安装在项目根下的 `.agents/skills/legal-verifier/`。目录中包含 `SKILL.md` 和三个示例。安装记录是旁边的 `legal-verifier.sizhi-install.json`。默认不注册 MCP，不修改已有的 MCP 配置。
+
+```sh
+# 预览项目级安装，然后按相同范围执行
+sizhi install --scope project --dry-run
+sizhi install --scope project --yes
+
+# 为 Cursor 单独加装、卸载 MCP，保留通用 Skill
+sizhi install --scope project --agent cursor --no-skill --yes
+sizhi uninstall --scope project --agent cursor --no-skill --yes
+
+# 移除共用的 Skill 会影响读取此目录的所有客户端
+sizhi uninstall --scope project --agent universal --yes
+```
+
+支持通用目录的客户端可共用同一份 Skill。`--agent codex`、`--agent kimi`、`--agent kimi-code` 是 `--agent universal` 的 Skill 别名，不会自动配置这些客户端的 MCP。安装后重开客户端会话，检查能否发现 `legal-verifier` 并调用本机 `sizhi`。也可指定 `--agent cursor`、`--agent vscode` 或 `--agent claude` 使用专用目录。
+
+交互安装可以分别选择通用 Skill 和某个客户端的 MCP。非交互方式要保留通用目录时，按上例分两步操作。要一次安装专用 Skill 和 MCP，可以运行 `sizhi install --scope project --agent cursor --with-mcp --yes`。独立的 MCP 和通用 Skill 分开登记。已有专用目录会原地升级，不自动迁移。
+
 ## Claude 的共享 Skill
 
 ```sh
