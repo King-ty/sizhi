@@ -1,3 +1,5 @@
+import { currentRelease } from './build-info.ts';
+import { isObj } from '../lib/selfcheck/claim-value.ts';
 import { receiptLimit } from '../lib/selfcheck/proof-progress.ts';
 // Agent-friendly CLI for model lookup, model execution and selfcheck (论据自证).
 // Exit codes: 0 = pass (验证通过); 1 = rejected (打回重写); 2 = bad request / runtime error.
@@ -32,7 +34,7 @@ const HELP = `司直 sizhi 法律论据自证与模型真值 CLI（纯本地离�
   run <modelId> <argsJson数组或具名对象> [--engine wasm|native]                   用原版 Lean 模型真算一次（开发者预计算查表另可用 precompute，需 qa-data）
   --prove-dependence                                                    自证时可选 Lean 证明，首批最多 32 个命题
   --prove-dependence=all                                                尝试本案全部适用命题，仍遵守离线授权
-  --resume-dependence <report.json>                                    按原输入和本机凭据继续全部剩余项
+  --resume-dependence <report.json>                                    使用原输入和摘要、完整或去重报告中的本机凭据继续剩余项
   --summary      单份报告摘要。关闭本地保留时命令退出后无法按编号回查
   sizhi report list | show <id> | show --file <路径> | clean --dry-run
   sizhi config set save-reports on|off 或 sizhi config set report-limit <正整数>
@@ -123,6 +125,20 @@ function readStdin(stream: NodeJS.ReadableStream = process.stdin): Promise<strin
   });
 }
 
+// Only extract the receipt. Reuse is decided by the existing host and
+// proof engine, never by displayed counts or statuses in a supplied file.
+function resumeReceipt(value: unknown): string | undefined {
+  if (!isObj(value) || value.format !== 'sizhi-selfcheck-summary') {
+    return unpackReport(value).keyFacts.dependence?.proofBatch?.continuation;
+  }
+  if (value.version !== 1 || value.view !== 'summary' || value.upstreamCommit !== currentRelease.upstreamCommit
+    || typeof value.reportHash !== 'string' || !/^[a-f0-9]{64}$/.test(value.reportHash)) {
+    throw new Error('摘要版本或格式不匹配。');
+  }
+  const batch = value.proofBatch;
+  return isObj(batch) && typeof batch.continuation === 'string' ? batch.continuation : undefined;
+}
+
 export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOptions = {}) {
   const { flags, pos } = parseArgs(argv);
   const outStream = opts.stdout || process.stdout;
@@ -193,7 +209,7 @@ export async function runVerifyCli(argv = process.argv.slice(2), opts: VerifyOpt
     let resume: string | undefined;
     if (flags.resumeFile) {
       const saved = await readBundle(flags.resumeFile);
-      try { resume = unpackReport(saved).keyFacts.dependence?.proofBatch?.continuation; }
+      try { resume = resumeReceipt(saved); }
       catch { throw new SelfCheckFailure('input', 'file', [], new Error('无法读取报告，请核对版本和公式引用。')); }
       if (typeof resume !== 'string' || !resume || resume.length > receiptLimit) {
         throw new SelfCheckFailure('input', 'file', [], new Error('这份报告没有可用的消元证明续跑凭据。'));

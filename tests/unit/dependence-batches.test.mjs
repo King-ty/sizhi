@@ -200,10 +200,45 @@ test('CLI 从去重文件无损导出完整报告，可复用首批 32 个证明
     assert.equal(view.nextCall, null);
   }
   assert.ok(summary.proofBatch.continuation === first.continuation);
-  const result = cli(['selfcheck', input, '--resume-dependence', save('exported', full)]);
-  const batch = result.keyFacts.dependence.proofBatch;
-  assert.equal(result.reportHash, original.reportHash);
-  assert.equal(batch.reused, 32);
-  assert.equal(batch.attempted, 2);
-  assert.equal(batch.counts.proved, 34);
+  for (const source of [save('exported', full), file, save('file-summary', summary)]) {
+    const result = cli(['selfcheck', input, '--resume-dependence', source]);
+    const batch = result.keyFacts.dependence.proofBatch;
+    assert.equal(result.reportHash, original.reportHash);
+    assert.equal(batch.reused, 32);
+    assert.equal(batch.attempted, 2);
+    assert.equal(batch.counts.proved, 34);
+  }
+  const invalid = save('invalid', { ...packed, digest: '0'.repeat(64), proofBatch: summary.proofBatch });
+  cli(['selfcheck', input, '--resume-dependence', invalid], 2);
+});
+
+test('CLI 仅凭已导出摘要及原输入续跑，拒绝错版本和无效凭据，不信任摘要计数', available, t => {
+  const { root, save, cli, input } = cliCase(t);
+  const first = cli(['selfcheck', input, '--prove-dependence', '--summary']);
+  assert.equal(first.storage, 'none');
+  assert.equal('reportId' in first, false);
+  assert.equal(first.proofBatch.attempted, 32);
+  assert.ok(first.proofBatch.continuation);
+  const resume = (value, source = input, status = 0) =>
+    cli(['selfcheck', source, '--resume-dependence', save('summary', value), '--summary'], status);
+  const result = resume(first);
+  assert.equal(result.reportHash, first.reportHash);
+  assert.equal(result.proofBatch.status, 'complete');
+  assert.equal(result.proofBatch.reused, 32);
+  assert.equal(result.proofBatch.attempted, 2);
+  assert.equal(result.proofBatch.counts.proved, 34);
+  const batch = first.proofBatch;
+  for (const bad of [{ version: 2 }, { format: 'unrelated' }, { view: 'items' }, { upstreamCommit: 'outdated' },
+    { proofBatch: null }, { proofBatch: { ...batch, continuation: '' } }, { proofBatch: { ...batch, continuation: 1 } }]) {
+    resume({ ...first, ...bad }, input, 2);
+  }
+  const changed = request(33);
+  changed.caseMaterials[0].text += '补充合成材料。';
+  const tampered = { ...batch, continuation: batch.continuation + 'x', reused: 999, counts: { proved: 999 } };
+  for (const invalid of [resume(first, save('changed', changed)), resume({ ...first, proofBatch: tampered })]) {
+    assert.equal(invalid.proofBatch.status, 'invalid-resume');
+    assert.equal(invalid.proofBatch.reused + invalid.proofBatch.attempted, 0);
+    assert.equal(invalid.proofBatch.counts.proved, 0);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'reports-v1')), false);
 });
