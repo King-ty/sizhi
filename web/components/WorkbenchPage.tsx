@@ -18,7 +18,7 @@ import { TargetReview } from './TargetReview.tsx';
 import { articleForReport } from '../report-article.ts';
 import { reportSources } from '../../lib/collide/report-sources.ts';
 import { useRunGuard } from '../useRunGuard.ts';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../../lib/bridge/types.ts';
 import type { Binding, DraftRule, VarDecl } from '../../lib/ir/types.ts';
 import { ruleToZhLines, triToZh, unitToZh } from '../../lib/ir/print.ts';
@@ -35,7 +35,9 @@ import { generateZ3Bindings } from '../../lib/z3/generate.ts';
 import type { Z3WorkerClient } from '../../lib/z3/client.ts';
 import { makeBackup, parseBackupJson } from '../state.ts';
 import type { WorkspaceSnapshot } from '../state.ts';
-import { ParamMappingRow } from './ParamMappingRow.tsx';
+import { bindingRatio, conversionLine } from '../../lib/collide/input-conversion.ts';
+import { conversionText } from '../../lib/ir/unit-scale.ts';
+import { ConversionExample, ParamMappingRow } from './ParamMappingRow.tsx';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 import { ConditionEditor } from './ConditionEditor.tsx';
 import { downloadTextFile, type WorkbenchReport } from './ReportPage.tsx';
@@ -77,12 +79,14 @@ export function WorkbenchPage(props: Props) {
   const { bridge, engine, selectedModelId, draft, setDraft, mapping, setMapping, z3ClientRef, z3InitRef } = props;
   const { switchingTo, onReport } = props;
   const picker = useModelPicker(bridge);
+  const preview = useMemo(() => !draftIssue(draft) ? Array.from(planRuleBindings(draft, 1))[0] : undefined, [draft]);
   const [attempt, setAttempt] = useState(0);
   const [check, setCheck] = useState<{ id: string; attempt: number; loaded?: ModelSpec; actual?: ModelTarget; problem?: string }>();
   const checked = !switchingTo && check?.id === selectedModelId && check.attempt === attempt ? check : undefined;
   const review = checked?.problem ?? (checked?.actual ? targetIssue(props.target, checked.actual, mapping) : null);
   const spec = review ? null : checked?.loaded ?? null;
   const multi = props.targets && props.targets.mode !== 'single' ? props.targets : undefined;
+
   const issue = multi ? draftIssue(draft) || (multi.mode === 'combined' && !multi.formula ? '组合关系尚未选择。' : null)
     : spec && mapping ? mappingIssue(draft, mapping, spec) : '请先核对模型并完成映射。';
   const [runMode, setRunMode] = useState<'exhaustive' | 'sample' | 'z3'>('exhaustive');
@@ -293,7 +297,7 @@ export function WorkbenchPage(props: Props) {
         quoteFileSha256: spec.quoteFileSha256,
         modelParamLines: spec.params.map((p) => `参数 ${p.index + 1}（${p.name}）：类型 ${p.typeLabel}${p.unit && p.unit !== 'none' ? `，单位 ${unitToZh(p.unit)}` : ''}`),
         conversion: mapping.resultExtract,
-        mappingTextLines: [...mapping.bindings.map((b) => describeMappingLine(b, draft.vars)),
+        mappingTextLines: [...mapping.bindings.map((b) => describeMappingLine(b, draft.vars, spec, mapping.bindings)),
           `结果判断为 ${describeConversion(mapping.resultExtract, draft.vars)}`],
         summary: finalSummary,
         methodLabel,
@@ -395,11 +399,11 @@ export function WorkbenchPage(props: Props) {
             )}
 
             <h3>2. 变量映射（草案变量 ↔ 模型参数）</h3>
-            <p className="muted small">参数框旁的口径对应上方作者说明；数值可设 ×系数（如元→分填 100）。</p>
+            <p className="muted small">请核对变量和参数的含义。数值按两端声明的单位自动换算，不能精确表示的输入会列为未完成。</p>
             <div data-testid="mapping-list">
               {spec && mapping && spec.params.map((p) => (
                 <div key={p.index}>
-                  <ParamMappingRow param={p} pending={!mapping.bindings.some(b => b.argIndex === p.index)} binding={updateParamBindingFor(p.index)} draftVars={draft.vars} onChange={(next) => updateMappingBinding(p.index, next)} />
+                  <ParamMappingRow param={p} pending={!mapping.bindings.some(b => b.argIndex === p.index)} binding={updateParamBindingFor(p.index)} draftVars={draft.vars} preview={preview} bindings={mapping.bindings} onChange={(next) => updateMappingBinding(p.index, next)} />
                   <div className="muted small param-hint">提示：{spec.conclusion.slice(0, 90)}…</div>
                 </div>
               ))}
@@ -491,6 +495,7 @@ export function WorkbenchPage(props: Props) {
       {summary && spec && (
         <section className="panel" data-testid="results-section" data-z3-used={z3UsedLast ? 'true' : 'false'} data-engine={engine}>
           <h2>对撞结果</h2>
+          <ConversionExample summary={summary} />
           {summary.cancelled && <p role="status" className="warn-text">已取消，分析未完成</p>}
           <p data-testid="run-counts">{countLine(summary)}</p>
           <p data-testid="comparison-mode">{comparisonLine(summary)}</p>
@@ -530,6 +535,7 @@ export function WorkbenchPage(props: Props) {
                     ))}
                   </tbody>
                 </table>
+                {c.conversions?.map((item, j) => <p className="small loc-line" key={j}>{conversionLine(item)}</p>)}
                 {c.simplified && <details><summary>经实算复核的简化输入</summary><pre>{JSON.stringify(c.simplified.input, null, 2)}</pre></details>}
                 <details>
                   <summary>对应模型实际参数 JSON</summary>
@@ -639,8 +645,11 @@ function ManualDirectPanel({ spec, bridge, engine }: { spec: ModelSpec; bridge: 
   );
 }
 
-function describeMappingLine(b: MappingBinding, vars: VarDecl[]): string {
+function describeMappingLine(b: MappingBinding, vars: VarDecl[], spec: ModelSpec, bindings: MappingBinding[]): string {
   if (b.source === 'const') return `模型参数 ${b.argIndex + 1} = 固定值 ${JSON.stringify(b.constValue ?? null)}`;
   const v = vars.find((x) => x.id === b.varId);
-  return `模型参数 ${b.argIndex + 1} ← 草案变量「${v?.label || b.varId}」${b.factor && b.factor !== 1 ? `（×${b.factor}）` : ''}`;
+  const param = spec.params[b.argIndex];
+  const ratio = param && v?.type === 'int' && !b.fieldPath?.length ? bindingRatio(param, v, b.factor, bindings) : undefined;
+  const unit = ratio && typeof ratio !== 'string' ? '（' + conversionText(ratio) + '）' : '';
+  return `模型参数 ${b.argIndex + 1} ← 草案变量「${v?.label || b.varId}」${unit}`;
 }

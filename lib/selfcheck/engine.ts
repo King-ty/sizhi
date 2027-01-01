@@ -240,7 +240,7 @@ export async function runSelfCheck(
     const hasExpect = c.expectedResult !== undefined || c.expectedConclusion !== undefined;
     const problems: string[] = [];
     if (c.expectedResult !== undefined && canonicalKey(result) !== canonicalKey(c.expectedResult)) {
-      problems.push(`完整输出声称 ${JSON.stringify(c.expectedResult)}，实算为 ${JSON.stringify(result)}`);
+      problems.push(`完整输出声称 ${canonicalJson(c.expectedResult)}，实算为 ${canonicalJson(result)}`);
     }
     if (c.expectedConclusion !== undefined) {
       const actualC = extractClaimTriValue(result, c.extract);

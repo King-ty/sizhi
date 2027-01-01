@@ -361,7 +361,7 @@ test('collisions use the same units and do not infer a unit when the source need
   const registry = review(m);
   apply(m, registry);
   assert.equal(mappingIssue(rule, mapping, m), null);
-  assert.deepEqual(buildModelArgs(mapping, { cost: 30 }), [3000]);
+  assert.deepEqual(buildModelArgs(mapping, { cost: 30 }, rule.vars, m), [3000]);
   const conflict = apply(upstream(m, 'day'), registry);
   assert.equal(conflict.complete, false);
   assert.match(mappingIssue(rule, mapping, m), /尚未核定/);

@@ -1,3 +1,4 @@
+import { ConversionExample } from './ParamMappingRow.tsx';
 import { useMemo, useState } from 'react';
 import { multiHeadline, outcomeLabel, type MultiReport } from '../../lib/collide/multi-report.ts';
 import { comparison, countsAsConflict, relationLabels } from '../../lib/collide/engine.ts';
@@ -38,6 +39,7 @@ export function MultiReportPanel({ report: r }: { report: MultiReport }) {
         <summary>{n.id} · {target.lawTitle || target.lawId} 第 {target.article} 条 · 有效 {n.summary.validCount} 组 · 冲突 {n.summary.conflictCount} 组
           {n.problem || n.summary.validCount !== r.plannedCount ? ' · 未完成' : ''}</summary>
         {n.problem && <p className="error-text">{n.problem}</p>}
+        <ConversionExample summary={n.summary} />
         <p>{countLine(n.summary)}{comparisonLine(n.summary)}</p>
         <p><code>{target.modelId}</code> · {target.edition}</p>
         <p>{article ? articleOrigin(article) : '未核对原文。'}</p>

@@ -1,4 +1,4 @@
-import { unitRatio } from '../ir/unit-scale.ts';
+import { bindingRatio } from '../collide/input-conversion.ts';
 import { scaledTerm } from './scale.ts';
 import type { JsonValue, ModelBridge, ModelSpec, ParamSpec } from '../bridge/types.ts';
 import { type CollisionNode, type TargetSet, formulaFor, parseTargetSet } from '../collide/target-set.ts';
@@ -22,7 +22,7 @@ export interface Obligation {
   goal: Goal;
 }
 
-function argument(rule: DraftRule, item: MappingBinding, param: ParamSpec, index: ProofIndex): Term {
+function argument(rule: DraftRule, item: MappingBinding, param: ParamSpec, index: ProofIndex, bindings: MappingBinding[]): Term {
   if (item.fieldPath?.length) throw new Error('当前证明不支持字段投影。');
   const value = item.constValue;
   const from = item.source === 'var';
@@ -35,10 +35,8 @@ function argument(rule: DraftRule, item: MappingBinding, param: ParamSpec, index
   if (param.typeLabel === 'Int' && !from && typeof value === 'number' && value < 0) return ['negative', nat(-value)];
   let number = from ? variable(rule, item.varId) : nat(value);
   if (from) {
-    const ratio = unitRatio(field?.unit ?? 'none', param.unit ?? 'none');
-    if (!ratio || (item.factor !== undefined && item.factor !== ratio.numerator / ratio.denominator)) {
-      throw new Error('换算系数与模型单位不一致。');
-    }
+    const ratio = bindingRatio(param, field, item.factor, bindings);
+    if (typeof ratio === 'string') throw new Error(ratio);
     if (ratio.denominator !== 1) throw new Error('此换算不能精确覆盖全部非负整数，无法进行全域证明。');
     const term = scaledTerm(number, 'nat', ratio, index);
     if (!term) throw new Error('证明组件尚不支持单位换算，请更新资源。');
@@ -66,7 +64,7 @@ function targetTerm(rule: DraftRule, node: CollisionNode, spec: ModelSpec, index
   const id = index.models.findIndex(([name]) => name === spec.id);
   if (id === -1) throw new Error('证明组件暂未收录此模型的返回类型或参数签名。');
   if (index.models[id][1] !== sha256Hex(canonicalJson(current))) throw new Error('模型签名、前提或说明已变化。');
-  const args = spec.params.map((p, i) => argument(rule, node.mapping.bindings.find(b => b.argIndex === i)!, p, index));
+  const args = spec.params.map((p, i) => argument(rule, node.mapping.bindings.find(b => b.argIndex === i)!, p, index, node.mapping.bindings));
   const call: Term = ['model', id, ...args];
   return convert(spec.result.kind === 'bool' ? ['boolean', call] : call, node.mapping.resultExtract);
 }

@@ -1,5 +1,5 @@
 import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { ModelBridge, ModelSpec } from '../../lib/bridge/types.ts';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
 import { defaultExtractForSpec, mappingIssue, type ModelInputMapping } from '../../lib/collide/mapping.ts';
@@ -9,6 +9,8 @@ import type { DraftRule } from '../../lib/ir/types.ts';
 import type { BuilderSession } from '../useBuilderGraph.ts';
 import { useRunGuard } from '../useRunGuard.ts';
 import { ModelSelect, useModelPicker } from './ModelPicker.tsx';
+import { planRuleBindings } from '../../lib/collide/candidates.ts';
+import { draftIssue } from '../../lib/ir/validate.ts';
 import { ParamMappingRow } from './ParamMappingRow.tsx';
 import { ResultConversionEditor } from './ResultConversionEditor.tsx';
 import { TargetReview } from './TargetReview.tsx';
@@ -32,6 +34,7 @@ function NodeMapping({ draft, bridge, node, change, migrate }: Pick<Props, 'draf
   node: CollisionNode; change: (mapping: ModelInputMapping) => void; migrate: (node: CollisionNode) => void;
 }) {
   const { id, target, mapping } = node;
+  const preview = useMemo(() => !draftIssue(draft) ? Array.from(planRuleBindings(draft, 1))[0] : undefined, [draft]);
   const [attempt, retry] = useState(0);
   const [spec, setSpec] = useState<ModelSpec>();
   const [commit, setCommit] = useState('');
@@ -50,6 +53,7 @@ function NodeMapping({ draft, bridge, node, change, migrate }: Pick<Props, 'draf
     reason={review} retry={() => retry(n => n + 1)} onConfirm={(next, m) => migrate({ id, target: next, mapping: m })} />;
   if (!spec) return <p role="status">正在读取模型…</p>;
   const issue = mappingIssue(draft, mapping, spec);
+
   return <div data-testid="multi-node-editor">
     <p><strong>{id}</strong> · {spec.lawTitle || spec.lawId} 第 {spec.article} 条 · {spec.edition}</p>
     <p className="mono small">{spec.id}</p>
@@ -67,7 +71,7 @@ function NodeMapping({ draft, bridge, node, change, migrate }: Pick<Props, 'draf
         <pre className="code-area">{JSON.stringify(bindings, null, 2)}</pre>
       </div>;
       return <ParamMappingRow key={p.index} param={p} pending={!bindings.length}
-        binding={bindings[0] ?? { argIndex: p.index, source: 'const' }} draftVars={draft.vars}
+        binding={bindings[0] ?? { argIndex: p.index, source: 'const' }} draftVars={draft.vars} preview={preview} bindings={mapping.bindings}
         onChange={next => change({ ...mapping, bindings: [...mapping.bindings.filter(b => b.argIndex !== p.index), next]
           .sort((a, b) => a.argIndex - b.argIndex) })} />;
     })}

@@ -179,6 +179,7 @@ Agent 在沙箱里没有本地 `sizhi` 二进制、但沙箱有 Node（≥22.13�
 
 - 本地 CLI（需本机有运行资源或配 `--base-url` 按需拉取；退出码 `0`=pass、`1`=rejected、`2`=格式/运行错误）：
   - 源码内：`node --experimental-strip-types cli/verify.mjs selfcheck <bundle.json>`（或单文件 `./sizhi selfcheck <bundle.json>`）。加 `--text` 打印 `textDiagnostic`，`--stdin` 从管道读，`--compact` 压缩 JSON，`--offline` / `--base-url` / `--cache-dir` 控制按需缓存。
+  - 对撞时按来源填写数值变量单位，绑定只需指定变量和参数。不要新填 `factor`。旧系数与核定比例冲突时，保留原稿，先核对对应变量、参数和单位。报告中的 `firstConversion` 是首个有效数值输入的换算，具体场景再查 `conversions` 和 `modelArgs`。不能精确换算的场景属于未完成，不把它计为冲突或相同。
   - 已有结构化工作台备份时，可用 `sizhi collide <workspace.json>` 分析草案差异。使用用户选定的单模型、逐模型或组合关系，不能自行按相关度推定 AND 或 OR。默认比较明确相反，严格等价检查另加 `--strict-equivalence`。逐模型核对 `nodes[].summary`，组合以 `root` 为准。退出 2 或未完成时保留并披露已得到的部分结果。对撞报告不能替代自证，样本未发现冲突不能声称已证明。
   - 本地 CLI 批量核验用 `sizhi selfcheck a.json b.json --compact`。批次内复用只读资源，各份单独核验证据。按 `results[].index` 对回传入顺序，重名文件也不能只按 `source` 配对。退出 2 仍须读取完整标准输出，逐份处理 `error`、打回及通过报告。`--stdin` 仅适用于单份。
   - 其他子命令：`list [关键词] [--all]`、`spec <modelId>`、`run <modelId> '<argsJson>'`；检索与查漏 `./sizhi search <关键词> [--engine scan|sqlite-fts5] [--json]`、`./sizhi gaps --model <modelId> [--strict] [--json]`（非严格退 0，strict 下 `strictOk=false` 退 1），SQLite 引擎一键安装 `./sizhi search-engine install sqlite [--from-file <离线包.tar.gz>] --yes`（以及 `status` / `remove sqlite --yes`）。

@@ -302,3 +302,43 @@ test('MCP 含七个只读工具，只有独立请求、明确意愿和报告指�
   assert.equal(data.outcome, 'unavailable');
   assert.deepEqual(Object.keys(data).sort(), ['message', 'ok', 'outcome']);
 });
+
+test('区间字段排序不影响完整快照、环境快照或打回报告的逐字复算', async () => {
+  const examples = [
+    [{ unit: 'fen', gte: 18000, lte: 19000 }, '拟罚款金额为180元至190元。', 'established', 'pass'],
+    [{ unit: 'fen', lte: 22000, gte: 18000 }, '拟罚款金额为180元至220元。', 'established', 'rejected'],
+    [{ unit: 'fen', gt: 20000 }, '拟罚款金额超过200元。', 'negated', 'pass'],
+    [{ unit: 'fen', lt: 20001, gt: 20000 }, '拟罚款金额大于200元且小于200.01元。', 'negated', 'rejected'],
+  ];
+  for (const [interval, text, conclusion, overall] of examples) {
+    const request = {
+      claims: [{ id: 'A', modelId: 'CnLaw.Semantics.RoadTraffic.VehicleMeasures.spotAmount',
+        args: [{ interval }], expectedConclusion: conclusion,
+        evidence: [{ argIndex: 0, materialId: 'm', excerpt: text }] }],
+      logic: { op: 'var', id: 'A' }, conclusion, caseMaterials: [{ id: 'm', text }],
+    };
+    const report = await runSelfCheck(request, original.getDeps);
+    assert.equal(report.overall, overall);
+    const reordered = structuredClone(request);
+    reordered.claims[0].args[0].interval = Object.fromEntries(Object.entries(interval).reverse());
+    assert.equal(digest(reordered), digest(request));
+    const { files } = await capture(host, request, { includeCase: true, expected: report });
+    const restored = await replay(offline, files);
+    assert.equal(restored.reportDigest, digest(report));
+    assert.equal(restored.report.textDiagnostic, report.textDiagnostic);
+    const env = await capture(host, request, { includeCase: false, expected: report });
+    const again = await replay(offline, env.files, { input: reordered });
+    assert.equal(again.reportDigest, digest(report));
+    assert.equal(again.reportHash, report.reportHash);
+  }
+});
+
+test('完整输出不匹配时，诊断原因保持与归档后的字段顺序无关', async () => {
+  const request = sample();
+  request.claims[0].expectedResult = { z: 1, a: { y: 3, b: 2 } };
+  const before = await runSelfCheck(request, original.getDeps);
+  assert.equal(before.overall, 'rejected');
+  request.claims[0].expectedResult = { a: { b: 2, y: 3 }, z: 1 };
+  const after = await runSelfCheck(request, original.getDeps);
+  assert.equal(digest(after), digest(before));
+});

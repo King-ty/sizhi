@@ -1,3 +1,4 @@
+import { MappingInputError, type InputConversion } from './input-conversion.ts';
 import { evalRule, isTri } from '../ir/eval.ts';
 import type { Binding, DraftRule, Tri, VarDecl } from '../ir/types.ts';
 import { generateCandidateBindings, uniqueCandidates, type CandidatePlan } from './candidates.ts';
@@ -37,6 +38,7 @@ export function countsAsConflict(relation: Relation, mode: ConflictMode): boolea
 export interface CollisionCase {
   input: Binding;
   modelArgs: JsonValue[];
+  conversions?: InputConversion[];
   draftConclusion: Tri;
   modelConclusion: Tri;
   relation: Relation;
@@ -44,6 +46,7 @@ export interface CollisionCase {
 }
 
 export interface CollisionSummary {
+  firstConversion?: { index: number; values: InputConversion[] };
   evidenceLevel: 'exhaustive' | 'counterexample-confirmed' | 'no-conflict-found' | 'incomplete' | 'no-valid-comparison';
   validCount: number;
   unknownCount: number;
@@ -79,14 +82,16 @@ export async function evaluateComparison(
   draftConclusion = evalRule(rule, input).conclusion,
 ): Promise<CollisionCase | Failure> {
   try {
-    const modelArgs = buildModelArgs(mapping, input);
+    const conversions: InputConversion[] = [];
+    const modelArgs = buildModelArgs(mapping, input, rule.vars, spec, conversions);
     const res = await bridge.run(mapping.modelId, modelArgs);
     if (res.status === 'not-in-precompute') return { kind: 'uncovered', reason: '当前预计算资源不覆盖该输入' };
     if (res.status !== 'ok' || res.result === undefined) return { kind: 'execution', reason: '模型调用失败或没有返回值' };
     const modelConclusion = extractModelConclusion(res.result, mapping.resultExtract, input, spec.result);
     if (modelConclusion === null) return { kind: 'extraction', reason: '返回值不含指定字段或下标，或实际类型与声明不符' };
-    return { input, modelArgs, draftConclusion, modelConclusion, relation: comparison(draftConclusion, modelConclusion) };
-  } catch {
+    return { input, modelArgs, ...(conversions.length ? { conversions } : {}), draftConclusion, modelConclusion, relation: comparison(draftConclusion, modelConclusion) };
+  } catch (error) {
+    if (error instanceof MappingInputError) return { kind: 'execution', reason: error.message };
     return { kind: 'execution', reason: '模型参数映射或执行中断，请单独复查该输入' };
   }
 }
@@ -135,6 +140,7 @@ export function comparisonLog(rule: DraftRule, mode: ConflictMode, plannedCount:
   domain = trackDomain(rule, plannedCount, opts.isExhaustive)) {
   if (!Object.hasOwn(conflictLabels, mode)) throw new Error('请选择有效的比较口径。');
   const maxCases = opts.maxCases ?? 200;
+  let firstConversion: CollisionSummary['firstConversion'];
   const failures: CollisionSummary['failures'] = [];
   let validCount = 0, unknownCount = 0, extractionFailureCount = 0, executionFailureCount = 0;
   let completedCount = 0, conflictCount = 0, uncoveredCount = 0;
@@ -151,6 +157,7 @@ export function comparisonLog(rule: DraftRule, mode: ConflictMode, plannedCount:
       else uncoveredCount++;
       if (failures.length < 20) failures.push({ index, ...c });
     } else {
+      if (!firstConversion && c.conversions?.length) firstConversion = { index, values: c.conversions };
       validCount++;
       if (c.modelConclusion === 'undetermined' || c.draftConclusion === 'undetermined') unknownCount++;
       relationCounts[c.relation]++;
@@ -179,7 +186,7 @@ export function comparisonLog(rule: DraftRule, mode: ConflictMode, plannedCount:
       notes.push(`其他差异按类别最多各列 ${maxCases} 组，统计包含所有有效比较。`);
     }
     if (!exhaustive && mode === 'strict-equivalence') notes.push('未穷举有效全域，不能由本轮结果推出三值等价。');
-    const summary: CollisionSummary = { conflictMode: mode, relationCounts, oppositeCount, differenceCount, otherDifferences,
+    const summary: CollisionSummary = { ...(firstConversion ? { firstConversion } : {}), conflictMode: mode, relationCounts, oppositeCount, differenceCount, otherDifferences,
       evidenceLevel, exhaustive, testedCount: completedCount, validCount, unknownCount,
       plannedCount, startedCount, completedCount, notRunCount: plannedCount - startedCount, executionFailureCount,
       extractionFailureCount, failures, conflictCount, uncoveredCount, cases, notes, cancelled: false };

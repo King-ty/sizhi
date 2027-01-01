@@ -37,7 +37,7 @@ export function buildStarterForModel(spec: ModelSpec): { rule: DraftRule; mappin
     } else if (p.kind === 'int' || p.kind === 'option-int') {
       const id = `n${p.index + 1}`;
       vars.push({ id, label: `数值参数 ${p.index + 1}`, type: 'int', unit: p.unit && p.unit !== 'none' ? p.unit : undefined });
-      bindings.push({ argIndex: p.index, source: 'var', varId: id, factor: 1 });
+      bindings.push({ argIndex: p.index, source: 'var', varId: id });
     } else {
       bindings.push({ argIndex: p.index, source: 'const', constValue: defaultJsonForParam(p) });
     }

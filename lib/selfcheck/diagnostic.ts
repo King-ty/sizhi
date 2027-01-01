@@ -1,3 +1,4 @@
+import { canonicalJson } from './sha256.ts';
 import { conversionText } from '../ir/unit-scale.ts';
 import { displayBounds, hasInterval } from '../verify/interval.ts';
 import { pathSuffix } from '../bridge/argument-tree.ts';
@@ -8,7 +9,9 @@ import type { KeyFactItem, SelfCheckReport, JointElimination } from './types.ts'
 
 function fmtVal(v: JsonValue): string {
   if (typeof v === 'string') return v;
-  return JSON.stringify(v);
+  // Snapshots store canonical input. Keep embedded object text identical
+  // after replay even when a caller supplied fields in a different order.
+  return canonicalJson(v);
 }
 
 export function displayCheckValue(check: SelfCheckReport['checks'][number]): string {
@@ -168,10 +171,10 @@ export function dependenceSummary(d: NonNullable<SelfCheckReport['keyFacts']['de
   for (const row of d.checks) {
     const names = row.varying.map(v => groups.get(v)!.refs.map(ref =>
       ref.claimId + '.args[' + ref.argIndex + ']' + pathSuffix(ref.path)).join('、')).join(' ＋ ');
-    const example = row.counterexample ? '。取值 ' + JSON.stringify(row.counterexample.values)
+    const example = row.counterexample ? '。取值 ' + canonicalJson(row.counterexample.values)
       + ' 时结论为 ' + row.counterexample.conclusion : '';
     const missing = row.unavailable?.[0];
-    const note = missing ? `。另有 ${row.unavailable!.length} 组无法判断，取值 ${JSON.stringify(missing.values)} 时${unavailableReason[missing.reason]}` : '';
+    const note = missing ? `。另有 ${row.unavailable!.length} 组无法判断，取值 ${canonicalJson(missing.values)} 时${unavailableReason[missing.reason]}` : '';
     const task = tasks.get(row.varying.join(','));
     const detail = task ? '。' + (task.reused ? '已复用' : task.attempted ? '已尝试' : '未尝试') + '。' + task.reason : '';
     lines.push('  - ' + (row.varying.length > 1 ? '联合检查 ' : '') + names + '　' + titles[row.status] + example + note + detail);

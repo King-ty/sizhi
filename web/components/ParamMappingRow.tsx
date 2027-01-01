@@ -1,8 +1,11 @@
+import { bindingRatio, conversionLine, fixedUnit, previewAmount } from '../../lib/collide/input-conversion.ts';
+import { conversionText } from '../../lib/ir/unit-scale.ts';
+import type { CollisionSummary } from '../../lib/collide/engine.ts';
 import { parseExactJson } from '../../lib/bridge/model-arguments.ts';
 import { useEffect, useState } from 'react';
 import type { ParamSpec } from '../../lib/bridge/types.ts';
 import type { JsonValue } from '../../lib/bridge/types.ts';
-import type { VarDecl, VarValue } from '../../lib/ir/types.ts';
+import type { Binding, VarDecl } from '../../lib/ir/types.ts';
 import type { MappingBinding } from '../../lib/collide/mapping.ts';
 import { unitToZh } from '../../lib/ir/print.ts';
 import { defaultArgForParam } from '../../lib/bridge/param-defaults.ts';
@@ -12,6 +15,8 @@ interface Props {
   pending?: boolean;
   binding: MappingBinding;
   draftVars: VarDecl[];
+  preview?: Binding;
+  bindings?: MappingBinding[];
   onChange: (next: MappingBinding) => void;
 }
 
@@ -26,9 +31,17 @@ function isJsonTextParam(kind: ParamSpec['kind']): boolean {
     || kind === 'adt' || kind === 'sum' || kind === 'fun-table' || kind === 'fn-expr';
 }
 
-export function ParamMappingRow({ param, pending, binding, draftVars, onChange }: Props) {
+export function ParamMappingRow({ param, pending, binding, draftVars, preview, bindings, onChange }: Props) {
   const canBindVar = param.kind === 'tri' || param.kind === 'int' || param.kind === 'option-int';
   const compat = compatibleVars(param, draftVars);
+  const selected = compat.find(v => v.id === binding.varId);
+  const currentUnit = fixedUnit(param, bindings);
+  const ratio = binding.source === 'var' && selected?.type === 'int' && !pending
+    ? bindingRatio(param, selected, binding.factor, bindings) : undefined;
+  const sample = selected && preview?.[selected.id];
+  // A rebind is explicit. Keep an imported factor intact until the user
+  // chooses another source or confirms the current unit relationship.
+  const { factor: legacy, ...fresh } = binding;
   const [rawConst, setRawConst] = useState<string>(() =>
     isJsonTextParam(param.kind) ? JSON.stringify(binding.constValue ?? defaultArgForParam(param), null, 0) : String(binding.constValue ?? ''),
   );
@@ -85,7 +98,7 @@ export function ParamMappingRow({ param, pending, binding, draftVars, onChange }
       <div className="mapping-head">
         <strong>参数 {param.index + 1}{param.originalName && <> · <code>{param.originalName}</code></>}</strong>
         <span className="tag">{param.typeLabel}</span>
-        {param.unit && param.unit !== 'none' && <span className="tag">单位：{unitToZh(param.unit)}</span>}
+        {currentUnit && currentUnit !== 'none' && <span className="tag">单位：{unitToZh(currentUnit)}</span>}
       </div>
       <div className="mapping-controls">
         <select
@@ -96,9 +109,9 @@ export function ParamMappingRow({ param, pending, binding, draftVars, onChange }
             const src = e.target.value as 'var' | 'const';
             if (src === 'var') {
               const firstVar = compat[0];
-              onChange({ ...binding, source: 'var', varId: binding.varId || firstVar?.id, constValue: undefined, factor: binding.factor ?? 1 });
+              onChange({ ...fresh, source: 'var', varId: binding.varId || firstVar?.id, constValue: undefined });
             } else {
-              onChange({ ...binding, source: 'const', constValue: defaultArgForParam(param), varId: undefined });
+              onChange({ ...fresh, source: 'const', constValue: defaultArgForParam(param), varId: undefined });
             }
           }}
         >
@@ -112,25 +125,12 @@ export function ParamMappingRow({ param, pending, binding, draftVars, onChange }
             <select
               data-testid={`map-var-${param.index}`}
               value={binding.varId ?? ''}
-              onChange={(e) => onChange({ ...binding, varId: e.target.value })}
+              onChange={(e) => onChange({ ...fresh, varId: e.target.value })}
             >
               {compat.map((v) => (
                 <option key={v.id} value={v.id}>{v.label}（{v.id}）</option>
               ))}
             </select>
-            {(param.kind === 'int' || param.kind === 'option-int') && (
-              <label className="inline-label">
-                ×系数
-                <input
-                  type="number"
-                  step="any"
-                  style={{ width: 90 }}
-                  data-testid={`map-factor-${param.index}`}
-                  value={binding.factor === 0 ? '' : binding.factor ?? 1}
-                  onChange={(e) => onChange({ ...binding, factor: Number(e.target.value) })}
-                />
-              </label>
-            )}
           </>
         ) : param.kind === 'tri' || param.kind === 'bool' ? (
           <select
@@ -165,13 +165,28 @@ export function ParamMappingRow({ param, pending, binding, draftVars, onChange }
         )}
       </div>
       {constError && <div className="error-text" data-testid={`map-error-${param.index}`}>{constError}</div>}
-      <div className="muted small">参数索引 {param.index} · 当前取值预览：<ValuePreview b={binding} /></div>
+      {!pending && (typeof ratio === 'string'
+        ? <p role="alert" className="error-text" data-testid={`map-scale-error-${param.index}`}>{ratio}</p>
+        : ratio
+          ? <div className="small loc-line" data-testid={`map-scale-${param.index}`}>
+            <strong>自动换算</strong> · {conversionText(ratio)}
+            {typeof sample === 'number' && <div className="muted">边界样本预览 · {previewAmount(sample, ratio)}</div>}
+          </div>
+          : <div className="muted small">当前映射 · {binding.source === 'const'
+            ? <code>{JSON.stringify(binding.constValue ?? null)}</code> : <code>草案变量 {binding.varId}</code>}</div>)}
+      {legacy !== undefined && (typeof ratio === 'string' || (!ratio && legacy !== 1)) && (
+        <button className="btn-small" type="button" data-testid={`map-rebind-${param.index}`}
+          onClick={() => onChange(fresh)}>去掉旧系数，按当前单位重新绑定</button>
+      )}
     </div>
   );
 }
 
-function ValuePreview({ b }: { b: MappingBinding }) {
-  if (b.source === 'const') return <code>{JSON.stringify(b.constValue as JsonValue ?? null)}</code>;
-  const v: VarValue | string = b.varId || '';
-  return <code>草案变量 {v}{b.factor && b.factor !== 1 ? ` ×${b.factor}` : ''}</code>;
+export function ConversionExample({ summary }: { summary: CollisionSummary }) {
+  const row = summary.firstConversion;
+  if (!row) return null;
+  return <div className="small loc-line" data-testid="applied-conversion">
+    <strong>首个有效数值输入 #{row.index} · 模型实参</strong>
+    {row.values.map((value, i) => <div key={i}>{conversionLine(value)}</div>)}
+  </div>;
 }
