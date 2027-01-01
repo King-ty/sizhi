@@ -78,7 +78,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
   });
   const unique = [...byId.values()].filter(m => !duplicateIds.has(m.id));
 
-  const conflicts = periodConflicts();
+  const conflicts = periodConflicts(req.claims);
   for (const claim of req.claims) {
     const evidenceFor = { claimId: claim.id, modelId: claim.modelId };
     const record = (target: string, actual: JsonValue, ok: boolean, reason: string, help: string) =>
@@ -123,13 +123,13 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
       if (period) {
         const id = period.basis?.materialId;
         const basis = checkPeriodBasis(period, id && !duplicateIds.has(id) ? byId.get(id)?.text : undefined);
-        const conflict = conflicts(claim.id, period.unit, result.ok ? result.hit : undefined);
+        const conflict = conflicts(claim.id, period);
         const ok = basis.ok && !conflict;
-        const reason = conflict ? '同一事实或日序与许可天数的计期口径冲突'
-          : !basis.ok ? basis.reason : '已定位计期依据，适用性仍须由提交人核实';
+        const reason = conflict ?? (!basis.ok ? basis.reason : '已定位计期依据，适用性仍须由提交人核实');
         record(target + ' 计期依据', { ...context, ...(basis.ok ? basis.hit : period) }, ok,
           periodLabel(period.unit) + (ok ? '，' : '待核，') + reason,
-          ok ? '仅确认所引规则明确该口径。' : '请在 period.basis 引用明确的适用规则，核对同一事实与同组日序的口径。');
+          conflict ? '同一期限请使用相同的 period.periodId 和口径，不同期限请用不同标识。'
+            : ok ? '仅确认所引规则明确该口径。' : '请在 period.basis 引用明确的适用规则，核对同一事实与同组日序的口径。');
         if (ok && basis.ok && result.ok) result.hit.period = basis.hit;
       }
       if (!result.ok) {

@@ -43,7 +43,7 @@ export const selfcheckSchema = exact({
   proofResume: z.string().min(1).max(receiptLimit).optional().describe('用原请求和摘要的 proofBatch.continuation 或完整报告的 keyFacts.dependence.proofBatch.continuation 继续。默认继续全部剩余项。'),
   proveDependence: z.boolean().optional().describe('对未穷尽的参数使用可选 Lean 证明组件，省略时采用宿主配置。只在用户许可的资源范围内使用。'),
   includeTextDiagnostic: z.boolean().optional().describe('完整报告保留中文诊断，传 false 可省略。MCP 省略整个选项时默认返回摘要。'),
-  request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?, span?: {start,end}, period?: {unit: "day"|"workday", basis: {materialId,excerpt,span?}}}] }], logic: {...}, quotes?: [主条自动定位，额外引文逐条核对], caseMaterials: [{id, text}] }'),
+  request: z.record(z.string(), z.unknown()).describe('论据包 JSON：{ conclusion: "established"|"negated", claims: [{ id, modelId, args, expectedResult?/expectedConclusion?, extract?, evidence?: [{argIndex, excerpt, materialId?, span?: {start,end}, period?: {periodId?: string, unit: "day"|"workday", basis: {materialId,excerpt,span?}}}] }], logic: {...}, quotes?: [主条自动定位，额外引文逐条核对], caseMaterials: [{id, text}] }'),
 });
 
 export const searchSchema = exact({

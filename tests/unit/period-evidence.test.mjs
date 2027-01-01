@@ -99,3 +99,37 @@ test('the reviewed procurement model uses two ordinals and an allowance on one c
     assert.ok(check().some(c => !c.ok));
   }
 });
+
+test('periodId disambiguates independent timelines, regardless of excerpt overlap or claim order', async () => {
+  const deps = await getNodeRuntimeDeps('wasm');
+  for (const overlap of [false, true]) for (const reverse of [false, true]) {
+    const a = '甲项审核用时42个自然日', b = '乙项审核用时30个工作日', record = a + '，' + b + '。';
+    const input = packet('day', 42, record);
+    const other = packet('workday', 30, record);
+    other.claims[0].id = 'B';
+    first(other).period.basis.materialId = other.caseMaterials[1].id = 'other';
+    if (!overlap) { first(input).excerpt = a; first(other).excerpt = b; }
+    const pa = first(input).period, pb = first(other).period;
+    input.caseMaterials.push(other.caseMaterials[1]);
+    input.claims.push(other.claims[0]);
+    input.logic = { op: 'and', args: [input.logic, { op: 'var', id: 'B' }] };
+    if (reverse) input.claims.reverse();
+    const run = () => runSelfCheck(input, deps);
+    assert.equal((await run()).overall, 'rejected');
+    pa.periodId = '甲';
+    assert.equal((await run()).overall, 'rejected');
+    pb.periodId = '甲';
+    const same = await run();
+    assert.equal(same.overall, 'rejected');
+    assert.ok(same.checks.some(c => !c.ok && /同一 periodId/.test(c.reason)));
+    pb.periodId = '乙';
+    const result = await run();
+    assert.equal(result.overall, 'pass');
+    assert.deepEqual(result.checks.filter(c => c.actual?.numeric).map(c => c.actual.period.periodId).sort(), ['乙', '甲']);
+  }
+  for (const periodId of [null, 4, '', ' ', ' 甲']) {
+    const input = packet();
+    first(input).period.periodId = periodId;
+    assert.throws(() => validateSelfCheckRequest(input), /periodId/);
+  }
+});
