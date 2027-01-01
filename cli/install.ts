@@ -18,14 +18,24 @@ export const AGENT_PRESETS = {
   'claude-code': { label: 'Claude Code', configKey: 'mcpServers', projectConfigRel: ['.mcp.json'], skillRel: ['.claude', 'skills'] },
   cursor: { label: 'Cursor', configKey: 'mcpServers', projectConfigRel: ['.cursor', 'mcp.json'], skillRel: ['.cursor', 'skills'] },
   'claude-desktop': { label: 'Claude Desktop', configKey: 'mcpServers', projectConfigRel: null, skillRel: ['.claude', 'skills'] },
-  vscode: { label: 'VS Code (MCP)', configKey: 'servers', projectConfigRel: ['.vscode', 'mcp.json'], skillRel: ['.vscode', 'skills'] },
+  vscode: { label: 'VS Code', configKey: 'servers', projectConfigRel: ['.vscode', 'mcp.json'], skillRel: ['.vscode', 'skills'] },
 };
 
 export type Action = 'install' | 'uninstall';
 type AgentKey = keyof typeof AGENT_PRESETS;
 type Scope = 'project' | 'user';
 type Config = Record<string, unknown>;
-type Candidate = { agentKey: AgentKey; agentLabel: string; configPath: string };
+type Candidate = {
+  agentKey: AgentKey; agentLabel: string; configPath: string;
+  skillTarget?: string; mcpOnly?: boolean;
+};
+
+export function describeCandidate(candidate: Candidate) {
+  const { agentLabel, skillTarget, configPath, mcpOnly } = candidate;
+  if (skillTarget) return agentLabel + ' → ' + skillTarget;
+  return agentLabel + (mcpOnly ? ' · MCP' : '') + ' → ' + configPath;
+}
+
 type Target = Omit<Candidate, 'agentKey'> & {
   agentKey: AgentKey | null; scope: Scope | 'custom'; scopeLabel: string;
   skillBase: string; presetKey: string; autoPicked?: boolean; shared?: SharedSkill;
@@ -213,14 +223,18 @@ function recordedTargets(candidates: PresetTarget[], opts: IntegrationOptions) {
     }
     if (!target.shared?.skillOnly && isPlainObject(receipt.serverEntry)
       && receipt.serverEntrySha256 === sha256Hex(canonical(receipt.serverEntry))) {
-      selected.set('mcp:' + target.configPath, target);
+      // A client record for an independent MCP must never select a second
+      // component, even when that component shares the client name.
+      selected.set('mcp:' + target.configPath, {
+        ...target, mcpOnly: !!target.shared || !receipt.skillDir || !Object.keys(receipt.skillFiles).length,
+      });
       if (!target.shared) continue;
     }
     if (opts.skipSkill || !receipt.skillDir || !Object.keys(receipt.skillFiles).length) continue;
     const dir = path.resolve(receipt.skillDir);
     // Old Code/Desktop receipts and the shared Claude receipt denote one Skill.
     const owner = target.shared ? candidates.find(t => t.shared?.skillOnly && t.configPath === dir) : target;
-    if (owner) selected.set('skill:' + dir, owner);
+    if (owner) selected.set('skill:' + dir, { ...owner, skillTarget: dir });
   }
   if (!selected.size && requiresSkillDir) {
     throw usageError('发现非标准 Skill 目录的安装记录，请用 --skill-dir 指定原目录或用 --agent 选择目标。');
@@ -326,12 +340,12 @@ export function resolveSingleTarget(opts: IntegrationOptions, action: Action): T
     return { ...target, autoPicked: true };
   }
   if (existing.length > 1) {
-    const lines = existing.map((t, i) => `  ${i + 1}) ${t.agentLabel} -> ${t.configPath}`).join('\n');
+    const lines = existing.map((t, i) => `  ${i + 1}) ${describeCandidate(t)}`).join('\n');
     throw classedError(
       'SIZHI_AMBIGUOUS_AGENT',
       `--agent auto 检测到多个已存在的 ${opts.scope === 'user' ? '全局' : '项目级'}${recorded.length ? '安装目标' : '配置文件'}，拒绝擅自多选/批量写入：\n${lines}\n请用 --agent <${Object.keys(AGENT_PRESETS).join('|')}> 明确指定其中一个`,
       1,
-      { candidates: existing.map((t) => ({ agentKey: t.agentKey, agentLabel: t.agentLabel, configPath: t.configPath })) },
+      { candidates: existing },
     );
   }
   throw classedError(
@@ -416,7 +430,7 @@ export function planInstall(opts: IntegrationOptions = {}) {
     && (!opts.optionalMcp || !!opts.withMcp || !!opts.skipSkill || !!receipt?.serverEntrySha256);
   const executable = register ? resolveDefaultExecutable(opts) : '';
   const args = Array.isArray(opts.args) ? opts.args.slice() : ['mcp'];
-  const skipSkill = Boolean(opts.skipSkill || (opts.optionalMcp && receipt?.serverEntrySha256 && !receipt.skillDir && !opts.withMcp));
+  const skipSkill = Boolean(opts.skipSkill || target.mcpOnly || (opts.optionalMcp && receipt?.serverEntrySha256 && !receipt.skillDir && !opts.withMcp));
   const serverEntry = opts.env ? { command: executable, args, env: opts.env } : { command: executable, args };
   const serverEntrySha256 = sha256Hex(canonical(serverEntry));
 
@@ -614,7 +628,8 @@ export function planUninstall(opts: IntegrationOptions = {}) {
   const { receipt, warning: receiptWarning } = records;
   // A concrete Claude client with a registered MCP owns only that MCP.
   // With no registration its old name remains an alias of the shared Skill.
-  const skipSkill = opts.skipSkill || (target.shared && !!receipt?.serverEntrySha256);
+  const skipSkill = opts.skipSkill || target.mcpOnly
+    || (!!receipt?.serverEntrySha256 && (!!target.shared || !receipt.skillDir || !Object.keys(receipt.skillFiles).length));
   const onlySkill = target.shared?.skillOnly || (receipt?.serverEntry === null && !receipt.serverEntrySha256);
   const { existed, raw, obj } = onlySkill
     ? { existed: false, raw: '', obj: {} as Config } : readConfigFileSafe(target.configPath);

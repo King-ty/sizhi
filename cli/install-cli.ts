@@ -1,7 +1,7 @@
 import { readPreferences, setReportPolicy } from '../adapters/node-network.ts';
 import readline from 'node:readline/promises';
 import {
-  type Action, type IntegrationOptions, IntegrationError, isUniversalAlias, messageOf, usageError, resolveSingleTarget,
+  type Action, type IntegrationOptions, IntegrationError, describeCandidate, isUniversalAlias, messageOf, usageError, resolveSingleTarget,
   installAgentIntegration, uninstallAgentIntegration, planInstall, planUninstall,
 } from './install.ts';
 
@@ -178,21 +178,25 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
         try {
           const resolved = resolveSingleTarget(opts, action);
           // Keep preview, consent and execution on the same target.
-          if (resolved.autoPicked && resolved.agentKey) opts.agent = resolved.agentKey;
-          else if (opts.agent === 'auto' && resolved.agentKey === 'universal') opts.agent = 'universal';
+          if (resolved.autoPicked && resolved.agentKey) {
+            opts.agent = resolved.agentKey;
+            if (resolved.mcpOnly) opts.skipSkill = true;
+          } else if (opts.agent === 'auto' && resolved.agentKey === 'universal') opts.agent = 'universal';
           return { ok: true };
         } catch (e) {
           if (e instanceof IntegrationError && ['SIZHI_AMBIGUOUS_AGENT', 'SIZHI_MCP_CLIENT'].includes(e.code)) {
             if (interactive && typeof askFn === 'function') {
-              writeErr(e.message);
-              writeOut('请选择其中一个目标（不会同时写入多个）：');
-              e.candidates.forEach((c, idx) => writeOut(`  ${idx + 1}) ${c.agentLabel} -> ${c.configPath}`));
+              writeOut(e.code === 'SIZHI_MCP_CLIENT' ? '请选择要注册 MCP 的客户端：' : '请选择其中一个目标（只处理所选项）：');
+              e.candidates.forEach((c, idx) => writeOut(`  ${idx + 1}) ${describeCandidate(c)}`));
               const ans = String(await askFn('请输入序号（直接回车或其他输入取消）：')).trim();
               const idx = Number(ans);
               if (Number.isInteger(idx) && idx >= 1 && idx <= e.candidates.length) {
-                const key = e.candidates[idx - 1].agentKey;
-                if (e.code === 'SIZHI_MCP_CLIENT') opts.mcpClient = key;
-                else opts.agent = key;
+                const choice = e.candidates[idx - 1];
+                if (e.code === 'SIZHI_MCP_CLIENT') opts.mcpClient = choice.agentKey;
+                else {
+                  opts.agent = choice.agentKey;
+                  if (choice.mcpOnly) opts.skipSkill = true;
+                }
                 continue;
               }
               return { ok: false, code: 1, msg: '已取消，未做任何改动。' };
