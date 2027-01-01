@@ -627,3 +627,45 @@ test('安装预览和脚本不提问，--yes 不允许自动保存报告或静�
   assert.deepEqual(asked, []);
   assert.equal(fs.existsSync(prefsDir), false);
 });
+
+for (const choice of ['yes', 'no', 'cancel', 'script', 'only-mcp']) {
+  test('相同的手工 MCP 按明确授权管理，原配置字节不变 ' + choice, async t => {
+    const { dir, fakeExe, fakeExe2 } = setupTemp(t);
+    const { prefsDir } = withTempPrefs(t);
+    fs.mkdirSync(prefsDir, { recursive: true });
+    fs.writeFileSync(path.join(prefsDir, 'preferences.json'), '{"network":"offline","saveReports":false}');
+    const cfg = path.join(dir, 'manual.json'), receipt = cfg + '.sizhi-install.json';
+    const skillDir = path.join(dir, 'skills');
+    const prior = '{"mcpServers": { "sizhi": {"args":["mcp"],"command":' + JSON.stringify(fakeExe) + '}, "other": {"x":1} }}';
+    fs.writeFileSync(cfg, prior);
+    const base = ['--config', cfg, '--skill-dir', skillDir, '--executable', fakeExe];
+    const args = [...base, choice === 'only-mcp' ? '--no-skill' : '--with-mcp'];
+    const script = ['script', 'only-mcp'].includes(choice);
+    const prompts = makePromptAsker([['接管', choice === 'no' ? '' : 'y'], ['确认执行上述安装', choice === 'cancel' ? 'n' : 'y']]);
+    const io = collectIo({ isTTY: true, ask: prompts.ask });
+    const preview = collectIo({ isTTY: true, ask: prompts.ask });
+    assert.equal(await runInstallCli([...args, '--dry-run', '--json'], 'install', preview.io), 0);
+    assert.equal(JSON.parse(preview.getOut()).entryAction, 'keep-external');
+    assert.equal(prompts.asked.length, 0);
+    assert.equal(fs.existsSync(receipt), false);
+    const rc = await runInstallCli(script ? [...args, '--yes'] : args, 'install', io.io);
+    assert.equal(rc, choice === 'cancel' ? 1 : 0);
+    assert.equal(prompts.asked.length, script ? 0 : 2);
+    assert.equal(fs.readFileSync(cfg, 'utf8'), prior);
+    assert.equal(fs.readdirSync(dir).some(s => s.includes('sizhi-bak')), false);
+    if (choice === 'cancel' || choice === 'only-mcp') {
+      assert.equal(fs.existsSync(receipt), false);
+      assert.equal(fs.existsSync(skillDir), false);
+      return;
+    }
+    const adopted = choice === 'yes';
+    assert.equal(Boolean(JSON.parse(fs.readFileSync(receipt)).serverEntrySha256), adopted);
+    const next = ['--config', cfg, '--skill-dir', skillDir, '--executable', fakeExe2, '--yes'];
+    assert.equal(await runInstallCli(next, 'install', collectIo().io), 0);
+    if (adopted) assert.equal(JSON.parse(fs.readFileSync(cfg)).mcpServers.sizhi.command, fakeExe2);
+    else assert.equal(fs.readFileSync(cfg, 'utf8'), prior);
+    assert.equal(await runInstallCli(['--config', cfg, '--yes'], 'uninstall', collectIo().io), 0);
+    if (adopted) assert.deepEqual(JSON.parse(fs.readFileSync(cfg)), { mcpServers: { other: { x: 1 } } });
+    else assert.equal(fs.readFileSync(cfg, 'utf8'), prior);
+  });
+}

@@ -28,6 +28,8 @@ function formatPlanText(p: ReturnType<typeof planInstall | typeof planUninstall>
     else lines.push(`  注册程序：${p.command} ${p.args.join(' ')}`);
     lines.push(`  Skill 目录：${p.skillDir || '（--no-skill 跳过）'}`);
     lines.push(`  配置动作：${p.entryAction}${p.configChanged ? '' : '（无内容变化，不重写）'}`);
+    if (p.entryAction === 'keep-external') lines.push('  相同的 MCP 条目由用户管理，将保留原配置，不接管。');
+    if (p.entryAction === 'adopt-existing') lines.push('  将接管已有 MCP 条目，允许后续升级和卸载。');
     if (p.entryAction === 'update-owned') {
       lines.push(`    旧 command：${p.existingCommand} -> 新 command：${p.command}`);
     }
@@ -61,7 +63,7 @@ function formatResultText(r: ReturnType<typeof installAgentIntegration | typeof 
     else lines.push(`  程序路径：${r.command} ${r.args.join(' ')}`);
     if (r.skillDir) lines.push(`  Skill 已安装到：${r.skillDir}（SKILL.md 与 3 个示例文件）`);
     for (const b of r.backupPaths || []) lines.push(`  已创建备份：${b}`);
-    lines.push(`  安装记录：${r.receiptPath}`);
+    if (r.receiptPath) lines.push(`  安装记录：${r.receiptPath}`);
     if (r.skillDir && r.skillReceiptPath && r.skillReceiptPath !== r.receiptPath) {
       lines.push(`  Skill 安装记录：${r.skillReceiptPath}`);
     }
@@ -225,6 +227,10 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
 
     if (action === 'install') {
       const initialPlan = planInstall(opts);
+      if (initialPlan.entryAction === 'keep-external' && interactive && askFn) {
+        const answer = await askFn('已有相同的 MCP 条目。允许司直接管并在以后升级或卸载该条目吗？[y/N] ');
+        opts.adoptExistingMcp = isYesAnswer(answer);
+      }
       let allowOverwrite = Boolean(opts.force);
       if (initialPlan.hasConflicts && !allowOverwrite) {
         if (interactive && typeof askFn === 'function') {
