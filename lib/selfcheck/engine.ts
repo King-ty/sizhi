@@ -1,3 +1,4 @@
+import { parseSpan } from './span.ts';
 import { resolveFilingClocks, type ClockConversion } from '../bridge/filing-clock.ts';
 import { calendarWarnings } from '../bridge/calendar.ts';
 import { positionalArgs, type ModelArguments } from '../bridge/model-arguments.ts';
@@ -66,8 +67,9 @@ export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
         if (!isObj(e) || !Number.isInteger(e.argIndex) || typeof e.excerpt !== 'string') {
           throw new Error(`claims[${i}].evidence[${j}] 须含整数 argIndex 与字符串 excerpt`);
         }
-        checkFields(e, ['argIndex', 'materialId', 'excerpt', 'period'], `claims[${i}].evidence[${j}]`);
+        checkFields(e, ['argIndex', 'materialId', 'excerpt', 'period', 'span'], `claims[${i}].evidence[${j}]`);
         const item: ClaimEvidenceInput = { argIndex: e.argIndex as number, excerpt: e.excerpt };
+        if (e.span !== undefined) item.span = parseSpan(e.span, e.materialId, `claims[${i}].evidence[${j}].span`);
         if (e.period !== undefined) item.period = parsePeriod(e.period, `claims[${i}].evidence[${j}].period`);
         if (e.materialId !== undefined) {
           if (typeof e.materialId !== 'string') throw new Error(`claims[${i}].evidence[${j}].materialId 须为字符串`);

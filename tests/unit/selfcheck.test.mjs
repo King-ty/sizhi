@@ -369,6 +369,12 @@ function ncEvidence(args, params) {
     }
   });
   const text = NC_BASE_TEXT + [...new Set(excerpts)].map((e) => `${e}。`).join('');
+  // The introductory sentence repeats the generic fact. Cite its separate
+  // entry explicitly so this fixture keeps exercising the model signature.
+  for (const ev of evidence) {
+    const start = text.lastIndexOf(ev.excerpt);
+    ev.span = { start, end: start + ev.excerpt.length };
+  }
   return { text, evidence };
 }
 
