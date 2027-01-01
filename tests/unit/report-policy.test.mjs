@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startSizhiServe } from '../../cli/serve.ts';
 
+const run = promisify(execFile);
 const flags = ['--experimental-strip-types', '--no-warnings'];
 const request = JSON.parse(fs.readFileSync('skills/legal-verifier/examples/selfcheck.example.json', 'utf8'));
 
@@ -27,7 +29,8 @@ function isolate(t) {
 for (const channel of ['stdio', 'HTTP']) {
   test(channel + ' 已连接的 MCP 按最新许可访问磁盘，内存可读、关闭期间不补存', { timeout: 120_000 }, async t => {
     const dir = isolate(t);
-    const set = value => execFileSync(process.execPath, [...flags, 'cli/sizhi.mjs', 'config', 'set', 'save-reports', value]);
+    // HTTP 服务与测试共用事件循环，慢机器上同步等待 CLI 会阻塞连接保活。
+    const set = value => run(process.execPath, [...flags, 'cli/sizhi.mjs', 'config', 'set', 'save-reports', value]);
     const files = () => fs.readdirSync(path.join(dir, 'reports-v1')).sort();
     fs.writeFileSync(path.join(dir, 'preferences.json'), JSON.stringify({ network: 'offline', reportLimit: 1, saveReports: true }));
     const server = channel === 'HTTP' ? await startSizhiServe({ port: 0, sessionFile: path.join(dir, 'session.json') }) : undefined;
@@ -48,13 +51,13 @@ for (const channel of ['stdio', 'HTTP']) {
     const read = id => client.callTool({ name: 'legal_read_report', arguments: { reportId: id, view: 'summary' } });
     const a = await add();
     assert.deepEqual(files(), [a + '.json']);
-    set('off');
+    await set('off');
     assert.notEqual((await read(a)).isError, true);
     const b = await add();
     assert.deepEqual(files(), [a + '.json']);
     assert.equal((await read(a)).isError, true);
     assert.notEqual((await read(b)).isError, true);
-    set('on');
+    await set('on');
     assert.notEqual((await read(a)).isError, true);
     assert.equal((await read(b)).isError, true);
     const c = await add();
