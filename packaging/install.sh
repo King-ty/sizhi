@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 司直 sizhi 本地安装脚本（无需用户预装 Node）
-# 在解压后的发行包目录执行：bash install.sh [--prefix ~/.local] [--setup-agent [--scope user|project] [--agent <名字>]]
+# 在解压后的发行包目录执行：bash install.sh [--prefix ~/.local] [--setup-agent [--scope user|project] [--agent <名字>] [--with-mcp|--no-skill] [--yes]]
 # 也可：bash install.sh --from /path/to/unpacked --prefix ~/.local
 
 set -euo pipefail
@@ -10,7 +10,6 @@ FROM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETUP_AGENT=0
 SETUP_EXTRA=()
 RUNTIME_EXTRA=()
-HAS_TARGET=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -19,16 +18,20 @@ while [[ $# -gt 0 ]]; do
     --prefix) PREFIX="$2"; shift 2 ;;
     --from) FROM_DIR="$(cd "$2" && pwd)"; shift 2 ;;
     --setup-agent) SETUP_AGENT=1; shift ;;
-    --scope) SETUP_EXTRA+=(--scope "$2"); HAS_TARGET=1; shift 2 ;;
+    --scope) SETUP_EXTRA+=(--scope "$2"); shift 2 ;;
     --project-dir) SETUP_EXTRA+=(--project-dir "$2"); shift 2 ;;
     --agent) SETUP_EXTRA+=(--agent "$2"); shift 2 ;;
-    --config) SETUP_EXTRA+=(--config "$2"); HAS_TARGET=1; shift 2 ;;
+    --config) SETUP_EXTRA+=(--config "$2"); shift 2 ;;
     --skill-dir) SETUP_EXTRA+=(--skill-dir "$2"); shift 2 ;;
-    --no-skill) SETUP_EXTRA+=(--no-skill); shift ;;
-    --force) SETUP_EXTRA+=(--force); shift ;;
+    --with-mcp|--no-skill|--yes|-y|--force) SETUP_EXTRA+=("$1"); shift ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
+
+if [[ "$SETUP_AGENT" != "1" && ${#SETUP_EXTRA[@]} -gt 0 ]]; then
+  echo "接入参数需与 --setup-agent 一起使用。" >&2
+  exit 2
+fi
 
 SRC_BIN="${FROM_DIR}/sizhi"
 [[ -f "$SRC_BIN" && ! -L "$SRC_BIN" && -f "$FROM_DIR/SHA256SUMS" ]] || {
@@ -47,13 +50,8 @@ DEST_BIN_DIR="${PREFIX}/bin"
 echo "已安装二进制：${DEST_BIN_DIR}/sizhi"
 echo "如未将 ${DEST_BIN_DIR} 加入 PATH，请手动加入（或直接使用绝对路径调用）。"
 if [[ "${SETUP_AGENT}" == "1" ]]; then
-  if [[ "${HAS_TARGET}" != "1" ]]; then
-    SETUP_EXTRA+=(--scope user)
-    echo "说明：--setup-agent 未指定范围，本次明确使用全局用户级（--scope user）接入；如需项目级请传 --scope project [--project-dir <目录>]。"
-  fi
-  echo "开始为 Agent 写入 MCP 与 Skill 配置（带 --yes 非交互确认，先打印变更摘要）..."
-  "${DEST_BIN_DIR}/sizhi" install --executable "${DEST_BIN_DIR}/sizhi" ${SETUP_EXTRA[@]+"${SETUP_EXTRA[@]}"} --yes
-  echo "完成后请重启对应 Agent（或重开会话）使 MCP 配置生效。"
+  echo "开始配置 Agent。默认仅安装 Skill，MCP 可选。"
+  "${DEST_BIN_DIR}/sizhi" install --executable "${DEST_BIN_DIR}/sizhi" ${SETUP_EXTRA[@]+"${SETUP_EXTRA[@]}"}
 else
   echo "接入本机 Agent（推荐先看预览再确认执行）："
   echo "  \"${DEST_BIN_DIR}/sizhi\" install --scope user --dry-run        # 预览全局用户级配置计划（不写盘）"

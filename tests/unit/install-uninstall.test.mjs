@@ -337,8 +337,9 @@ test('CLI 卸载锁定单一目标：auto 多候选报错不批量卸，指定�
 
 test('CLI 交互确认：缺 scope 先问范围、同名冲突询问是否覆盖、卸载改动项询问保留还是清除，取消则零改动', async (t) => {
   const { dir, fakeExe } = setupTemp(t);
+  withTempPrefs(t);
   const proj = path.join(dir, 'iproj');
-  const answers = ['2', '1', 'y'];
+  const answers = ['n', 'n'];
   const ttyInstall = collectIo({ isTTY: true, ask: async () => answers.shift() });
   const cfgPath = path.join(proj, '.cursor', 'mcp.json');
   fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
@@ -348,7 +349,7 @@ test('CLI 交互确认：缺 scope 先问范围、同名冲突询问是否覆盖
   assert.equal(rc1, 1, '冲突覆盖问题答非 y 应取消');
   assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mcpServers.sizhi.command, '/old/other');
 
-  const ans2 = ['y', 'y'];
+  const ans2 = ['n', 'y', 'y'];
   const tty2 = collectIo({ isTTY: true, ask: async () => ans2.shift() });
   const rc2 = await runInstallCli(['--with-mcp', '--config', cfgPath, '--executable', fakeExe], 'install', tty2.io);
   assert.equal(rc2, 0, '交互确认覆盖并确认执行应成功');
@@ -575,4 +576,54 @@ test('第 75 项补齐：已有非本工具管理的 MCP 配置，默认只装 S
   assert.equal(obj.mcpServers.sizhi.command, fakeExe);
   assert.equal(obj.mcpServers.otherTool.command, 'keep');
   assert.equal(fs.existsSync(sk2), false, '--no-skill 不应写入 Skill 目录');
+});
+
+for (const flag of ['--with-mcp', '--no-skill']) {
+  test(flag + ' 确定组件后首次交互仍单独询问报告保存，取消不写入，已有偏好不再询问', async t => {
+    const { dir, fakeExe } = setupTemp(t);
+    const { prefsDir } = withTempPrefs(t);
+    const choice = flag === '--with-mcp' ? 'y' : 'n';
+    const args = ['--executable', fakeExe, flag, '--config'];
+    const cfg = path.join(dir, 'config.json');
+    for (const confirmation of ['n', 'y']) {
+      const { ask, asked } = makePromptAsker([['允许本机保存吗', choice], ['确认执行上述安装', confirmation]]);
+      const rc = await runInstallCli([...args, cfg], 'install', collectIo({ isTTY: true, ask }).io);
+      assert.equal(asked.length, 2);
+      assert.match(asked[0], /卷宗原话.*clean --dry-run/);
+      if (confirmation === 'n') {
+        assert.equal(rc, 1);
+        for (const name of [prefsDir, cfg, cfg + '.sizhi-install.json', path.join(dir, 'sizhi-skills')]) {
+          assert.equal(fs.existsSync(name), false);
+        }
+      } else {
+        assert.equal(rc, 0);
+        assert.equal(JSON.parse(fs.readFileSync(path.join(prefsDir, 'preferences.json'))).saveReports, choice === 'y');
+      }
+    }
+    const second = makePromptAsker([['确认执行上述安装', 'y']]);
+    const next = collectIo({ isTTY: true, ask: second.ask });
+    assert.equal(await runInstallCli([...args, path.join(dir, 'other', 'config.json')], 'install', next.io), 0);
+    assert.equal(second.asked.length, 1);
+  });
+}
+
+test('安装预览和脚本不提问，--yes 不允许自动保存报告或静默覆盖冲突', async t => {
+  const { dir, fakeExe } = setupTemp(t);
+  const { prefsDir } = withTempPrefs(t);
+  const { ask, asked } = makePromptAsker([]);
+  const io = collectIo({ isTTY: true, ask }).io;
+  const cfg = path.join(dir, 'config.json');
+  const args = ['--config', cfg, '--executable', fakeExe, '--with-mcp'];
+  for (const flag of ['--yes', '--dry-run']) {
+    assert.equal(await runInstallCli([flag], 'install', io), 2);
+  }
+  assert.equal(await runInstallCli([...args, '--dry-run'], 'install', io), 0);
+  assert.equal(fs.existsSync(cfg), false);
+  assert.equal(await runInstallCli([...args, '--yes'], 'install', io), 0);
+  const changed = '{"mcpServers":{"sizhi":{"command":"custom"}}}';
+  fs.writeFileSync(cfg, changed);
+  assert.equal(await runInstallCli([...args, '--yes'], 'install', io), 1);
+  assert.equal(fs.readFileSync(cfg, 'utf8'), changed);
+  assert.deepEqual(asked, []);
+  assert.equal(fs.existsSync(prefsDir), false);
 });

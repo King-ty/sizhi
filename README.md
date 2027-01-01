@@ -126,9 +126,12 @@ npm run package:local -- --with-extensions    # 另提供 SQLite、Z3、Lean 证
 npm run package:local -- --profile full      # 完整离线版
 
 # 在解压后的发行包目录内安装（自动校验包内 SHA256SUMS）：
-bash install.sh --prefix ~/.local --setup-agent
-# Windows PowerShell：powershell -ExecutionPolicy Bypass -File .\install.ps1 [-SetupAgent]
+bash install.sh --prefix ~/.local --setup-agent --scope user --agent cursor
+# Windows PowerShell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -SetupAgent -Scope user -Agent cursor
 ```
+
+安装脚本只在指定 `--setup-agent`（PowerShell 用 `-SetupAgent`）时接入 Agent。默认只装 Skill。加装 MCP 用 `--with-mcp`（`-WithMcp`），仅注册 MCP 用 `--no-skill`（`-NoSkill`）。首次交互会单独询问报告保存许可。脚本无人值守时显式指定范围并加 `--yes`（`-Yes`），这不会开启报告保存。取消接入不影响已安装的 CLI。只需预览接入计划时直接用 `sizhi install --dry-run` 并指定范围。
 
 - 直接运行二进制：`./sizhi --version`、`./sizhi selfcheck <bundle.json>`（退出码 `0`/`1`/`2`）。
 - 多份自证用 `./sizhi selfcheck a.json b.json c.json --compact`。按输入顺序返回 `sizhi-selfcheck-batch` v1，`results[]` 含从 0 起的 `index`、文件名 `source`、`status`、`exitCode` 和 `report` 或 `error`。任一读取、格式或运行错误退出 2，其余有打回退出 1，全通过退出 0。加 `--text` 分段看诊断。单份沿用原协议，`--stdin` 一次只读一份，不能与文件混用。
