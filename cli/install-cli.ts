@@ -168,7 +168,9 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
     const resolveTargetInteractive = async (): Promise<{ ok: true } | { ok: false; code: number; msg: string }> => {
       for (let attempt = 0; attempt < 5; attempt += 1) {
         try {
-          resolveSingleTarget(opts, action);
+          const resolved = resolveSingleTarget(opts, action);
+          // Keep preview, consent and execution on the same target.
+          if (resolved.autoPicked && resolved.agentKey) opts.agent = resolved.agentKey;
           return { ok: true };
         } catch (e) {
           if (e instanceof IntegrationError && e.code === 'SIZHI_AMBIGUOUS_AGENT') {
