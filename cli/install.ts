@@ -49,6 +49,7 @@ export interface IntegrationOptions {
   optionalMcp?: boolean;
   withMcp?: boolean;
   overwriteApproved?: boolean;
+  adoptExistingMcp?: boolean;
   force?: boolean;
   removeModified?: boolean;
   dryRun?: boolean;
@@ -357,7 +358,8 @@ export function planInstall(opts: IntegrationOptions = {}) {
   let entryConflictReason = '';
   if (existingEntry !== undefined) {
     if (canonical(existingEntry) === canonical(serverEntry)) {
-      entryAction = 'unchanged';
+      const owned = receipt?.configKey === configKey && receipt.serverEntrySha256 === serverEntrySha256;
+      entryAction = owned ? 'unchanged' : opts.adoptExistingMcp ? 'adopt-existing' : 'keep-external';
     } else if (
       receipt
       && receipt.configKey === configKey
@@ -375,7 +377,9 @@ export function planInstall(opts: IntegrationOptions = {}) {
 
   const next = { ...obj, [configKey]: { ...curGroup, [MCP_ENTRY_KEY]: serverEntry } };
   const nextRaw = existed ? formatJsonLike(raw, next) : JSON.stringify(next, null, 2) + '\n';
-  const configChanged = register && (!existed || nextRaw !== raw);
+  // Identical JSON values do not authorize rewriting the user's formatting,
+  // even when the user chooses to transfer management to this installer.
+  const configChanged = register && ['add', 'update-owned', 'overwrite-conflict'].includes(entryAction);
 
   const skillDir = records.skillDir;
   const skillItems = [];
@@ -409,7 +413,8 @@ export function planInstall(opts: IntegrationOptions = {}) {
     if (s.action === 'overwrite-conflict') conflicts.push(`Skill 文件已存在且与安装记录不符或未被本工具登记：${s.path}`);
   }
 
-  const createdConfigFile = register && (receipt?.serverEntrySha256 ? Boolean(receipt.createdConfigFile) : !existed);
+  const createdConfigFile = register && !['adopt-existing', 'keep-external'].includes(entryAction)
+    && (receipt?.serverEntrySha256 ? Boolean(receipt.createdConfigFile) : !existed);
   return {
     ok: true,
     action: 'install' as const,
@@ -482,13 +487,14 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
 
   if (p.configChanged) writeFileAtomic(p.configPath, p.nextRaw);
 
+  const managesMcp = !['skip', 'keep-external'].includes(p.entryAction);
   const receipt: Receipt = {
     version: 1,
     tool: 'sizhi',
     configPath: p.configPath,
     configKey: p.configKey,
-    serverEntry: p.entryAction === 'skip' ? null : p.serverEntry,
-    serverEntrySha256: p.entryAction === 'skip' ? '' : p.serverEntrySha256,
+    serverEntry: managesMcp ? p.serverEntry : null,
+    serverEntrySha256: managesMcp ? p.serverEntrySha256 : '',
     skillDir: p.skipSkill ? p.previousSkillDir : p.skillDir,
     skillFiles: p.skipSkill ? p.previousSkillFiles : installedSkillHashes,
     createdConfigFile: p.createdConfigFile,
@@ -498,6 +504,8 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
 
   const notes = [];
   if (p.receiptWarning) notes.push(p.receiptWarning);
+  if (p.entryAction === 'keep-external') notes.push('已保留手工配置的 MCP。后续默认升级和卸载不会改动它。');
+  if (p.entryAction === 'adopt-existing') notes.push('已按确认接管相同的 MCP 条目，后续可随司直升级和卸载。');
   if (p.entryAction === 'update-owned') notes.push(`已更新已有安装记录对应的 sizhi 条目（command 由 ${JSON.stringify(p.existingCommand)} 更新为 ${JSON.stringify(p.command)}）`);
   if (allowOverwrite && p.hasConflicts) notes.push('已按 --force/用户确认覆盖原有冲突项（被覆盖文件已做时间戳备份）');
 
@@ -514,10 +522,11 @@ export function installAgentIntegration(opts: IntegrationOptions = {}) {
     skillFiles: p.skillItems.map(item => item.path),
     backupPaths: backups,
     backups,
-    receiptPath: p.receiptPath,
+    receiptPath: managesMcp ? p.receiptPath : receipt.skillDir ? p.records.skillPath ?? p.receiptPath : null,
+    managesMcp,
     skillReceiptPath: p.records.skillPath,
     configChanged: p.configChanged,
-    changed: p.configChanged || p.skillItems.some((s) => s.action !== 'unchanged'),
+    changed: p.entryAction === 'adopt-existing' || p.configChanged || p.skillItems.some((s) => s.action !== 'unchanged'),
     notes,
   };
   return { ...item, results: [item] };
