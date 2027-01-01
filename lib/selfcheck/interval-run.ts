@@ -80,11 +80,13 @@ export async function assessInterval(slot: IntervalSlot, modelId: string, args: 
   if (!Number.isSafeInteger(start)) return unresolved;
   const first = await sample(start);
   const status = parseTriValue(first) === 'undetermined' ? 'inconclusive' : 'uniform';
+  let mixed = false;
   if (lo !== undefined && hi !== undefined) {
     if (lo === hi) return { ...base, method: 'singleton', status };
     const last = await sample(hi);
-    if (first !== last) return { ...base, method: 'witnesses', status: 'mixed' };
-    if (receipt?.endpoints) {
+    mixed = first !== last;
+    if (mixed && !receipt?.cells) return { ...base, method: 'witnesses', status: 'mixed' };
+    if (!mixed && receipt?.endpoints) {
       return { ...base, method: 'endpoints', theorem: receipt.endpoints, signature: receipt.signature, status };
     }
   }
@@ -92,9 +94,9 @@ export async function assessInterval(slot: IntervalSlot, modelId: string, args: 
     const { cuts, theorem } = receipt.cells;
     const proof = { ...base, theorem, cuts, signature: receipt.signature };
     for (const x of cuts) {
-      if (x > start && (hi === undefined || x <= hi) && !samples.some(s => s.value === x) && await sample(x) !== first) return { ...proof, method: 'cells', status: 'mixed' };
+      if (x > start && (hi === undefined || x <= hi) && !samples.some(s => s.value === x) && await sample(x) !== first) mixed = true;
     }
-    return { ...proof, method: 'cells', status };
+    return { ...proof, method: 'cells', status: mixed ? 'mixed' : status };
   }
   return unresolved;
 }

@@ -1,5 +1,6 @@
+import { completeMixed, intervalLogic, matchesPossibilities, possibleResults, type FormulaCoverage } from './interval-logic.ts';
+import { bindShared, parseEvidence, parseVariables } from './shared-input.ts';
 import { assessInterval, IntervalInputError, intervalReason, intervalSlot, type IntervalAssessment } from './interval-run.ts';
-import { parseSpan } from './span.ts';
 import { resolveFilingClocks, type ClockConversion } from '../bridge/filing-clock.ts';
 import { calendarWarnings } from '../bridge/calendar.ts';
 import { positionalArgs, type ModelArguments } from '../bridge/model-arguments.ts';
@@ -10,7 +11,6 @@ import { checkedStep, SelfCheckFailure } from './failure.ts';
 import { canonicalKey } from '../bridge/json-key.ts';
 import type { JsonValue, ModelSpec } from '../bridge/types.ts';
 import { eliminateFacts } from './elimination.ts';
-import { parsePeriod } from './period.ts';
 import { checkEvidence } from './evidence.ts';
 import { checkLegalSources } from './sources.ts';
 import type { QuoteInput } from '../verify/types.ts';
@@ -35,7 +35,7 @@ type SubmittedRequest = Omit<SelfCheckRequest, 'claims'> & { claims: SubmittedCl
 
 export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
   if (!isObj(raw)) throw new Error('自证请求必须是 JSON 对象');
-  checkFields(raw, ['format', 'claims', 'conclusion', 'logic', 'quotes', 'caseMaterials'], '自证请求');
+  checkFields(raw, ['format', 'claims', 'conclusion', 'logic', 'quotes', 'caseMaterials', 'variables'], '自证请求');
   if (raw.format !== undefined && typeof raw.format !== 'string') throw new Error('format 字段若提供必须是字符串');
   if (!isTriStr(raw.conclusion)) {
     throw new Error('conclusion 必须是三值字符串（established / negated / undetermined）');
@@ -64,20 +64,7 @@ export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
     if (ex) out.extract = ex;
     if (c.evidence !== undefined) {
       if (!Array.isArray(c.evidence)) throw new Error(`claims[${i}].evidence 必须是数组`);
-      out.evidence = c.evidence.map((e, j): ClaimEvidenceInput => {
-        if (!isObj(e) || !Number.isInteger(e.argIndex) || typeof e.excerpt !== 'string') {
-          throw new Error(`claims[${i}].evidence[${j}] 须含整数 argIndex 与字符串 excerpt`);
-        }
-        checkFields(e, ['argIndex', 'materialId', 'excerpt', 'period', 'span'], `claims[${i}].evidence[${j}]`);
-        const item: ClaimEvidenceInput = { argIndex: e.argIndex as number, excerpt: e.excerpt };
-        if (e.span !== undefined) item.span = parseSpan(e.span, e.materialId, `claims[${i}].evidence[${j}].span`);
-        if (e.period !== undefined) item.period = parsePeriod(e.period, `claims[${i}].evidence[${j}].period`);
-        if (e.materialId !== undefined) {
-          if (typeof e.materialId !== 'string') throw new Error(`claims[${i}].evidence[${j}].materialId 须为字符串`);
-          item.materialId = e.materialId;
-        }
-        return item;
-      });
+      out.evidence = c.evidence.map((e, j): ClaimEvidenceInput => parseEvidence(e, `claims[${i}].evidence[${j}]`));
     }
     return out;
   });
@@ -122,6 +109,7 @@ export function validateSelfCheckRequest(raw: unknown): SubmittedRequest {
   return {
     format: typeof raw.format === 'string' ? raw.format : 'sizhi-selfcheck-input',
     conclusion: raw.conclusion as string,
+    ...(raw.variables !== undefined ? { variables: parseVariables(raw.variables) } : {}),
     claims,
     logic: raw.logic as JsonValue,
     quotes,
@@ -149,6 +137,7 @@ export async function runSelfCheck(
   const checks: SelfCheckItem[] = [];
   const input = await checkedStep('input', 'request', checks, () => validateSelfCheckRequest(rawReq));
   const req: SelfCheckRequest = { ...input, claims: [] };
+  const variables = new Map((input.variables ?? []).map(v => [v.id, { ...v, uses: 0 }]));
   const deps = await checkedStep('prepare', 'runtime', checks, () => typeof source === 'function' ? source() : source);
   const specs = new Map<string, ModelSpec>();
   const runs = verificationRuns(deps, checks);
@@ -170,10 +159,13 @@ export async function runSelfCheck(
         throw err;
       }
     });
-    const { args, conversions } = await checkedStep('input', `claims[${i}].args`, checks, () =>
-      resolveFilingClocks(spec.params, positionalArgs(spec.params, submitted.args)));
+    const { args, conversions, c } = await checkedStep('input', `claims[${i}].args`, checks, () => {
+      const raw = { ...submitted, args: positionalArgs(spec.params, submitted.args).slice() };
+      const bound = bindShared(raw, spec, variables, i);
+      const resolved = resolveFilingClocks(spec.params, bound.args);
+      return { ...resolved, c: { ...bound, args: resolved.args } };
+    });
     for (const trace of conversions) clocks.push({ claimId: submitted.id, modelId: submitted.modelId, ...trace });
-    const c = { ...submitted, args };
     req.claims.push(c);
     specs.set(c.modelId, spec);
     const label = `论据 ${c.id}（${spec.lawTitle || ''}第${spec.article || '?'}条 ${c.modelId.split('.').pop() || c.modelId}）`;
@@ -190,7 +182,6 @@ export async function runSelfCheck(
     let range: IntervalAssessment | undefined;
     try {
       const slot = await checkedStep('input', argPath, checks, () => intervalSlot(spec, args, upstreamCommit, argPath));
-      if (slot && intervals.size) throw new IntervalInputError('本次核验只支持一个变化的整数参数');
       for (const [index, p] of spec.params.entries()) {
         if (slot?.argIndex === index) continue;
         if (p.kind === 'tri' && typeof args[index] === 'boolean') continue;
@@ -211,6 +202,17 @@ export async function runSelfCheck(
       if (slot) {
         range = await assessInterval(slot, c.modelId, c.args, runs, 'model');
         intervals.set(c.id, range);
+        if (completeMixed(range)) {
+          const ok = matchesPossibilities(c, range);
+          // This real output is used for shape validation only. The formula
+          // below is recomputed for every distinct certified joint output.
+          actualResults[c.id] = range.samples[0].result;
+          checks.push({ code: 'model-truth', title: '区间内的全部可能结果', modelSource, target: label,
+            actual: range, expected: expectedBox, ok, reason: ok ? '已核对全部可能输出，单项结果随取值变化'
+              : '区间内存在不同输出，单值声称或提交的结果集合与实算不符',
+            help: '请用 expectedResult.possible 声明所有实际输出，不能将单项不确定性解释为唯一的三值。' });
+          continue;
+        }
         if (range.status !== 'uniform') {
           blocked.add(c.id);
           checks.push({ code: 'model-truth', title: '区间核验', modelSource, target: label, actual: range,
@@ -282,6 +284,9 @@ export async function runSelfCheck(
     }
   }
 
+  for (const [id, entry] of variables) {
+    if (entry.uses === 0) throw new SelfCheckFailure('input', 'variables', checks, new Error('未使用的共享变量 ' + id));
+  }
   if (req.claims.length === 0) {
     checks.push({
       code: 'model-truth',
@@ -297,15 +302,18 @@ export async function runSelfCheck(
 
   // ② 连接公式由 Lean 编译代码求值，与 C 一致且不得为 undetermined。
   let computedConclusion: TriResult | null = null;
-  const pending = [...intervals].find(([, row]) => row.status !== 'uniform');
+  const pending = [...intervals].find(([, row]) => row.status !== 'uniform' && !completeMixed(row));
   const plan = pending
     ? { ok: false as const, path: 'logic', reason: '论据 ' + pending[0] + ' 的区间没有已验证的唯一模型输出。',
       help: '请先核对区间内的差异或补充更精确的事实。' }
     : prepareLogic(req.logic, actualResults, blocked);
   const logicError = plan.ok ? '' : plan.reason;
+  let coverage: FormulaCoverage | undefined;
   if (plan.ok) {
-    computedConclusion = await runs.logic(req.logic, actualResults, 'logic');
-    checks.push(await analyzeLogic(plan, runs, computedConclusion));
+    coverage = await intervalLogic(req, intervals, actualResults, runs, 'logic');
+    const first = coverage ? coverage.assignments[0].conclusion : await runs.logic(req.logic, actualResults, 'logic');
+    computedConclusion = !coverage || coverage.status === 'uniform' ? first : null;
+    checks.push(await analyzeLogic(plan, runs, first));
   } else {
     checks.push({ code: 'logic-validity', title: '逻辑有效性检查', target: plan.path,
       actual: plan.reason, expected: '有效的运算符、引用和三值提取路径', ok: false, reason: plan.reason, help: plan.help });
@@ -315,8 +323,12 @@ export async function runSelfCheck(
   let logicReason = '';
   let logicHelp = '';
   if (logicOk) {
-    logicReason = `连接公式在 Lean 编译代码中代入模型真值后得到 ${computedConclusion}，与结论 C 一致且为确定成立态`;
+    logicReason = coverage ? `Lean 已核对全部 ${coverage.assignments.length} 组不同的模型输出，组合结论均为 ${computedConclusion}，与 C 一致`
+      : `连接公式在 Lean 编译代码中代入模型真值后得到 ${computedConclusion}，与结论 C 一致且为确定成立态`;
     logicHelp = '该项已通过，无需修改。';
+  } else if (coverage && coverage.status !== 'uniform') {
+    logicReason = coverage.status === 'mixed' ? '合法取值产生不同的组合结论，不能确认唯一结论' : '独立变量的输出组合尚未完整核对';
+    logicHelp = '请检查各参数是否属于同一事实，独立事项不能合并。必要时请补充依据或拆分问题。';
   } else if (logicError) {
     logicReason = pending ? logicError : `连接公式未执行，结构或提取方式错误。${logicError}`;
     logicHelp = !plan.ok && pending ? plan.help : '检查 logic JSON AST：op 支持 var/claim、lit、not、and、or、implies、cmp；var 用 id 引用论据 id，论据输出为多字段结构体时在 var 节点加 extract: { "field": "三值字段名" }。';
@@ -333,7 +345,7 @@ export async function runSelfCheck(
     code: 'logic-entailment',
     title: '连接公式代入求值',
     target: 'logic（Lean evalLogic 编译代码执行）',
-    actual: computedConclusion ?? { error: logicError },
+    actual: coverage ?? computedConclusion ?? { error: logicError },
     expected: req.conclusion === 'undetermined' ? 'established 或 negated（且等于 C）' : req.conclusion,
     ok: logicOk,
     reason: logicReason,
@@ -357,9 +369,15 @@ export async function runSelfCheck(
     : { irrelevant: [], critical: [] };
 
   const corpusContentHash = computeCorpusContentHash(deps.corpus);
-  const traces = { ...(clocks.length ? { clockConversions: clocks } : {}),
+  const reported = { ...actualResults };
+  for (const [id, row] of intervals) if (completeMixed(row)) reported[id] = { possible: possibleResults(row) };
+  const sharedBindings = req.claims.flatMap(c => Object.entries(c.shared ?? {}).map(([pos, variable]) => ({
+    variable, claimId: c.id, modelId: c.modelId, argIndex: Number(pos), argument: c.args[Number(pos)],
+  })));
+  const traces = { ...(coverage ? { intervalLogic: coverage } : {}),
+    ...(req.variables?.length ? { variables: req.variables, sharedBindings } : {}), ...(clocks.length ? { clockConversions: clocks } : {}),
     ...(intervals.size ? { intervals: Object.fromEntries(intervals) } : {}) };
-  const reproducibility = { upstreamCommit, corpusContentHash, modelOutputs: { ...actualResults }, ...traces };
+  const reproducibility = { upstreamCommit, corpusContentHash, modelOutputs: reported, ...traces };
   const hashPayload = {
     upstreamCommit,
     corpusContentHash,

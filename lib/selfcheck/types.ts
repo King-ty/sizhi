@@ -112,7 +112,12 @@ export interface ClaimEvidenceInput {
   materialId?: string;
 }
 
+export type SharedInput = { id: string; value: JsonValue; unit?: import('../ir/units.ts').UnitTag;
+  evidence: Omit<ClaimEvidenceInput, 'argIndex'>[] };
+
 export interface SelfCheckClaimInput {
+  /** Set by the resolver only. The wire format uses {ref} in args. */
+  shared?: Record<number, string>;
   id: string;
   modelId: string;
   args: JsonValue[];
@@ -123,6 +128,7 @@ export interface SelfCheckClaimInput {
 }
 
 export interface SelfCheckRequest {
+  variables?: SharedInput[];
   format?: string;
   conclusion: string;
   claims: SelfCheckClaimInput[];
@@ -132,6 +138,9 @@ export interface SelfCheckRequest {
 }
 
 export interface SelfCheckReproducibility {
+  variables?: SharedInput[];
+  sharedBindings?: { variable: string; claimId: string; modelId: string; argIndex: number; argument: JsonValue }[];
+  intervalLogic?: import('./interval-logic.ts').FormulaCoverage;
   intervals?: Record<string, import('./interval-run.ts').IntervalAssessment>;
   clockConversions?: (ClockConversion & { claimId: string; modelId: string })[];
   upstreamCommit: string;

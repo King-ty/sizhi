@@ -29,7 +29,7 @@ test('endpoint witnesses suffice for disagreement, a missing or stale proof cann
   const r = await runSelfCheck(packet(18000, 22000, '虚构金额为180元到220元。'), deps);
   assert.equal(r.overall, 'rejected');
   assert.equal(proof(r).status, 'mixed');
-  assert.deepEqual(proof(r).samples.map(p => p.result), ['established', 'negated']);
+  assert.deepEqual(proof(r).samples.slice(0, 2).map(p => p.result), ['established', 'negated']);
   const noReceipt = Object.create(deps.bridge);
   noReceipt.getModelSpec = async () => ({ ...current, intervalProofs: undefined });
   noReceipt.run = deps.bridge.run.bind(deps.bridge);

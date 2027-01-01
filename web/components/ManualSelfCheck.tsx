@@ -112,6 +112,12 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
         <h2>{story ? '试改虚构案例' : '审阅论据包'}</h2>
         <p className="muted">{story ? '修改样例的参数、期望值、连接公式或引文，观察结果怎样变化。此处与工作台的输入互相独立。'
           : '粘贴 Agent 生成的 JSON，或从本机选择文件。切换功能会保留本次输入和报告，刷新或关闭页面后清除。'}</p>
+        <details className="small" data-testid={prefix + '-shared-help'}>
+          <summary>多个论据怎样引用同一个事实？</summary>
+          <p>在 variables 中给它一个唯一 ID，填写确定值或区间和相应原话。用 ref 在各个参数位置引用。仅仅数字相同的两笔款要分开填写。</p>
+          <pre>{JSON.stringify({ variables: [{ id: 'fee', unit: 'fen', value: 20000,
+            evidence: [{ materialId: 'm', excerpt: '记录中金额为200元。' }] }], args: [{ ref: 'fee' }] }, null, 2)}</pre>
+        </details>
         <details className="small" data-testid={prefix + '-interval-help'}>
           <summary>金额只知道范围时怎样填写</summary>
           <p>在一个整数参数处填入明确的上下界和模型单位。例中 180 至 190 元按分输入。引用完整区间原话，不能把两个独立金额拼成范围。大于用 gt，小于用 lt，含边界用 gte 或 lte。只给出一端时请省略另一端。</p>

@@ -143,6 +143,7 @@ export function createVerifierMcpServer(engine = process.env.SIZHI_MODEL_ENGINE 
     description: [
       '提交结构化论据包。默认返回确定性摘要，overall 为 pass 或 rejected。reportHash 仅用于复现。续跑后用新 reportId。请用 legal_read_report 和 nextCall 读取待处理项、关键前提和完整证明。要一次取回原格式请传 reportView=full。',
       '硬指标（任一不符即 rejected 打回重写，每项给中文 reason 与精确 help）：① 每条论据原版 Lean 模型真算输出与 expectedResult/expectedConclusion 一致（logic 代入只使用模型实算输出）；② logic 须依赖模型输出，禁止空操作数和脱离模型仍恒定的结论。三值公式由纯 Lean 编译的 evalLogic 代入实算值求值 == conclusion 且不为 undetermined；③ 自动核验每个模型的主法条，能定位时可省略 quotes，依 primarySource.next 核对缺口，缺少同版锁定正文时不能用补充引文代替。提交的每条引文都核验文字、法名、条号与版次；④ 非 undetermined/null 参数的证据摘录在卷宗原文逐字存在（去空白≥6字），数值参数的值出现在摘录数字（含中文数字）中。证据不足的参数显式填 undetermined/null 可豁免原话要求并进入消元。',
+      '同一事实可在顶层 variables 用 id、value 或 interval、数值单位 unit 和 evidence 一次声明，args 中用 {"ref":"id"} 引用。不要猜测相同数值是同一事实。区间内单项有多种输出时，使用 expectedResult.possible 声明所有可能输出。',
       '整数参数可显式使用 {"interval":{"unit":"fen","gte":18000,"lte":19000}}，引同一处完整区间原话。可用 gt、gte、lt 或 lte，单边界不补另一端。固定其余输入，全区间须有证明，不能自行取端点当作确定值。',
       '同口径天数或日序须在 evidence[].period 中提供 unit（day 自然日或 workday 工作日）和 basis（计期依据的 materialId 与逐字 excerpt）。实际摘录须写明相应单位。同次核验混用自然日和工作日时，每条可选口径的 period 都须填 periodId。同一期限的标识和口径须一致，独立期限用不同标识。同一时间轴不能混用，不按起止日期推算。可选空值保持 null。固定单位不加 period。',
       '通过后报告 keyFacts.critical 关键前提及其原话。irrelevant 仅表示其余输入不变时单独缺少一项不影响结论。按 joint.alternatives 选择已实算组合，不得合并多个方案的省略项。说明 joint.requireOneOf 与未测范围。unavailable 记录替换后违反模型约束或无法提取三值的情况，不能据此省略事实。',
