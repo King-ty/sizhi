@@ -312,3 +312,24 @@ test('MCP 开启写盘时：分级摘要落盘且内存淘汰后可从磁盘按�
     assert.equal(other.isError, true, '跨会话读取本机落盘报告编号必须被拒绝');
   }
 });
+
+test('专用目录按编号清理，预览与实际一致，不检查 JSON 内容也不跨目录', t => {
+  const dir = makeTemp(t);
+  const managed = path.join(dir, 'reports-v1');
+  fs.mkdirSync(managed, { mode: 0o700 });
+  const note = 'a'.repeat(32), damaged = '0'.repeat(32), multiple = 'd'.repeat(32);
+  const list = [note, damaged].sort();
+  fs.writeFileSync(path.join(managed, note + '.json'), '{"note":"合成笔记"}');
+  fs.writeFileSync(path.join(managed, damaged + '.json'), '{');
+  const outside = path.join(dir, note + '.json');
+  fs.writeFileSync(outside, '个人导出');
+  const keep = ['B'.repeat(32) + '.json', 'notes.json', note + '.json.bak', note + '.sizhi.zip'];
+  for (const name of keep) fs.writeFileSync(path.join(managed, name), '保留');
+  fs.linkSync(outside, path.join(managed, multiple + '.json'));
+  const preview = runJsonCli(dir, ['report', 'clean', '--dry-run']);
+  assert.deepEqual(preview.wouldDelete.sort(), list);
+  assert.equal(fs.readdirSync(managed).length, list.length + keep.length + 1);
+  assert.equal(runJsonCli(dir, ['report', 'clean', '--yes']).deleted, list.length);
+  assert.deepEqual(fs.readdirSync(managed).sort(), [...keep, multiple + '.json'].sort());
+  assert.equal(fs.readFileSync(outside, 'utf8'), '个人导出');
+});
