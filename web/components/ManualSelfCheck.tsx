@@ -112,9 +112,15 @@ export function ManualSelfCheck({ story, bridge, resources, draft, change }: Pro
         <h2>{story ? '试改虚构案例' : '审阅论据包'}</h2>
         <p className="muted">{story ? '修改样例的参数、期望值、连接公式或引文，观察结果怎样变化。此处与工作台的输入互相独立。'
           : '粘贴 Agent 生成的 JSON，或从本机选择文件。切换功能会保留本次输入和报告，刷新或关闭页面后清除。'}</p>
+        <details className="small" data-testid={prefix + '-interval-help'}>
+          <summary>金额只知道范围时怎样填写</summary>
+          <p>在一个整数参数处填入明确的上下界和模型单位。例中 180 至 190 元按分输入。引用完整区间原话，不能把两个独立金额拼成范围。</p>
+          <pre>{JSON.stringify({ interval: { unit: 'fen', gte: 18000, lte: 19000 } }, null, 2)}</pre>
+          <p>只有经过证明的端点法或完整分段才能确认跨多个整数的统一结果。结果不同或证明不适用时，请看报告中的具体原因。</p>
+        </details>
         <details className="small" data-testid={prefix + '-period-help'}>
           <summary>证据怎么写自然日或工作日</summary>
-          <p>仅当模型要求“同口径天数”或“同口径日序”时，在对应证据里加 period。自然日用 day，工作日用 workday。把下例中的实际记录和规则分别放入 caseMaterials。提交前核实该规则确实适用。</p>
+          <p>仅当模型要求“同口径天数”或“同口径日序”时，在对应证据里加 period。自然日用 day，工作日用 workday。同次混用两种口径时，每项 period 填写 periodId，同一期限共用标识和口径。把下例中的实际记录和规则分别放入 caseMaterials。提交前核实该规则确实适用。</p>
           <pre className="mono" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify({
             argIndex: 0, materialId: '记录', excerpt: '审核实际用时共42个自然日。',
             period: { unit: 'day', basis: { materialId: '规则', excerpt: '本次审核期限按自然日计算。' } },

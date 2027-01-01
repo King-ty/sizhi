@@ -137,7 +137,16 @@ export interface ModelSummary extends ModelSource {
   paramCount: number;
 }
 
+/** Checked against the pinned upstream at build time. Carries no model outputs. */
+export interface IntervalProof {
+  argIndex: number;
+  signature: string;
+  endpoints?: string;
+  cells?: { theorem: string; cuts: number[] };
+}
+
 export interface ModelSpec extends ModelSummary {
+  intervalProofs?: IntervalProof[];
   module: string;
   quote: string;
   conclusion: string;

@@ -2,7 +2,7 @@ import type { TextSpan } from '../verify/text.ts';
 import type { ClockConversion } from '../bridge/filing-clock.ts';
 import type { CheckResult, Unavailable } from './finite-domains.ts';
 import type { ArgumentPath } from '../bridge/argument-tree.ts';
-import type { NumberMatch } from '../verify/numbers.ts';
+import type { IntervalMatch, NumberMatch } from '../verify/numbers.ts';
 import type { JsonValue, ModelBridge, ModelSource } from '../bridge/types.ts';
 import type { LogicEvalFn } from '../bridge/logic-eval.ts';
 import type { CorpusBundle, QuoteInput } from '../verify/types.ts';
@@ -43,6 +43,7 @@ export type VerifiedEvidence = {
   end: number;
   excerpt: string;
   numeric?: NumberMatch;
+  interval?: IntervalMatch;
   period?: { periodId?: string; unit: PeriodInput['unit']; basis: { materialId: string; excerpt: string; start: number; end: number } };
 };
 
@@ -131,6 +132,7 @@ export interface SelfCheckRequest {
 }
 
 export interface SelfCheckReproducibility {
+  intervals?: Record<string, import('./interval-run.ts').IntervalAssessment>;
   clockConversions?: (ClockConversion & { claimId: string; modelId: string })[];
   upstreamCommit: string;
   corpusContentHash: string;

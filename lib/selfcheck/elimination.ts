@@ -1,3 +1,4 @@
+import { assessInterval, intervalSlot, type IntervalAssessment } from './interval-run.ts';
 import { shareProofTerms } from './report-codec.ts';
 import { checkProduct, finiteDomain, type Domain, type VariantResult } from './finite-domains.ts';
 import { FormulaInputError, ModelInputError } from '../bridge/schema-validate.ts';
@@ -16,6 +17,7 @@ const DEFAULT_JOINT_BUDGET = 128;
 const MAX_FACT_GROUPS = 256;
 type Input = {
   req: SelfCheckRequest;
+  intervals?: Map<string, IntervalAssessment>;
   specs: ReadonlyMap<string, ModelSpec>;
   verified: ReadonlyMap<string, VerifiedEvidence[][]>;
   actualResults: Record<string, JsonValue>;
@@ -198,7 +200,14 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     const next = { ...actualResults };
     for (const [id, args] of changes) {
       try {
-        next[id] = await runs.model(claims.get(id)!.modelId, args, 'model', 'elimination');
+        const modelId = claims.get(id)!.modelId;
+        const slot = input.intervals?.has(id) && intervalSlot(specs.get(modelId)!, args, input.upstreamCommit ?? '', id);
+        if (slot) {
+          const range = await assessInterval(slot, modelId, args, runs, 'elimination');
+          if (range.method === 'unverified') return { reason: 'constraint' };
+          if (range.status === 'mixed') return { reason: 'no-tri' };
+          next[id] = range.samples[0].result;
+        } else next[id] = await runs.model(modelId, args, 'model', 'elimination');
       } catch (error) {
         if (error instanceof SelfCheckFailure
           && (error.cause instanceof ModelInputError || error.cause instanceof FormulaInputError)) {

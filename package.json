@@ -32,6 +32,7 @@
     "privacy:check": "node scripts/check-source-privacy.mjs",
     "audit:quantities": "node --experimental-strip-types scripts/audit-quantities.mjs",
     "build:models": "node --experimental-strip-types scripts/build-model-data.mjs",
+    "build:intervals": "node --experimental-strip-types scripts/build-intervals.mjs",
     "build:proof": "node --experimental-strip-types scripts/build-proof.mjs",
     "snapshot:origin": "node --experimental-strip-types scripts/portable-build.mjs",
     "verify:proof": "node --experimental-strip-types scripts/verify-proof.mjs",

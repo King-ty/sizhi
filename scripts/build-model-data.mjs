@@ -23,6 +23,7 @@ import { collectResults, requireEntry, requireSuccess } from './native-results.t
 import { buildCorpusRegistry } from './build-corpus-packs.mjs';
 import { loadUpstreamLawRegistries, resolveLawTitlesOrThrow, quoteVerbatimCorpusCandidates } from './law-source-titles.mjs';
 import { exportRuntimeModelData, stripFactHintDeep, SPEC_PACK_SIZE } from './runtime-model-export.mjs';
+import { certifyIntervals } from './build-intervals.mjs';
 import { writeResourceHashes } from './runtime-hashes.mjs';
 import { buildSearchTextPacks, buildSqliteFts5Packs, buildModelTextRows, collectCorpusArticleRows } from './build-search-packs.mjs';
 import { buildLawGraphPacks, resolveGraphSources } from './build-law-graph.mjs';
@@ -940,6 +941,7 @@ export async function buildModelData(opts = {}) {
     models: catalogModels.filter((m) => m.supported === true),
   };
   const cleanCatalogModels = stripFactHintDeep(catalogModels);
+  certifyIntervals(cleanCatalogModels, cfg.commit);
   const cleanManifestPayload = { ...manifestPayload, models: stripFactHintDeep(manifestPayload.models) };
   fs.writeFileSync(path.join(qaDir, 'manifest.json'), JSON.stringify(cleanManifestPayload), 'utf8');
   const runtimeIdxInfo = exportRuntimeModelData(outDir, cfg.commit, cleanCatalogModels);

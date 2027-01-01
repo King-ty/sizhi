@@ -29,6 +29,7 @@ export function modelToSpecExtra(m) {
     precomputeMode: m.precomputeMode || (m.supported === false ? 'unsupported' : 'sample'),
     quoteVerified: Boolean(m.quoteVerified),
   };
+  if (m.intervalProofs) out.intervalProofs = m.intervalProofs;
   if (m.editionLink) out.editionLink = m.editionLink;
   if (m.sourceStatus) out.sourceStatus = m.sourceStatus;
   if (m.quoteLocation) out.quoteLocation = m.quoteLocation;

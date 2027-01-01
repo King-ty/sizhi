@@ -1,10 +1,11 @@
+import { hasInterval } from '../verify/interval.ts';
 import { locationHelp } from './span.ts';
 import { checkPeriodBasis, isPeriod, periodConflicts, periodLabel, periodUnit } from './period.ts';
 import { resolvedUnit } from '../bridge/quantity.ts';
 import type { JsonValue, ModelSpec, ParamSpec } from '../bridge/types.ts';
 import { argumentFields, pathSuffix } from '../bridge/argument-tree.ts';
 import type { UnitTag } from '../ir/types.ts';
-import { indexNumbers, matchNumber, numberIndex } from '../verify/numbers.ts';
+import { indexNumbers, matchInterval, matchNumber, numberIndex } from '../verify/numbers.ts';
 import { indexText, normWs, type TextIndex } from '../verify/text.ts';
 import type { ClaimEvidenceInput, SelfCheckItem, SelfCheckRequest, VerifiedEvidence } from './types.ts';
 
@@ -28,7 +29,8 @@ function verifyExcerpt(
       const result = typeof value === 'number'
         ? matchNumber(material.values, value, ev.period ? periodUnit(resolvedUnit(param, args), ev.period) : resolvedUnit(param, args),
           range.start, range.end, !!ev.period)
-        : undefined;
+        : hasInterval(value) && ['int', 'option-int'].includes(param.kind)
+          ? matchInterval(material.values, value.interval, range.start, range.end) : undefined;
       if (result && !result.ok) {
         mismatch ??= result.reason;
         continue;
@@ -37,7 +39,7 @@ function verifyExcerpt(
       hit = {
         evidenceIndex, argIndex: ev.argIndex, materialId: material.id, ...range,
         excerpt: material.text.slice(range.start, range.end),
-        ...(result ? { numeric: result.match } : {}),
+        ...(result ? 'bounds' in result.match ? { interval: result.match } : { numeric: result.match } : {}),
       };
     }
   }
@@ -141,6 +143,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
       if (!period || hit.period) anchors[argIndex].push(hit);
       record(target, { ...hit, value }, true,
         `摘录在材料 ${hit.materialId} 位置 [${hit.start}, ${hit.end}) 逐字命中`
+        + (hit.interval ? '，' + hit.interval.conversion : '')
         + (hit.numeric ? `，${hit.numeric.conversion}（位置 [${hit.numeric.start}, ${hit.numeric.end})）` : ''),
         '该条摘录已核对。');
     }
