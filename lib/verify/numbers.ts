@@ -1,4 +1,4 @@
-import type { Bounds } from './interval.ts';
+import { comparison, displayBounds, linked, operators, type Bounds, type Comparison } from './interval.ts';
 import { clockCalculation, clockMinutes } from '../bridge/filing-clock.ts';
 import { unitLabels } from '../ir/units.ts';
 import type { UnitTag } from '../ir/types.ts';
@@ -91,7 +91,7 @@ function parseDecimal(token: string): Fraction | null {
 
 const labels = { ...unitLabels, none: '无量纲', day: '日', workday: '工作日', month: '月' };
 type Unit = UnitTag | 'unknown';
-type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null; parts?: Token[]; problem?: string; edge?: 'left' | 'right' | 'chain' };
+type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null; parts?: Token[]; problem?: string; limit?: Comparison; edge?: 'left' | 'right' | 'chain' };
 export type NumberMatch = {
   raw: string; start: number; end: number; sourceUnit: Unit; modelUnit: UnitTag;
   value: number; conversion: string;
@@ -349,7 +349,11 @@ function* groupedTokens(text: string): Generator<Token> {
 function* tokens(text: string): Generator<Token> {
   let previous: Token | undefined;
   for (const next of groupedTokens(text)) {
+    next.limit = comparison(text, next.start, next.end);
     if (previous) {
+      if (previous.limit && next.limit && linked(text, previous.limit, next.limit)) {
+        previous.limit.linkedRight = next.limit.linkedLeft = true;
+      }
       const join = text.slice(previous.end, next.start).trim();
       if (/^(?:到|至|[-—–~～－])$/.test(join) || (!join && /^[-－]/.test(next.raw))) {
         previous.edge = previous.edge ? 'chain' : 'left';
@@ -389,6 +393,7 @@ function durationCalculation(token: Token, target: UnitTag): string {
 }
 
 function convert(token: Token, target?: UnitTag): number | string {
+  if (token.limit) return '单边界或范围不能证明确定数值，请按原文提交显式区间';
   if (token.edge) return token.problem ?? '区间端点';
   if (!token.value) return token.problem ?? '数字格式、分组或精度不明确';
   const source = token.unit;
@@ -490,9 +495,29 @@ type IntervalResult = { ok: true; match: IntervalMatch } | { ok: false; reason: 
 export function matchInterval(source: ReturnType<typeof numberIndex>, bounds: Bounds, from: number, to: number): IntervalResult {
   const { text } = source;
   if (!Object.hasOwn(labels, bounds.unit)) return { ok: false, reason: '区间单位不明确' };
+  const requested = operators.filter(op => bounds[op] !== undefined);
+  const hit = (start: number, end: number): IntervalResult => {
+    const raw = text.slice(start, end);
+    return { ok: true, match: { raw, start, end, bounds, conversion: raw + ' = ' + displayBounds(bounds) + ' ' + labels[bounds.unit] } };
+  };
   let left: Token | undefined;
+  let prior: Comparison | undefined;
   for (const token of source.numbers(from, to)) {
     if (token.start < from || token.end > to) continue;
+    const limit = token.limit;
+    if (limit) {
+      left = undefined;
+      const good = !token.edge && !limit.invalid && limit.start >= from && limit.end <= to &&
+        convert({ ...token, limit: undefined }, bounds.unit) === bounds[limit.op];
+      if (!good) { prior = undefined; continue; }
+      if (requested.length === 1 && !limit.linkedLeft && !limit.linkedRight) return hit(limit.start, limit.end);
+      if (requested.length === 2 && prior && !prior.linkedLeft && !limit.linkedRight && prior.op !== limit.op && linked(text, prior, limit)) {
+        return hit(prior.start, limit.end);
+      }
+      prior = limit;
+      continue;
+    }
+    prior = undefined;
     if (token.edge === 'left') { left = token; continue; }
     if (left && token.edge === 'right' && /^(?:至|到|～|~|—|–)$/.test(text.slice(left.end, token.start).trim())) {
       const { start } = left, { end } = token;
@@ -503,13 +528,11 @@ export function matchInterval(source: ReturnType<typeof numberIndex>, bounds: Bo
         a.unit = b.unit;
       }
       if (convert(a, bounds.unit) !== bounds.gte || convert(b, bounds.unit) !== bounds.lte) continue;
-      const raw = text.slice(start, end);
-      return { ok: true, match: { raw, start, end, bounds,
-        conversion: raw + ' = [' + bounds.gte + ', ' + bounds.lte + '] ' + labels[bounds.unit] } };
+      if (!/^\s*[（(]不含/.test(text.slice(end, end + 12))) return hit(start, end);
     }
     left = undefined;
   }
-  return { ok: false, reason: '上下界与同一处明确区间的原文、单位或精度不符，不能拼接两条独立数值' };
+  return { ok: false, reason: '边界与同一处原文的比较符、单位或精度不符，不能拼接两条独立数值' };
 }
 
 // Tokenize the enclosing material so an excerpt cannot start in the middle of an amount.
