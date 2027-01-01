@@ -140,13 +140,14 @@ export async function buildLocalPackages(opts = {}) {
   fs.writeFileSync(path.join(smallStage, 'runtime-index.json'), JSON.stringify(offered) + '\n');
   await buildLightweightWebUiToStage(smallStage);
   fs.cpSync(path.join(smallStage, 'web-ui'), path.join(offlineStage, 'web-ui'), { recursive: true });
+  const agentHelp = '接入 Agent 默认只安装 Skill。终端可分步选择。脚本用 --setup-agent --scope user --agent cursor --yes，选装 MCP 再加 --with-mcp。PowerShell 用 -SetupAgent -Scope user -Agent cursor -Yes，选装用 -WithMcp。';
   fs.writeFileSync(path.join(smallStage, 'README-PACKAGE.txt'), [
     '司直 sizhi 小首包（不含模型 WASM 分包；首次调用自动从静态资源站拉取并缓存）',
+    agentHelp,
     `安装：bash install.sh [--prefix ~/.local] [--setup-agent]  或直接运行 ./${binName}`,
     '本地试算：./' + binName + ' selfcheck <bundle.json> --base-url <静态资源URL> --cache-dir <缓存目录>',
     '断网复跑：./' + binName + ' selfcheck <bundle.json> --offline --cache-dir <缓存目录>',
     '默认公网资源地址：https://king-ty.github.io/sizhi/ （也可用环境变量 SIZHI_BASE_URL / SIZHI_OFFLINE=1 / SIZHI_CACHE_DIR）',
-    '接入 Agent MCP 与 Skill：./' + binName + ' install（支持 --agent 与 --config 指定目标配置）',
     '本地网页 + API + Streamable HTTP MCP 一体化服务：./' + binName + ' serve（内置 web-ui 页面，仅监听本机回环，API/MCP 需 token）',
   ].join('\n') + '\n', 'utf8');
   sealPackage(smallStage, 'small', offered, light);
@@ -156,6 +157,7 @@ export async function buildLocalPackages(opts = {}) {
   checkResources(resources, profile, { ...currentRelease, identity: inventory.identity });
   fs.writeFileSync(path.join(offlineStage, 'README-PACKAGE.txt'), [
     profile === 'full' ? '司直 sizhi 完整离线包（包括所有扩展）' : '司直 sizhi 标准离线包（Scan、模型、语料与图，SQLite、Z3、证明引擎另装）',
+    agentHelp,
     `安装：bash install.sh [--prefix ~/.local] [--setup-agent]  或直接运行 ./${binName}（自动查找同级 resources/）`,
     '强制离线自证：./' + binName + ' selfcheck <bundle.json> --offline；离线网页+API+MCP：./' + binName + ' serve --offline',
     '注意：包内 resources/ 只含运行时资源（索引、参数分包、锁定语料与 WASM），不含任何测试向量或预计算表（qa-data）。',

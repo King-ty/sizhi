@@ -119,6 +119,8 @@ description: 法律/断案 Agent 的「论据自证」核验层。当你基于�
 
 本机能执行命令时优先用下文 CLI 方式。首次 sizhi install 默认安装 Skill，--with-mcp 加装 MCP。单次 CLI 关闭报告保存时退出即无法按 ID 回查。优先读取已有报告，只有原输入与授权齐备时才重算。不得擅自写入卷宗、开启持久化或追加全量证明。
 
+已保存的报告可用 `sizhi report show <id> --summary` 按编号读取。用户自行导出的报告可用 `sizhi report show --file report.json --full` 还原。仅在用户要求清理时先用 `sizhi report clean --dry-run` 预览，确认范围后再用 `sizhi report clean --yes`。不要公开报告、卷宗原话或续跑凭据。
+
 ### 方式一：本地已装 MCP（可选接入）
 
 - 本机有 `sizhi` 单文件可执行程序时：运行 `sizhi install --with-mcp` 自动把 MCP 配置（`command` 为可执行绝对路径、`args: ["mcp"]`）和本 Skill 文件写入目标 Agent（写前备份 `<配置>.sizhi-bak`、合并保留其他 MCP 条目、幂等；`sizhi uninstall` 精准移除并还原）。支持 `--agent`（`claude-code`/`cursor`/`claude-desktop`/`vscode`/`auto`）、`--config <路径>`、`--skill-dir <目录>`、`--executable <路径>`。

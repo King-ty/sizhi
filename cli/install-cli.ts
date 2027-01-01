@@ -111,13 +111,14 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
   const outStream = io.stdout || process.stdout;
   const errStream = io.stderr || process.stderr;
   const inStream = io.stdin || process.stdin;
-  const isTTY = io.isTTY !== undefined ? Boolean(io.isTTY) : Boolean(inStream.isTTY && outStream.isTTY);
+  const terminal = io.isTTY ?? Boolean(inStream.isTTY && outStream.isTTY);
+  const interactive = terminal && !argv.some(a => ['--yes', '-y', '--dry-run', '--json'].includes(a));
   const writeOut = (s: string) => outStream.write(`${s}\n`);
   const writeErr = (s: string) => errStream.write(`${s}\n`);
 
   let askFn = io.ask;
   let rl: readline.Interface | undefined;
-  if (!askFn && isTTY) {
+  if (!askFn && interactive) {
     const prompt = readline.createInterface({ input: inStream, output: outStream });
     rl = prompt;
     askFn = (q) => prompt.question(q);
@@ -141,7 +142,7 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
     };
 
     if (!opts.configPath && !opts.scope) {
-      if (isTTY && typeof askFn === 'function') {
+      if (interactive && typeof askFn === 'function') {
         writeOut('未指定安装/卸载范围，请选择（避免误写全局）：');
         writeOut('  1) 全局用户级 (user)');
         writeOut('  2) 项目级 (project，默认当前目录，可另传 --project-dir)');
@@ -161,7 +162,7 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
           return { ok: true };
         } catch (e) {
           if (e instanceof IntegrationError && e.code === 'SIZHI_AMBIGUOUS_AGENT') {
-            if (isTTY && typeof askFn === 'function') {
+            if (interactive && typeof askFn === 'function') {
               writeErr(e.message);
               writeOut('请选择其中一个目标（不会同时写入多个）：');
               e.candidates.forEach((c, idx) => writeOut(`  ${idx + 1}) ${c.agentLabel} -> ${c.configPath}`));
@@ -187,10 +188,12 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
     let saveReports: string | undefined;
     if (action === 'install') {
       opts.optionalMcp = true;
-      if (isTTY && !opts.yes && !opts.dryRun && askFn && !opts.skipSkill && !opts.withMcp && !planInstall(opts).receiptFound) {
-        opts.withMcp = isYesAnswer(String(await askFn('默认使用 CLI 和 Skill。需要额外注册 MCP 吗？[y/N] ')).trim());
+      if (interactive && askFn && !planInstall(opts).receiptFound) {
+        if (!opts.skipSkill && !opts.withMcp) {
+          opts.withMcp = isYesAnswer(String(await askFn('默认使用 CLI 和 Skill。需要额外注册 MCP 吗？[y/N] ')).trim());
+        }
         if (readPreferences().saveReports === undefined) {
-          const answer = String(await askFn('本地保存的完整报告可能含卷宗原话。关闭后单次 CLI 退出无法按编号回查，可用原输入重算。允许本机保存吗？[y/N] ')).trim();
+          const answer = String(await askFn('本地保存的完整报告可能含卷宗原话。关闭后单次 CLI 退出无法按编号回查，可用原输入重算。用 sizhi report clean --dry-run 预览清理范围。允许本机保存吗？[y/N] ')).trim();
           saveReports = isYesAnswer(answer) ? 'on' : 'off';
         }
       }
@@ -212,7 +215,7 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
       const initialPlan = planInstall(opts);
       let allowOverwrite = Boolean(opts.force);
       if (initialPlan.hasConflicts && !allowOverwrite) {
-        if (isTTY && typeof askFn === 'function') {
+        if (interactive && typeof askFn === 'function') {
           writeOut('检测到以下同名/已修改冲突项：');
           for (const c of initialPlan.conflicts) writeOut(`  - ${c}`);
           const ans = String(await askFn('是否允许覆盖这些冲突项（覆盖前会自动备份原文件）？输入 y 允许，其他输入取消：')).trim();
@@ -225,13 +228,13 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
           return 1;
         }
       }
-      if (!isTTY && !opts.yes) {
+      if (!interactive && !opts.yes) {
         const p = planInstall(opts);
         if (opts.json) writeOut(JSON.stringify({ ok: false, action, requiresYes: true, plan: pSummary(p), error: '非交互环境执行必须显式传 --yes' }, null, 2));
         else writeOut(`${formatPlanText(p)}\n非交互环境执行安装必须显式加 --yes 确认（可先加 --dry-run 预览）。本次未做任何写入。`);
         return 1;
       }
-      if (isTTY && !opts.yes && typeof askFn === 'function') {
+      if (interactive && typeof askFn === 'function') {
         writeOut(formatPlanText(planInstall({ ...opts })));
         const ans = String(await askFn('确认执行上述安装？输入 y 确认（默认取消）：')).trim();
         if (!isYesAnswer(ans)) return fail(1, '已取消安装，未做任何改动。');
@@ -243,7 +246,7 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
     }
 
     let removeModifiedChoice = Boolean(opts.force);
-    if (isTTY && !opts.yes && typeof askFn === 'function') {
+    if (interactive && typeof askFn === 'function') {
       const pre = planUninstall(opts);
       if (pre.modifiedCandidates.length > 0 && !opts.force) {
         writeOut(`检测到 ${pre.modifiedCandidates.length} 项安装后被修改或无安装记录的内容：`);
@@ -254,7 +257,7 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
       writeOut(formatPlanText(planUninstall({ ...opts }), removeModifiedChoice));
       const ans = String(await askFn('确认执行上述卸载？输入 y 确认（默认取消）：')).trim();
       if (!isYesAnswer(ans)) return fail(1, '已取消卸载，未做任何改动。');
-    } else if (!isTTY && !opts.yes) {
+    } else if (!interactive && !opts.yes) {
       const p = planUninstall(opts);
       if (opts.json) writeOut(JSON.stringify({ ok: false, action, requiresYes: true, plan: uSummary(p, opts.force), error: '非交互环境执行必须显式传 --yes' }, null, 2));
       else writeOut(`${formatPlanText(p, Boolean(opts.force))}\n非交互环境执行卸载必须显式加 --yes 确认（可先加 --dry-run 预览）。本次未做任何改动。`);

@@ -8,6 +8,9 @@ param(
   [string]$BaseUrl,
   [string]$CacheDir,
   [switch]$SetupAgent,
+  [switch]$WithMcp,
+  [switch]$NoSkill,
+  [switch]$Yes,
   [string]$Scope = "",
   [string]$ProjectDir = "",
   [string]$Agent = "auto",
@@ -17,6 +20,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $SetupAgent -and ($WithMcp -or $NoSkill -or $Yes -or $Force -or $Scope -or $ProjectDir -or $ConfigPath -or $SkillDir -or $Agent -ne "auto")) {
+  throw "接入参数需与 -SetupAgent 一起使用。"
+}
 $srcBin = Join-Path $FromDir "sizhi.exe"
 $sums = Join-Path $FromDir "SHA256SUMS"
 $entry = @(Get-Content -LiteralPath $sums | Where-Object { $_ -cmatch '^[a-f0-9]{64}  sizhi\.exe$' })
@@ -45,15 +51,12 @@ if ($SetupAgent) {
   if ($ConfigPath -ne "") { $installArgs += @("--config", $ConfigPath) }
   if ($SkillDir -ne "") { $installArgs += @("--skill-dir", $SkillDir) }
   if ($Force) { $installArgs += "--force" }
-  if ($Scope -eq "" -and $ConfigPath -eq "") {
-    $installArgs += @("--scope", "user")
-    Write-Host "说明：-SetupAgent 未指定范围，本次明确使用全局用户级（--scope user）接入；如需项目级请传 -Scope project -ProjectDir <目录>。"
-  }
-  $installArgs += "--yes"
-  Write-Host "开始为 Agent 写入 MCP 与 Skill 配置（带 --yes 非交互确认）..."
+  if ($WithMcp) { $installArgs += "--with-mcp" }
+  if ($NoSkill) { $installArgs += "--no-skill" }
+  if ($Yes) { $installArgs += "--yes" }
+  Write-Host "开始配置 Agent。默认仅安装 Skill，MCP 可选。"
   & $destExe @installArgs
   if ($LASTEXITCODE -ne 0) { throw "sizhi install 失败，退出码 $LASTEXITCODE（请先加 --dry-run 手动查看预览计划）" }
-  Write-Host "完成后请重启对应 Agent（或重开会话）使 MCP 配置生效。"
 } else {
   Write-Host "接入本机 Agent（推荐先预览再执行）："
   Write-Host "  & '$destExe' install --scope user --dry-run       # 预览全局用户级计划（不写盘）"
