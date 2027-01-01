@@ -55,3 +55,29 @@ Lean 定理约束的是锁定上游模型在相应整数域内的输出。调用
 | 不超过200元 | `{"unit":"fen","lte":20000}` | Nat 域含 0，按模型核对零值 |
 
 所引原话须保留比较符和数值。两端可以使用“且”“并且”等明确连接词，不能把两个独立事项拼成区间。支持明确的比较用语和常见数学符号。否定、歧义、精度或单位不符时请核实原件。模型要求的单位与整数精度仍由规格确定，不能随意舍入。开放一端时须有覆盖该方向所有取值的证明，缺失证明就保持未核实。
+
+## 多个论据共同使用一个事实
+
+把事实放在请求顶层的 `variables` 中。每个 `id` 仅在本次请求内有效。整笔款项确定时用 `"value":20000` 以及对应原话，区间用下例的 `interval`。原话不再写参数序号。引用位置沿用模型的参数顺序或原名。确定的真值、布尔值、文本、枚举可直接写 `value`，不写单位。空值、未知值、结构体和函数仍使用原有参数格式。变量不能重复、未使用或混用类型。在请求的其他参数位置可以照常直填。
+
+```json
+{
+  "conclusion":"established",
+  "variables":[{
+    "id":"fee","unit":"fen","interval":{"gte":18000,"lte":22000},
+    "evidence":[{"materialId":"m","excerpt":"虚构记录中的拟定金额为180元到220元。"}]
+  }],
+  "claims":[
+    {"id":"A","modelId":"CnLaw.Semantics.RoadTraffic.VehicleMeasures.spotAmount",
+     "args":[{"ref":"fee"}],"expectedResult":{"possible":["established","negated"]}},
+    {"id":"B","modelId":"CnLaw.Semantics.RoadTraffic.VehicleMeasures.equipmentFine",
+     "args":[{"ref":"fee"}],"expectedResult":{"possible":["established","negated"]}}
+  ],
+  "logic":{"op":"or","args":[{"op":"var","id":"A"},{"op":"var","id":"B"}]},
+  "caseMaterials":[{"id":"m","text":"虚构记录中的拟定金额为180元到220元。"}]
+}
+```
+
+这是指定组合关系的逻辑测试，不推断两个规定在个案中的适用关系。A 和 B 分别都有两种输出，要求明确提交可能输出全集，不同时提交 `expectedConclusion`。对于同一笔款，180 元时 A 成立，220 元时 B 成立，200 元时二者都成立。三个不同输出组合都令 OR 成立。若把 B 的变量改成另一笔独立的款，即使范围一样，A 取 220 元且 B 取 180 元就足以推翻这一主张。
+
+每个模型仍限一个可变的顶层整数参数。同一变量的所有引用使用同一取值。系统汇合各项 Lean 定理给出的分界点，在每个共同分段上运行模型，将相同的联合输出合并后交给 Lean 计算完整公式。只证明了两个结果不同，尚未覆盖全部分段时，不能据此使用结果全集。不同变量之间才需要组合，单次最多核对 4096 组不同输出，超过限额且未找到反例则明确标为未完成。报告中的 `reproducibility.sharedBindings` 给出引用位置，`intervalLogic` 给出覆盖情况和组合见证，`modelOutputs` 保留各项的全部已证输出。对可置未知的同一事实，消元时要同时替换所有引用。有必填引用时，不会只省略其中的可选项。

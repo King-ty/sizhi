@@ -1,3 +1,5 @@
+import { completeMixed, intervalLogic } from './interval-logic.ts';
+import { hasInterval } from '../verify/interval.ts';
 import { assessInterval, intervalSlot, type IntervalAssessment } from './interval-run.ts';
 import { shareProofTerms } from './report-codec.ts';
 import { checkProduct, finiteDomain, type Domain, type VariantResult } from './finite-domains.ts';
@@ -65,11 +67,19 @@ function identifyFacts({ req, specs, verified, dependenceProof }: Input) {
   const variables = new Map<string, Variable>();
 
   const excluded: JointElimination['excluded'] = [];
+  // An explicit fact cannot be omitted at just those references that happen
+  // to allow null. Retain the entire group when any reference is mandatory.
+  const mandatory = new Set<string>();
+  for (const c of req.claims) for (const [i, id] of Object.entries(c.shared ?? {})) {
+    if (!['tri', 'option-int', 'option'].includes(specs.get(c.modelId)!.params[Number(i)].kind)) mandatory.add(id);
+  }
   for (const claim of req.claims) {
     const spec = specs.get(claim.modelId)!;
     for (const [argIndex, value] of claim.args.entries()) {
       const p = spec.params[argIndex];
       const evidence = verified.get(claim.id)![argIndex];
+      const shared = claim.shared?.[argIndex];
+      const identity = shared ? JSON.stringify(['ref', shared]) : hasInterval(value) ? JSON.stringify(['range', claim.id, argIndex]) : undefined;
       const anchors = [...new Set(evidence.map(e => JSON.stringify([e.materialId, e.start, e.end])))].sort();
       const semantic = p.originalName && p.originalType && spec.externalFacts
         ? [spec.lawId, spec.edition, spec.article, spec.paragraph, spec.externalFacts, p.originalName, p.originalType, p.kind, p.unit]
@@ -85,9 +95,9 @@ function identifyFacts({ req, specs, verified, dependenceProof }: Input) {
           excluded.push({ ...ref, reason: 'already-unknown' });
           continue;
         }
-        if (!tri && leaf.kind !== 'option-int' && leaf.kind !== 'option') {
+        if ((shared && mandatory.has(shared)) || (!tri && leaf.kind !== 'option-int' && leaf.kind !== 'option')) {
           const domain = finiteDomain(leaf, DEFAULT_JOINT_BUDGET);
-          const key = JSON.stringify([anchors.length ? anchors : [ref], semantic, path, branchTags(value, path),
+          const key = identity ?? JSON.stringify([anchors.length ? anchors : [ref], semantic, path, branchTags(value, path),
             leaf.kind, leaf.leanDeclaration, leaf.typeLabel, leaf.unit, domain, canonicalKey(current)]);
           const variable = variables.get(key);
           if (variable) variable.refs.push(ref);
@@ -99,7 +109,7 @@ function identifyFacts({ req, specs, verified, dependenceProof }: Input) {
         }
         // Do not coalesce different fields (or different active constructors)
         // merely because their truth values and quoted spans coincide.
-        const key = JSON.stringify([anchors.length ? anchors : [ref], semantic, path, branchTags(value, path),
+        const key = identity ?? JSON.stringify([anchors.length ? anchors : [ref], semantic, path, branchTags(value, path),
           leaf.kind, leaf.unit, canonicalKey(tri ? parseTriValue(current) : current)]);
         const group = byIdentity.get(key) ?? { id: `f${byIdentity.size + 1}`, positions: [] };
         group.positions.push({ ...ref, evidence, value: current, unknownValue: tri ? 'undetermined' : null });
@@ -198,6 +208,7 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
   const claims = new Map(req.claims.map(c => [c.id, c]));
   const recompute = async (changes: Map<string, JsonValue[]>): Promise<VariantResult> => {
     const next = { ...actualResults };
+    const active = new Map(input.intervals);
     for (const [id, args] of changes) {
       try {
         const modelId = claims.get(id)!.modelId;
@@ -205,9 +216,13 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
         if (slot) {
           const range = await assessInterval(slot, modelId, args, runs, 'elimination');
           if (range.method === 'unverified') return { reason: 'constraint' };
-          if (range.status === 'mixed') return { reason: 'no-tri' };
+          if (range.status === 'mixed' && !completeMixed(range)) return { reason: 'no-tri' };
+          active.set(id, range);
           next[id] = range.samples[0].result;
-        } else next[id] = await runs.model(modelId, args, 'model', 'elimination');
+        } else {
+          active.delete(id);
+          next[id] = await runs.model(modelId, args, 'model', 'elimination');
+        }
       } catch (error) {
         if (error instanceof SelfCheckFailure
           && (error.cause instanceof ModelInputError || error.cause instanceof FormulaInputError)) {
@@ -219,6 +234,10 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     // The original request and selectors were checked already. A changed
     // constructor or an empty option can remove the selected result.
     if (!prepareLogic(req.logic, next).ok) return { reason: 'no-tri' };
+    if (active.size) {
+      const coverage = await intervalLogic(req, active, next, runs, 'elimination', changes);
+      if (coverage) return coverage.status === 'uniform' ? coverage.assignments[0].conclusion : { reason: 'no-tri' };
+    }
     return runs.logic(req.logic, next, 'elimination');
   };
   const run = async (indices: number[]) => {
