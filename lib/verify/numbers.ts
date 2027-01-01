@@ -90,7 +90,7 @@ function parseDecimal(token: string): Fraction | null {
 
 const labels = { ...unitLabels, none: '无量纲', day: '日', workday: '工作日', month: '月' };
 type Unit = UnitTag | 'unknown';
-type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null; parts?: Token[] };
+type Token = { raw: string; start: number; end: number; unit: Unit; value: Fraction | null; parts?: Token[]; problem?: string };
 export type NumberMatch = {
   raw: string; start: number; end: number; sourceUnit: Unit; modelUnit: UnitTag;
   value: number; conversion: string;
@@ -197,6 +197,37 @@ const suffixes = Object.keys(unitMap).sort((a, b) => b.length - a.length)
   .map(key => key === '代' ? '代(?!表|码|理|替|付)' : key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 const unitPattern = new RegExp('^(?:个)?(' + suffixes.join('|') + ')');
 
+// Consume ambiguous components too, so an invalid run cannot be repaired by
+// quoting just the yuan or a trailing jiao. Punctuation ends a payment.
+function minorCurrency(source: string, start: number, end: number, unit: 'yuan' | 'jiao', value: Fraction | null) {
+  let previous = unit === 'yuan' ? 100 : 10;
+  const denominator = BigInt(previous);
+  const sign = /[-负]/.test(source[start]) ? -1n : 1n;
+  let problem: string | undefined;
+  while (end < source.length) {
+    const part = /^\s*([负+-]?[0-9零一二三四五六七八九十百千万亿]+(?:[.点][0-9零一二三四五六七八九]+)?)\s*(角|分(?!钟|贝|数|之))/.exec(source.slice(end));
+    if (!part) break;
+    end += part[0].length;
+    const scale = part[2] === '角' ? 10 : 1;
+    const raw = scale === 1 && /^零./.test(part[1]) ? part[1].slice(1) : part[1];
+    const digit = /^[0-9零一二三四五六七八九]$/.test(raw) ? chineseToInt(raw) : null;
+    if (!value || digit === null || scale >= previous || (BigInt(previous) === denominator && value.denominator !== 1n)) {
+      value = null;
+      problem = '金额分量重复、顺序或精度不明确，请核对完整金额';
+    } else {
+      const base = value.numerator * (denominator / value.denominator);
+      value = { numerator: base + sign * BigInt(digit * scale), denominator };
+    }
+    previous = scale;
+  }
+  const spaces = source.slice(start, end).replace(/[^\s]/g, '');
+  if (!/^[ \u3000]*(?:\r?\n[ \u3000]*)?$/.test(spaces)) {
+    value = null;
+    problem = '金额可能跨栏或跨行，请核对原件中的完整金额';
+  }
+  return { value, end, problem };
+}
+
 // Consume a whole numeric run before validating it. Invalid grouping cannot yield a valid suffix.
 function* scalarTokens(text: string): Generator<Token> {
   const source = normalize(text);
@@ -255,32 +286,14 @@ function* scalarTokens(text: string): Generator<Token> {
     if (unit === 'none' && (prefix.endsWith('第') || /^(?:个|份|页|条|号|项|次|章|款|人|件|笔|名|吨|公里|公顷|平方米|英镑|欧元|美元|港币|块|点|秒)/.test(source.slice(numericEnd)))) unit = 'unknown';
     if (unit === 'person' && /^(?:次|日|年|工|民币)/.test(source.slice(end))) unit = 'unknown';
     if (prefix.endsWith('第') && ['person', 'organization', 'count', 'item', 'project', 'occurrence', 'page'].includes(unit)) unit = 'unknown';
-    if (unit === 'jiao' && /^[0-9零一二三四五六七八九]+分/.test(source.slice(end))) {
-      // A composite amount is one token. Never accept its trailing component alone.
-      const part = /^([0-9零一二三四五六七八九]+)分/.exec(source.slice(end))!;
-      const digit = part[1].length === 1 ? chineseToInt(part[1]) : null;
-      if (value?.denominator === 1n && digit !== null) {
-        const sign = /^[-负]/.test(m[0]) ? -1n : 1n;
-        value = { numerator: value.numerator * 10n + sign * BigInt(digit), denominator: 10n };
-      } else value = null;
-      end += part[0].length;
-    }
-    if (unit === 'yuan') {
-      const cents = /^([0-9零一二三四五六七八九]角)?(零?[0-9零一二三四五六七八九]分)?/.exec(source.slice(end));
-      if (cents?.[0]) {
-        const tenth = cents[1] ? chineseToInt(cents[1][0]) : 0;
-        const hundredth = cents[2] ? chineseToInt(cents[2].slice(-2, -1)) : 0;
-        if (value?.denominator === 1n && tenth !== null && hundredth !== null) {
-          const sign = /^[-负]/.test(m[0]) ? -1n : 1n;
-          value = { numerator: value.numerator * 100n + sign * BigInt(tenth * 10 + hundredth), denominator: 100n };
-        } else value = null;
-        end += cents[0].length;
-      }
-      if (/^[0-9零一二三四五六七八九]+[角分]/.test(source.slice(end))) value = null;
+    let problem: string | undefined;
+    if (unit === 'yuan' || unit === 'jiao') {
+      const run = minorCurrency(source, start, end, unit, value);
+      ({ value, end, problem } = run);
     }
     if (/^(?:每|\/|／|左右|上下|余|多)/.test(source.slice(end))) value = null;
     pattern.lastIndex = end;
-    yield { raw: text.slice(start, end), start, end, unit, value };
+    yield { raw: text.slice(start, end), start, end, unit, value, problem };
   }
 }
 
@@ -357,7 +370,7 @@ function durationCalculation(token: Token, target: UnitTag): string {
 }
 
 function convert(token: Token, target?: UnitTag): number | string {
-  if (!token.value) return '数字格式、分组或精度不明确';
+  if (!token.value) return token.problem ?? '数字格式、分组或精度不明确';
   const source = token.unit;
   if (!target || source === 'unknown') return '单位不明确';
   let { numerator, denominator } = token.value;
