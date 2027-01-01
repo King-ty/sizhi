@@ -84,6 +84,7 @@
    - `small`：在线自证 pass 与离线（`--offline --base-url http://127.0.0.1:1`）缓存复跑 `reportHash` 完全一致；
    - `offline`：全程加 `--offline` 并配不可达 `--base-url http://127.0.0.1:1` 跑自证与 `serve`（证明零联网可用），两次自证 `reportHash` 一致。
 9. **`install` / `uninstall` 隔离闭环（默认 CLI+Skill 与 `--with-mcp` 两条路径）**：全部使用临时 `--config`/`--skill-dir` 与隔离 `HOME`（或 `SIZHI_CONFIG_DIR`），严禁写真实用户目录：
+   - **通用目录**：在隔离项目首次执行 `install --scope project --yes`，确认只有 `.agents/skills/legal-verifier` 下的 Skill 和三个示例及目录旁的安装记录。再次执行应无内容改变。按原范围自动卸载后检查文件和登记已移除。
    - **默认只装 CLI+Skill**：预置含 `mcpServers.other` 的临时配置 → 非交互未传 `--yes` 必须拒绝写入且配置不变；传 `--yes` 执行 `install --config <临时配置> --skill-dir <临时目录> --yes` → 写入 `SKILL.md` 与全部 3 个示例（含 `selfcheck.elimination.example.json`），**不新增、不改动配置文件中的任何 MCP 条目**（全新目标可不创建配置文件）；
    - **加装与升级保留**：再执行 `install --with-mcp ... --yes` 加装 MCP（此时合并 `mcpServers.sizhi` 并生成时间戳备份 `<配置>.sizhi-bak-<时间戳>` 与安装记录 `<配置>.sizhi-install.json`，只动 `sizhi` 键、保留 `other`）；随后不带 `--with-mcp` 再次 `install --yes` 升级须保留已装 MCP；仅装过 Skill 的回执再次升级不得自动加装 MCP；用写出的 `command`/`args` 拉起 MCP Client 成功 `callTool legal_run_model`；
    - **冲突与卸载保护**：已有非本工具管理的同名 `mcpServers.sizhi` 时，默认 Skill 安装不读写配置，`--no-skill`/`--with-mcp` 注册遇同名冲突默认拒绝（`--yes` 不覆盖冲突，`--force` 才覆盖且先备份）；`--no-skill` 在无同名冲突时保留「仅注册 MCP、跳过 Skill」兼容；卸载 `uninstall --config ... --skill-dir ... --yes` 移除受管组件、保留 `other` 与非受管配置；若用户改过 `SKILL.md` 或配置条目，默认保留并在输出中列出（`--force` 才清除），原有配置文件不删除。

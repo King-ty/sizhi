@@ -1,7 +1,7 @@
 import { readPreferences, setReportPolicy } from '../adapters/node-network.ts';
 import readline from 'node:readline/promises';
 import {
-  type Action, type IntegrationOptions, IntegrationError, messageOf, usageError, resolveSingleTarget,
+  type Action, type IntegrationOptions, IntegrationError, describeCandidate, isUniversalAlias, messageOf, usageError, resolveSingleTarget,
   installAgentIntegration, uninstallAgentIntegration, planInstall, planUninstall,
 } from './install.ts';
 
@@ -21,6 +21,7 @@ function formatPlanText(p: ReturnType<typeof planInstall | typeof planUninstall>
     lines.push(`  配置文件：${p.configPath}`);
     lines.push(`  配置分组键：${p.configKey}`);
   }
+  if (p.action === 'uninstall' && p.skillDir) lines.push('  Skill 目录：' + p.skillDir);
   if (p.records.skillPath && p.skillDir) lines.push('  此 Skill 由共用该目录的客户端共享，修改或移除会影响所有使用方。');
   if (p.action === 'uninstall' && !p.skillDir && p.records.skillPath) lines.push('  本次只处理指定客户端的 MCP，保留共享 Skill。');
   if (p.action === 'install') {
@@ -88,7 +89,7 @@ function isYesAnswer(s: string) {
   return /^(y|yes)$/i.test(String(s || '').trim());
 }
 
-const CLI_USAGE_TEXT = '用法：sizhi install|uninstall [--scope user|project [--project-dir <目录>]] [--agent claude|claude-code|cursor|claude-desktop|vscode|auto] [--config <文件> [--skill-dir <目录>]] [--config-key <键>] [--executable <路径>] [--with-mcp | --no-skill] [--dry-run] [-y|--yes] [--force] [--json]';
+const CLI_USAGE_TEXT = '用法：sizhi install|uninstall [--scope user|project [--project-dir <目录>]] [--agent universal|codex|kimi|kimi-code|claude|claude-code|cursor|claude-desktop|vscode|auto] [--config <文件> [--skill-dir <目录>]] [--config-key <键>] [--executable <路径>] [--with-mcp | --no-skill] [--dry-run] [-y|--yes] [--force] [--json]';
 
 function parseCliArgs(argv: string[]) {
   const opts: IntegrationOptions = { agent: 'auto', args: ['mcp'] };
@@ -125,6 +126,13 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
   const interactive = terminal && !argv.some(a => ['--yes', '-y', '--dry-run', '--json'].includes(a));
   const writeOut = (s: string) => outStream.write(`${s}\n`);
   const writeErr = (s: string) => errStream.write(`${s}\n`);
+
+  if (argv.length === 1 && ['--help', '-h'].includes(argv[0])) {
+    writeOut(CLI_USAGE_TEXT);
+    writeOut('首次安装默认使用 .agents/skills/legal-verifier 通用 Skill（Codex、Kimi Code 等）。升级按原记录。');
+    writeOut('指定 --agent 可选择专用目录。MCP 需指定具体客户端，--no-skill 只操作 MCP。');
+    return 0;
+  }
 
   let askFn = io.ask;
   let rl: readline.Interface | undefined;
@@ -170,18 +178,25 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
         try {
           const resolved = resolveSingleTarget(opts, action);
           // Keep preview, consent and execution on the same target.
-          if (resolved.autoPicked && resolved.agentKey) opts.agent = resolved.agentKey;
+          if (resolved.autoPicked && resolved.agentKey) {
+            opts.agent = resolved.agentKey;
+            if (resolved.mcpOnly) opts.skipSkill = true;
+          } else if (opts.agent === 'auto' && resolved.agentKey === 'universal') opts.agent = 'universal';
           return { ok: true };
         } catch (e) {
-          if (e instanceof IntegrationError && e.code === 'SIZHI_AMBIGUOUS_AGENT') {
+          if (e instanceof IntegrationError && ['SIZHI_AMBIGUOUS_AGENT', 'SIZHI_MCP_CLIENT'].includes(e.code)) {
             if (interactive && typeof askFn === 'function') {
-              writeErr(e.message);
-              writeOut('请选择其中一个目标（不会同时写入多个）：');
-              e.candidates.forEach((c, idx) => writeOut(`  ${idx + 1}) ${c.agentLabel} -> ${c.configPath}`));
+              writeOut(e.code === 'SIZHI_MCP_CLIENT' ? '请选择要注册 MCP 的客户端：' : '请选择其中一个目标（只处理所选项）：');
+              e.candidates.forEach((c, idx) => writeOut(`  ${idx + 1}) ${describeCandidate(c)}`));
               const ans = String(await askFn('请输入序号（直接回车或其他输入取消）：')).trim();
               const idx = Number(ans);
               if (Number.isInteger(idx) && idx >= 1 && idx <= e.candidates.length) {
-                opts.agent = e.candidates[idx - 1].agentKey;
+                const choice = e.candidates[idx - 1];
+                if (e.code === 'SIZHI_MCP_CLIENT') opts.mcpClient = choice.agentKey;
+                else {
+                  opts.agent = choice.agentKey;
+                  if (choice.mcpOnly) opts.skipSkill = true;
+                }
                 continue;
               }
               return { ok: false, code: 1, msg: '已取消，未做任何改动。' };
@@ -201,7 +216,7 @@ export async function runInstallCli(argv: string[], action: Action = 'install', 
     let saveReports: string | undefined;
     if (action === 'install') {
       if (interactive && askFn && !planInstall(opts).receiptFound) {
-        if (!opts.skipSkill && !opts.withMcp) {
+        if (!opts.skipSkill && !opts.withMcp && !isUniversalAlias(opts.agent)) {
           opts.withMcp = isYesAnswer(String(await askFn('默认使用 CLI 和 Skill。需要额外注册 MCP 吗？[y/N] ')).trim());
           if (opts.withMcp) {
             const selected = await resolveTargetInteractive();
@@ -305,15 +320,15 @@ function optsWantsJson(argv: string[]) {
 
 function pSummary(p: ReturnType<typeof planInstall>) {
   return {
-    plan: true, action: p.action, scopeLabel: p.scopeLabel, agentLabel: p.agentLabel, configPath: p.configPath, skillDir: p.skillDir,
+    plan: true, action: p.action, scopeLabel: p.scopeLabel, agentLabel: p.agentLabel, configPath: p.records.skillOnly ? null : p.configPath, skillDir: p.skillDir,
     configKey: p.configKey, command: p.command, args: p.args, entryAction: p.entryAction, conflicts: p.conflicts,
   };
 }
 
 function uSummary(p: ReturnType<typeof planUninstall>, clearModified = false) {
   return {
-    plan: true, action: p.action, scopeLabel: p.scopeLabel, agentLabel: p.agentLabel, configPath: p.configPath, configKey: p.configKey,
-    entryPresent: p.entryPresent, entryState: p.entryState, modifiedCandidates: p.modifiedCandidates,
+    plan: true, action: p.action, scopeLabel: p.scopeLabel, agentLabel: p.agentLabel, configPath: p.records.skillOnly ? null : p.configPath, configKey: p.configKey,
+    skillDir: p.skillDir, entryPresent: p.entryPresent, entryState: p.entryState, modifiedCandidates: p.modifiedCandidates,
     modifiedPolicy: clearModified ? 'clear' : 'keep',
   };
 }
