@@ -315,7 +315,7 @@ function secondsPer(unit: Unit): bigint | undefined {
 
 // Group before filtering by excerpt. An unordered or malformed run is still a
 // single span, so neither the first nor the last part can support a total.
-function* tokens(text: string): Generator<Token> {
+function* groupedTokens(text: string): Generator<Token> {
   let pending: (Token & { parts: Token[] }) | undefined;
   for (const token of scalarTokens(text)) {
     const scale = secondsPer(token.unit);
@@ -342,6 +342,24 @@ function* tokens(text: string): Generator<Token> {
       value: token.value && { ...token.value, numerator: token.value.numerator * scale } };
   }
   if (pending) yield finishDuration(text, pending);
+}
+
+// Mark both numbers before selecting an excerpt. The right hand side of
+// an ASCII hyphen may have been parsed as a signed number.
+function* tokens(text: string): Generator<Token> {
+  let previous: Token | undefined;
+  for (const next of groupedTokens(text)) {
+    if (previous) {
+      const join = text.slice(previous.end, next.start).trim();
+      if (/^(?:到|至|[-—–~～－])$/.test(join) || (!join && /^[-－]/.test(next.raw))) {
+        previous.value = next.value = null;
+        previous.problem = next.problem = '区间端点不能单独证明确定数值，请引用明确数值的原文';
+      }
+      yield previous;
+    }
+    previous = next;
+  }
+  if (previous) yield previous;
 }
 
 function finishDuration(text: string, span: Token & { parts: Token[] }): Token {
