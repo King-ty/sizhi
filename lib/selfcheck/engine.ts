@@ -181,7 +181,7 @@ export async function runSelfCheck(
     let result: JsonValue;
     let range: IntervalAssessment | undefined;
     try {
-      const slot = await checkedStep('input', argPath, checks, () => intervalSlot(spec, args, upstreamCommit, argPath));
+      const slot = await checkedStep('input', argPath, checks, () => intervalSlot(spec, args, upstreamCommit, argPath, c.scales));
       for (const [index, p] of spec.params.entries()) {
         if (slot?.argIndex === index) continue;
         if (p.kind === 'tri' && typeof args[index] === 'boolean') continue;
@@ -373,6 +373,7 @@ export async function runSelfCheck(
   for (const [id, row] of intervals) if (completeMixed(row)) reported[id] = { possible: possibleResults(row) };
   const sharedBindings = req.claims.flatMap(c => Object.entries(c.shared ?? {}).map(([pos, variable]) => ({
     variable, claimId: c.id, modelId: c.modelId, argIndex: Number(pos), argument: c.args[Number(pos)],
+    ...(c.scales?.[Number(pos)] ? { ratio: c.scales[Number(pos)] } : {}),
   })));
   const traces = { ...(coverage ? { intervalLogic: coverage } : {}),
     ...(req.variables?.length ? { variables: req.variables, sharedBindings } : {}), ...(clocks.length ? { clockConversions: clocks } : {}),

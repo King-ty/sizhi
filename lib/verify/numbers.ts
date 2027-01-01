@@ -1,3 +1,4 @@
+import { exactInteger, unitRatio } from '../ir/unit-scale.ts';
 import { comparison, displayBounds, linked, operators, type Bounds, type Comparison } from './interval.ts';
 import { clockCalculation, clockMinutes } from '../bridge/filing-clock.ts';
 import { unitLabels } from '../ir/units.ts';
@@ -299,16 +300,6 @@ function* scalarTokens(text: string): Generator<Token> {
 
 // Exact ratios within a dimension. A calendar day, month or year has
 // no fixed number of elapsed hours. Tonnage and volume are not mass.
-const scales: Partial<Record<UnitTag, [string, bigint]>> = {
-  tenThousandYuan: ['money', 100000000n], yuan: ['money', 10000n], jiao: ['money', 1000n],
-  fifthFen: ['money', 20n], fen: ['money', 100n], centiFen: ['money', 1n],
-  celsius: ['temperature', 10n], deciCelsius: ['temperature', 1n],
-  gram: ['mass', 1n], kilogram: ['mass', 1000n], tonne: ['mass', 1000000n],
-  millimetre: ['length', 1n], centimetre: ['length', 10n], metre: ['length', 1000n],
-  squareMetre: ['area', 100n], centiSquareMetre: ['area', 1n],
-  second: ['time', 1n], minute: ['time', 60n], hour: ['time', 3600n],
-};
-
 function secondsPer(unit: Unit): bigint | undefined {
   return unit === 'hour' ? 3600n : unit === 'minute' ? 60n : unit === 'second' ? 1n : undefined;
 }
@@ -398,15 +389,9 @@ function convert(token: Token, target?: UnitTag): number | string {
   if (!token.value) return token.problem ?? '数字格式、分组或精度不明确';
   const source = token.unit;
   if (!target || source === 'unknown') return '单位不明确';
-  let { numerator, denominator } = token.value;
-  const from = scales[source], to = scales[target];
-  if (from && to && from[0] === to[0]) {
-    numerator *= from[1];
-    denominator *= to[1];
-  } else if (source !== target) return `单位不符（${labels[source]}与${labels[target]}）`;
-  if (numerator % denominator !== 0n) return '换算结果不能精确表示成模型所需整数';
-  const result = Number(numerator / denominator);
-  return Number.isSafeInteger(result) ? result : '换算结果超出安全整数精度';
+  const ratio = unitRatio(source, target);
+  if (!ratio) return `单位不符（${labels[source]}与${labels[target]}）`;
+  return exactInteger(token.value.numerator, token.value.denominator, ratio);
 }
 
 function matchedNumber(token: Token, modelUnit: UnitTag, n: number): NumberMatch {

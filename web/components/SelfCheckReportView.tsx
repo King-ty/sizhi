@@ -2,7 +2,7 @@ import { dependenceSummary } from '../../lib/selfcheck/diagnostic.ts';
 import { CopyValue } from './CopyValue.tsx';
 import { editionLabel } from '../../lib/verify/edition.ts';
 import { sourceDescription } from '../../lib/verify/model-source.ts';
-import { displayCheckValue, jointSummary } from '../../lib/selfcheck/diagnostic.ts';
+import { displayCheckValue, jointSummary, sharedSummary } from '../../lib/selfcheck/diagnostic.ts';
 import { useMemo, useState } from 'react';
 import type { SelfCheckReport } from '../../lib/selfcheck/types.ts';
 import { reportReader } from '../../lib/selfcheck/report-reader.ts';
@@ -59,6 +59,12 @@ function ReportContent({ report, testIdPrefix, reader }: {
         <button type="button" className={`btn-small ${tab === 'json' ? 'btn-primary' : ''}`} data-testid={`${testIdPrefix}-tab-json`} onClick={() => setTab('json')}>{large ? '摘要 JSON' : '报告 JSON'}</button>
       </div>
 
+      {tab === 'summary' && !!report.reproducibility.sharedBindings?.length && (
+        <details className="small" data-testid={testIdPrefix + '-shared-bindings'}>
+          <summary>共享变量与各模型实参（{report.reproducibility.sharedBindings.length} 处引用）</summary>
+          {sharedSummary(report.reproducibility, 8).map((line, i) => <p className="loc-line" key={i}>{line}</p>)}
+        </details>
+      )}
       {tab === 'summary' && <ReportExplorer reader={reader} />}
 
       {tab === 'cards' && (

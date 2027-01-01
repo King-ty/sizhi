@@ -1,3 +1,4 @@
+import { conversionText, convertInteger, sourceCut, type UnitRatio } from '../ir/unit-scale.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import { ModelInputError } from '../bridge/schema-validate.ts';
 import { resolvedUnit } from '../bridge/quantity.ts';
@@ -11,10 +12,10 @@ export class IntervalInputError extends ModelInputError {}
 
 export type IntervalSlot = {
   argIndex: number; bounds: Bounds; lo?: number; hi?: number;
-  receipt?: IntervalProof;
+  receipt?: IntervalProof; ratio?: UnitRatio;
 };
 
-export function intervalSlot(spec: ModelSpec, args: JsonValue[], upstream: string, path: string) {
+export function intervalSlot(spec: ModelSpec, args: JsonValue[], upstream: string, path: string, scales?: Record<number, UnitRatio>) {
   let slot: IntervalSlot | undefined;
   for (const [argIndex, value] of args.entries()) {
     const param = spec.params[argIndex];
@@ -28,22 +29,43 @@ export function intervalSlot(spec: ModelSpec, args: JsonValue[], upstream: strin
     const domain = intervalDomain(spec, argIndex);
     if (!domain) throw new IntervalInputError('此签名或参数约束暂不支持整数区间');
     const unit = resolvedUnit(param, args);
-    if (!unit || bounds.unit !== unit || ['calendarOrWorkday', 'calendarOrWorkdayIndex'].includes(unit)) {
+    const ratio = scales?.[argIndex];
+    if (!unit || (ratio ? ratio.to !== unit || ratio.from !== bounds.unit : bounds.unit !== unit)
+      || ['calendarOrWorkday', 'calendarOrWorkdayIndex'].includes(unit)) {
       throw new IntervalInputError('请核对区间单位和计量口径，须与模型参数一致');
     }
     const normalized = integerBounds(bounds, domain);
     if (!normalized) throw new IntervalInputError('区间为空、边界矛盾或越界，请按模型的最小单位核对比较符和整数取值');
-    slot = { argIndex, bounds, ...normalized, receipt: checkedIntervalProof(spec, argIndex, upstream) };
+    if (ratio) {
+      const { lo, hi } = normalized;
+      // A reduced denominator d > 1 cannot divide consecutive integers.
+      // Testing the endpoints alone would drop all the intermediate residues.
+      if (ratio.denominator !== 1 && (lo === undefined || lo !== hi)) {
+        throw new IntervalInputError(label + ' ' + conversionText(ratio) + '，区间内有取值无法精确表示，不能只换算两端');
+      }
+      for (const edge of [lo, hi]) {
+        if (edge === undefined) continue;
+        const result = convertInteger(edge, ratio);
+        if (typeof result !== 'number') throw new IntervalInputError(label + ' ' + result);
+      }
+    }
+    slot = { argIndex, bounds, ...normalized, ...(ratio ? { ratio } : {}), receipt: checkedIntervalProof(spec, argIndex, upstream) };
   }
   return slot;
 }
 
-type Sample = { value: number; result: JsonValue };
+type Sample = { value: number; argument?: number; result: JsonValue };
+export function intervalArgument(value: number, ratio?: UnitRatio) {
+  const result = ratio ? convertInteger(value, ratio) : value;
+  if (typeof result !== 'number') throw new IntervalInputError(result);
+  return result;
+}
 export type IntervalAssessment = {
   argIndex: number; bounds: Bounds; samples: Sample[];
   status: 'uniform' | 'mixed' | 'inconclusive';
   method: 'singleton' | 'endpoints' | 'cells' | 'witnesses' | 'unverified';
   signature?: string; theorem?: string; cuts?: number[];
+  ratio?: UnitRatio; sourceCuts?: number[];
 };
 
 export function intervalReason(row: IntervalAssessment) {
@@ -61,21 +83,23 @@ export function intervalReason(row: IntervalAssessment) {
 // sample alone and there is no loop over the integers in the interval.
 export async function assessInterval(slot: IntervalSlot, modelId: string, args: JsonValue[],
   runs: VerificationRuns, stage: 'model' | 'elimination'): Promise<IntervalAssessment> {
-  const { bounds, argIndex, lo, hi, receipt } = slot;
+  const { bounds, argIndex, lo, hi, receipt, ratio } = slot;
   const samples: Sample[] = [];
   const sample = async (value: number) => {
     const input = args.slice();
-    input[argIndex] = value;
+    const argument = intervalArgument(value, ratio);
+    input[argIndex] = argument;
     const result = await runs.model(modelId, input, 'interval[' + argIndex + ']', stage);
     if (!parseTriValue(result)) throw new IntervalInputError('该模型没有直接的三值输出');
-    samples.push({ value, result });
+    samples.push({ value, ...(ratio ? { argument } : {}), result });
     return result;
   };
-  const base = { argIndex, bounds, samples };
+  const base = { argIndex, bounds, samples, ...(ratio ? { ratio } : {}) };
   const unresolved = { ...base, method: 'unverified' as const, status: 'inconclusive' as const };
   // For Int without a lower bound, one value left of the first certified
   // cut represents the entire left tail. No finite upper cap is introduced.
-  const firstCut = receipt?.cells?.cuts[0];
+  const sourceCuts = [...new Set((receipt?.cells?.cuts ?? []).map(c => ratio ? sourceCut(c, ratio) : c))];
+  const firstCut = sourceCuts[0];
   const start = lo ?? Math.min(hi!, firstCut === undefined ? hi! : firstCut - 1);
   if (!Number.isSafeInteger(start)) return unresolved;
   const first = await sample(start);
@@ -92,8 +116,8 @@ export async function assessInterval(slot: IntervalSlot, modelId: string, args: 
   }
   if (receipt?.cells) {
     const { cuts, theorem } = receipt.cells;
-    const proof = { ...base, theorem, cuts, signature: receipt.signature };
-    for (const x of cuts) {
+    const proof = { ...base, theorem, cuts, signature: receipt.signature, ...(ratio ? { sourceCuts } : {}) };
+    for (const x of sourceCuts) {
       if (x > start && (hi === undefined || x <= hi) && !samples.some(s => s.value === x) && await sample(x) !== first) mixed = true;
     }
     return { ...proof, method: 'cells', status: mixed ? 'mixed' : status };

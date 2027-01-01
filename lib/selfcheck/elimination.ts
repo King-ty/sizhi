@@ -1,3 +1,5 @@
+import { resolvedUnit } from '../bridge/quantity.ts';
+import { convertInteger } from '../ir/unit-scale.ts';
 import { completeMixed, intervalLogic } from './interval-logic.ts';
 import { hasInterval } from '../verify/interval.ts';
 import { assessInterval, intervalSlot, type IntervalAssessment } from './interval-run.ts';
@@ -69,6 +71,7 @@ function identifyFacts({ req, specs, verified, dependenceProof }: Input) {
   const excluded: JointElimination['excluded'] = [];
   // An explicit fact cannot be omitted at just those references that happen
   // to allow null. Retain the entire group when any reference is mandatory.
+  const originals = new Map(req.variables?.map(v => [v.id, v.value]));
   const mandatory = new Set<string>();
   for (const c of req.claims) for (const [i, id] of Object.entries(c.shared ?? {})) {
     if (!['tri', 'option-int', 'option'].includes(specs.get(c.modelId)!.params[Number(i)].kind)) mandatory.add(id);
@@ -96,13 +99,16 @@ function identifyFacts({ req, specs, verified, dependenceProof }: Input) {
           continue;
         }
         if ((shared && mandatory.has(shared)) || (!tri && leaf.kind !== 'option-int' && leaf.kind !== 'option')) {
-          const domain = finiteDomain(leaf, DEFAULT_JOINT_BUDGET);
+          const ratio = claim.scales?.[argIndex];
+          // Only enumerate finite choices expressed in the source coordinate.
+          const domain = ratio && ratio.from !== ratio.to ? undefined : finiteDomain(leaf, DEFAULT_JOINT_BUDGET);
           const key = identity ?? JSON.stringify([anchors.length ? anchors : [ref], semantic, path, branchTags(value, path),
             leaf.kind, leaf.leanDeclaration, leaf.typeLabel, leaf.unit, domain, canonicalKey(current)]);
           const variable = variables.get(key);
           if (variable) variable.refs.push(ref);
           else {
-            variables.set(key, { id: 'v' + (variables.size + 1), current, domain, refs: [ref] });
+            variables.set(key, { id: 'v' + (variables.size + 1),
+              current: shared ? originals.get(shared)! : current, domain, refs: [ref] });
           }
           excluded.push({ ...ref, reason: 'unsupported' });
           continue;
@@ -211,8 +217,12 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     const active = new Map(input.intervals);
     for (const [id, args] of changes) {
       try {
-        const modelId = claims.get(id)!.modelId;
-        const slot = input.intervals?.has(id) && intervalSlot(specs.get(modelId)!, args, input.upstreamCommit ?? '', id);
+        const { modelId, scales } = claims.get(id)!;
+        const spec = specs.get(modelId)!;
+        for (const [i, ratio] of Object.entries(scales ?? {})) {
+          if (resolvedUnit(spec.params[Number(i)], args) !== ratio.to) return { reason: 'constraint' };
+        }
+        const slot = input.intervals?.has(id) && intervalSlot(spec, args, input.upstreamCommit ?? '', id, scales);
         if (slot) {
           const range = await assessInterval(slot, modelId, args, runs, 'elimination');
           if (range.method === 'unverified') return { reason: 'constraint' };
@@ -224,6 +234,7 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
           next[id] = await runs.model(modelId, args, 'model', 'elimination');
         }
       } catch (error) {
+        if (error instanceof ModelInputError) return { reason: 'constraint' };
         if (error instanceof SelfCheckFailure
           && (error.cause instanceof ModelInputError || error.cause instanceof FormulaInputError)) {
           return { reason: 'constraint' };
@@ -309,8 +320,13 @@ export async function eliminateFacts(input: Input): Promise<SelfCheckKeyFacts> {
     const row = await checkProduct(varying.map(v => v.domain), computedConclusion, remaining, async values => {
       const changes = new Map<string, JsonValue[]>();
       for (const [i, variable] of varying.entries()) for (const ref of variable.refs) {
-        const args = changes.get(ref.claimId) ?? [...claims.get(ref.claimId)!.args];
-        args[ref.argIndex] = withReplacement(args[ref.argIndex], ref.path ?? [], values[i]);
+        const claim = claims.get(ref.claimId)!;
+        const args = changes.get(ref.claimId) ?? [...claim.args];
+        const ratio = claim.scales?.[ref.argIndex];
+        const source = values[i];
+        const value = ratio && typeof source === 'number' ? convertInteger(source, ratio) : source;
+        if (ratio && typeof value !== 'number') return { reason: 'constraint' };
+        args[ref.argIndex] = withReplacement(args[ref.argIndex], ref.path ?? [], value);
         changes.set(ref.claimId, args);
       }
       return recompute(changes);

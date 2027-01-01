@@ -32,6 +32,10 @@ def boolean := FactStatus.ofBool
 def known (n : Nat) : Option Nat := some n
 def missing : Option Nat := none
 def signed (n : Nat) : Int := Int.ofNat n
+-- The host only inserts an integer multiplier derived from the declared
+-- units. A non-integral ratio is not total on Nat or Int.
+def scaleNat (n factor : Nat) : Nat := n * factor
+def scaleInt (n : Int) (factor : Nat) : Int := n * Int.ofNat factor
 def negative (n : Nat) : Int := -Int.ofNat n
 def below (n k : Nat) := FactStatus.ofBool (decide (n < k))
 def above (n k : Nat) := FactStatus.ofBool (decide (k < n))

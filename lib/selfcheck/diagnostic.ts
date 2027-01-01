@@ -1,3 +1,5 @@
+import { conversionText } from '../ir/unit-scale.ts';
+import { displayBounds, hasInterval } from '../verify/interval.ts';
 import { pathSuffix } from '../bridge/argument-tree.ts';
 import { editionLabel } from '../verify/edition.ts';
 import { sourceDescription } from '../verify/model-source.ts';
@@ -75,6 +77,24 @@ export function projectReport(report: SelfCheckReport, includeTextDiagnostic: bo
   return structured;
 }
 
+export function sharedSummary(trace: SelfCheckReport['reproducibility'], limit = Infinity): string[] {
+  const bindings = trace.sharedBindings ?? [];
+  if (!bindings.length) return [];
+  const original = new Map(trace.variables?.map(v => [v.id, v.value]));
+  const lines = bindings.slice(0, limit).map(b => {
+    const source = original.get(b.variable);
+    const label = b.variable + ' → ' + b.claimId + ' 参数 #' + (b.argIndex + 1);
+    if (!b.ratio || source === undefined) return label + ' · ' + fmtVal(b.argument);
+    const rule = conversionText(b.ratio);
+    if (!hasInterval(source)) return label + ' · ' + rule + ' · ' + fmtVal(source) + ' → ' + fmtVal(b.argument);
+    const examples = trace.intervals?.[b.claimId]?.samples.slice(0, 3).map(s => s.value + ' → ' + s.argument);
+    return label + ' · ' + rule + ' · 源区间 ' + displayBounds(source.interval)
+      + (examples?.length ? ' · 实算示例 ' + examples.join('、') : '');
+  });
+  if (bindings.length > limit) lines.push('另有 ' + (bindings.length - limit) + ' 处引用，完整信息见导出报告。');
+  return lines;
+}
+
 export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnostic'> | SelfCheckReport): string {
   const lines: string[] = [];
   const head = report.overall === 'pass' ? '验证通过' : '打回重写';
@@ -83,6 +103,7 @@ export function formatDiagnosticText(report: Omit<SelfCheckReport, 'textDiagnost
   lines.push(`检查统计：通过 ${report.stats.passed} 项 / 打回 ${report.stats.failed} 项（模型真跑 ${report.stats.modelRuns} 次，Lean 公式求值 ${report.stats.logicEvals} 次）`);
   lines.push('');
 
+  for (const line of sharedSummary(report.reproducibility)) lines.push('共享变量 ' + line);
   for (const clock of report.reproducibility.clockConversions ?? []) {
     lines.push('论据 ' + clock.claimId + ' 钟点换算 ' + clock.calculation + '，实际传入 ' + JSON.stringify(clock.minutes));
   }
