@@ -35,6 +35,8 @@ MCP 通过同一次会话读取。下面是一组参数示意，报告 ID 和项
 
 `reportView: "full"` 一次返回原报告。兼容旧调用时，显式指定 `includeTextDiagnostic` 也会请求完整结构，值为 `false` 时省略可重建的诊断正文。网页提供普通 JSON、支持时的 gzip，以及带证明批次的去重 JSON。CLI 的 `--compact` 仅控制排版，`--deduplicate` 使用独立编码，可用于 `--resume-dependence`。一次性完整输出（MCP `reportView: "full"` 与 CLI 不带 `--summary` 的输出）不另存报告文件，也不挤占会话内存名额；导出只在用户要求时操作。
 
+用 `sizhi report show --file report.json --full` 可将去重报告还原为完整报告，原有证明续跑凭据随报告保留。通过文件查询摘要、分页或明细时没有可用的会话编号，`nextCall` 为空。继续证明时在同一台机器上提供原输入和原件或还原件。报告和凭据都应保存在本机，避免贴入公开日志。
+
 ## 去重与复验
 
 `sizhi-selfcheck-compact` v1 在独立的 `nodes` 数组内按子项优先保存公式，节点以运算符开头。字符串和数字是字面量，单元素数组是指向先前节点的引用。每份证明的 `draft`、`target` 分别保存根节点编号。变量、证据和证明环境保留在原来的检查中。使用 `lib/selfcheck/report-codec.ts` 的 `unpackReport` 读取原格式或去重格式，展开后仍为 `sizhi-selfcheck` v1。去重文件的摘要用于发现内容损坏，不提供来源认证。判断证明是否有效仍须在对应内核和环境复验。

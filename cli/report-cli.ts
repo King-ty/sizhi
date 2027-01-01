@@ -27,9 +27,9 @@ export function runReportCli(args: string[]) {
       status: v.status, category: v.category, itemId: v.item,
       start: v.start === undefined ? undefined : Number(v.start), limit: v.limit === undefined ? undefined : Number(v.limit) });
     const out = r.read(query);
-    if (v.file) {
-      return print(JSON.parse(JSON.stringify(out, (key, value) => key === 'reportId' || key === 'continuation' ? undefined : value)));
-    }
+    // File views have no live session handle. A proof receipt belongs to
+    // the report itself and must survive export, including in summaries.
+    if (v.file && !v.full) return print({ ...out, reportId: undefined, nextCall: null });
     return print(out);
   }
   if (Object.keys(v).some(key => !['dry-run', 'yes'].includes(key))) throw new Error(usage);
