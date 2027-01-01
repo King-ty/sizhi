@@ -93,6 +93,7 @@
    - 未开启保存（默认或 `sizhi config set save-reports off`）时，`selfcheck <包> --summary` 退出码符合自证结果（正例 `0`）、输出 `storage === "none"`、不含 `reportId` 且 `nextCall === null`，专用报告目录不创建；不带 `--summary` 的普通/compact/deduplicate 完整直出也不写报告文件；
    - `sizhi config set save-reports on` 后，`selfcheck <包> --summary` 输出 `storage === "file"` 与 32 位十六进制 `reportId`，专用目录 `reports-v1` 下生成对应文件；随后新起独立 CLI 进程 `sizhi report show <id>` 跨进程读回同一 `reportHash`、`sizhi report list` 列出该 ID；报告目录与文件权限仅属主可访问（POSIX 下组/其他用户权限位为 0）；
    - 开启保存时普通非 `--summary` 完整直出不得另落盘孤儿文件；关闭 `save-reports` 后 `report list` 返回空数组、`report show <id>` 拒绝按编号读取（提示用 `--file` 查看自有文件），`report clean --dry-run` 仍列出受管待清理项且零删除；`delete <id>` 不带 `--yes` 拒绝，`clean --yes` 只删受管报告文件、不碰自有导出文件与目录内非报告文件；
+   - 已连接的 stdio MCP 在另一进程依次开启、关闭、重新开启保存时分别核验，实际新增文件数依次为 1、0、1。HTTP MCP 执行相同的会话回归。关闭时仍能读取内存命中项，不能从文件恢复已淘汰项。
    - 设置校验：`sizhi config set report-limit <正整数>` 生效，`0`/负数/非整数拒绝，`report-limit` 控制会话内 LRU 保留数量；MCP `reportView: "full"` 不挤占会话摘要名额，不同 MCP 会话不能互查编号。
 
 ## 5. 虚拟机与桌面 CUA 实测要点（踩坑记录）

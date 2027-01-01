@@ -25,6 +25,10 @@ export function preferenceFile() {
 export function readPreferences(): Preferences {
   const file = preferenceFile();
   if (!fs.existsSync(file)) return { network: 'online' };
+  return loadPreferences(file);
+}
+
+function loadPreferences(file: string): Preferences {
   try {
     const preferences = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!['online', 'offline'].includes(preferences?.network)) throw new Error();
@@ -33,6 +37,35 @@ export function readPreferences(): Preferences {
     }
     return preferences;
   } catch { throw new Error('无法确认本机联网策略，请检查 sizhi 配置。未联网。'); }
+}
+
+// A session must not keep a revoked grant. Scope the cache to the same
+// preferences file as its report directory, and never cache failed reads.
+export function sessionPreferences(file = preferenceFile()) {
+  let cached: { key: string; value: Readonly<Preferences> } | undefined;
+  function key() {
+    const st = fs.statSync(file, { bigint: true });
+    if (!st.isFile()) throw new Error('配置不是普通文件。');
+    if (!st.ino || !st.ctimeNs || !st.mtimeNs) return undefined;
+    return [st.dev, st.ino, st.mtimeNs, st.ctimeNs, st.size].join('/');
+  }
+  return (): Readonly<Preferences> | undefined => {
+    try {
+      const before = key();
+      if (before && cached?.key === before) return cached.value;
+      cached = undefined;
+      const value = Object.freeze(loadPreferences(file));
+      if (value.saveReports !== undefined && typeof value.saveReports !== 'boolean') return undefined;
+      if (value.reportLimit !== undefined && (!Number.isSafeInteger(value.reportLimit) || value.reportLimit < 1)) return undefined;
+      // Do not associate a grant with a different file after an atomic replace.
+      if (before !== key()) return undefined;
+      if (before) cached = { key: before, value };
+      return value;
+    } catch {
+      cached = undefined;
+      return undefined;
+    }
+  };
 }
 
 export function setNetworkMode(network: NetworkMode) {
