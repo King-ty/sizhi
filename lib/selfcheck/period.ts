@@ -1,6 +1,7 @@
+import { locationHelp, parseSpan } from './span.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import type { UnitTag } from '../ir/types.ts';
-import { findNormalizedSpan, normWs } from '../verify/text.ts';
+import { excerptSpans, normWs, type TextSpan } from '../verify/text.ts';
 import { isObj } from './claim-value.ts';
 import type { PeriodInput, VerifiedEvidence } from './types.ts';
 
@@ -13,8 +14,9 @@ export function parsePeriod(raw: unknown, path: string): PeriodInput {
   if (!isObj(basis) || typeof basis.materialId !== 'string' || typeof basis.excerpt !== 'string') {
     throw new Error(path + '.basis 须含 materialId 和 excerpt');
   }
-  checkFields(basis, ['materialId', 'excerpt'], path + '.basis');
-  return { unit: raw.unit, basis: { materialId: basis.materialId, excerpt: basis.excerpt } };
+  checkFields(basis, ['materialId', 'excerpt', 'span'], path + '.basis');
+  const span = basis.span === undefined ? undefined : parseSpan(basis.span, basis.materialId, path + '.basis.span');
+  return { unit: raw.unit, basis: { materialId: basis.materialId, excerpt: basis.excerpt, ...(span ? { span } : {}) } };
 }
 
 export const isPeriod = (unit?: UnitTag) => unit === 'calendarOrWorkday' || unit === 'calendarOrWorkdayIndex';
@@ -33,8 +35,19 @@ export function checkPeriodBasis(period: PeriodInput, text?: string): BasisCheck
   const { basis, unit } = period;
   if (!basis || !text) return { ok: false, reason: '缺少可唯一定位的计期依据' };
   const needle = normWs(basis.excerpt);
-  const span = needle.length >= 6 && findNormalizedSpan(text, needle);
-  if (!span) return { ok: false, reason: '计期依据须在指定材料中逐字命中至少六个字' };
+  let verified: BasisCheck | undefined;
+  let reason = basis.span ? '计期依据与指定原文位置不符。' + locationHelp : '计期依据须在指定材料中逐字命中至少六个字';
+  if (Array.from(needle).length >= 6) for (const span of excerptSpans(text, needle, basis.span)) {
+    const result = checkClause(text, needle, basis, unit, span);
+    if (!result.ok) { reason = result.reason; continue; }
+    if (verified) return { ok: false, reason: '计期依据有多处有效匹配。' + locationHelp };
+    verified = result;
+  }
+  return verified ?? { ok: false, reason };
+}
+
+function checkClause(text: string, needle: string, basis: NonNullable<PeriodInput['basis']>,
+  unit: PeriodInput['unit'], span: TextSpan): BasisCheck {
   const label = periodLabel(unit);
   const other = unit === 'day' ? '工作日' : '自然日';
   // Include the surrounding sentence so trimming 不得 or 或工作日 cannot

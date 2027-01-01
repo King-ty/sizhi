@@ -1,10 +1,11 @@
+import { locationHelp } from './span.ts';
 import { checkPeriodBasis, isPeriod, periodConflicts, periodLabel, periodUnit } from './period.ts';
 import { resolvedUnit } from '../bridge/quantity.ts';
 import type { JsonValue, ModelSpec, ParamSpec } from '../bridge/types.ts';
 import { argumentFields, pathSuffix } from '../bridge/argument-tree.ts';
 import type { UnitTag } from '../ir/types.ts';
 import { indexNumbers, matchNumber } from '../verify/numbers.ts';
-import { findNormalizedSpan, normWs } from '../verify/text.ts';
+import { excerptSpans, normWs } from '../verify/text.ts';
 import type { ClaimEvidenceInput, SelfCheckItem, SelfCheckRequest, VerifiedEvidence } from './types.ts';
 
 const NOTE = '卷宗原话核对仅确认文字在卷宗出现，不等于事实已在法律上被证明为真。';
@@ -21,23 +22,27 @@ function verifyExcerpt(
     help: '请提交卷宗中连续至少 6 字的原话。',
   };
   let mismatch: string | undefined;
+  let hit: VerifiedEvidence | undefined;
   for (const material of candidates) {
-    const range = findNormalizedSpan(material.text, needle);
-    if (!range) continue;
-    const result = typeof value === 'number'
-      ? matchNumber(material.text, value, ev.period ? periodUnit(resolvedUnit(param, args), ev.period) : resolvedUnit(param, args),
-        range.start, range.end, !!ev.period)
-      : undefined;
-    if (result && !result.ok) {
-      mismatch ??= result.reason;
-      continue;
+    for (const range of excerptSpans(material.text, needle, ev.span)) {
+      const result = typeof value === 'number'
+        ? matchNumber(material.text, value, ev.period ? periodUnit(resolvedUnit(param, args), ev.period) : resolvedUnit(param, args),
+          range.start, range.end, !!ev.period)
+        : undefined;
+      if (result && !result.ok) {
+        mismatch ??= result.reason;
+        continue;
+      }
+      if (hit) return { ok: false, reason: '摘录在卷宗中有多处有效匹配，无法唯一定位', help: locationHelp };
+      hit = {
+        evidenceIndex, argIndex: ev.argIndex, materialId: material.id, ...range,
+        excerpt: material.text.slice(range.start, range.end),
+        ...(result ? { numeric: result.match } : {}),
+      };
     }
-    return { ok: true, hit: {
-      evidenceIndex, argIndex: ev.argIndex, materialId: material.id, ...range,
-      excerpt: material.text.slice(range.start, range.end),
-      ...(result ? { numeric: result.match } : {}),
-    } };
   }
+  if (hit) return { ok: true, hit };
+  if (ev.span && !mismatch) return { ok: false, reason: '摘录与指定材料的原文位置不符', help: locationHelp };
   return mismatch
     ? { ok: false, reason: mismatch, help: '请核对原文中的完整数值、单位与精度。数值不明确时请将参数标为未知。' }
     : { ok: false, reason: ev.materialId !== undefined
@@ -129,7 +134,7 @@ export function checkEvidence(req: SelfCheckRequest, specs: Map<string, ModelSpe
       }
       if (!result.ok) {
         record(target, { ...context, value }, false, period ? periodLabel(period.unit) + '数值待核，' + result.reason : result.reason,
-          period ? '请提供该口径的实际天数或日序原文，不能只填起止日期、泛称天数或另一种口径。' : result.help);
+          period ? '请提供该口径的实际天数或日序原文。' + result.help : result.help);
         continue;
       }
       const { hit } = result;

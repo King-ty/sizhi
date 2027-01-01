@@ -1,3 +1,4 @@
+import type { TextSpan } from '../verify/text.ts';
 import type { ClockConversion } from '../bridge/filing-clock.ts';
 import type { CheckResult, Unavailable } from './finite-domains.ts';
 import type { ArgumentPath } from '../bridge/argument-tree.ts';
@@ -98,10 +99,11 @@ export interface SelfCheckKeyFacts {
 
 export type PeriodInput = {
   unit: 'day' | 'workday';
-  basis?: { materialId: string; excerpt: string };
+  basis?: { materialId: string; excerpt: string; span?: TextSpan };
 };
 
 export interface ClaimEvidenceInput {
+  span?: TextSpan;
   period?: PeriodInput;
   argIndex: number;
   excerpt: string;
