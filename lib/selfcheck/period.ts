@@ -3,20 +3,24 @@ import { checkFields } from '../bridge/field-names.ts';
 import type { UnitTag } from '../ir/types.ts';
 import { excerptSpans, normWs, type TextSpan } from '../verify/text.ts';
 import { isObj } from './claim-value.ts';
-import type { PeriodInput, VerifiedEvidence } from './types.ts';
+import type { PeriodInput, SelfCheckRequest, VerifiedEvidence } from './types.ts';
 
 export function parsePeriod(raw: unknown, path: string): PeriodInput {
   if (!isObj(raw)) throw new Error(path + ' 须为计期口径和依据对象');
-  checkFields(raw, ['unit', 'basis'], path);
+  checkFields(raw, ['unit', 'basis', 'periodId'], path);
   if (raw.unit !== 'day' && raw.unit !== 'workday') throw new Error(path + '.unit 须为 day（自然日）或 workday（工作日）');
-  const { basis } = raw;
-  if (basis === undefined) return { unit: raw.unit };
+  const { basis, periodId } = raw;
+  if (periodId !== undefined && (typeof periodId !== 'string' || !periodId.trim() || periodId !== periodId.trim())) {
+    throw new Error(path + '.periodId 须为无首尾空白的非空字符串');
+  }
+  const period: PeriodInput = { unit: raw.unit, ...(periodId ? { periodId } : {}) };
+  if (basis === undefined) return period;
   if (!isObj(basis) || typeof basis.materialId !== 'string' || typeof basis.excerpt !== 'string') {
     throw new Error(path + '.basis 须含 materialId 和 excerpt');
   }
   checkFields(basis, ['materialId', 'excerpt', 'span'], path + '.basis');
   const span = basis.span === undefined ? undefined : parseSpan(basis.span, basis.materialId, path + '.basis.span');
-  return { unit: raw.unit, basis: { materialId: basis.materialId, excerpt: basis.excerpt, ...(span ? { span } : {}) } };
+  return { ...period, basis: { materialId: basis.materialId, excerpt: basis.excerpt, ...(span ? { span } : {}) } };
 }
 
 export const isPeriod = (unit?: UnitTag) => unit === 'calendarOrWorkday' || unit === 'calendarOrWorkdayIndex';
@@ -41,6 +45,7 @@ export function checkPeriodBasis(period: PeriodInput, text?: string): BasisCheck
     const result = checkClause(text, needle, basis, unit, span);
     if (!result.ok) { reason = result.reason; continue; }
     if (verified) return { ok: false, reason: '计期依据有多处有效匹配。' + locationHelp };
+    if (period.periodId) result.hit.periodId = period.periodId;
     verified = result;
   }
   return verified ?? { ok: false, reason };
@@ -67,22 +72,33 @@ function checkClause(text: string, needle: string, basis: NonNullable<PeriodInpu
   return { ok: true, hit: { unit, basis: { ...span, materialId: basis.materialId, excerpt: text.slice(span.start, span.end) } } };
 }
 
-// One calendar for a model's ordinals and allowance. Across claims, compare
-// citations of the same fact, not every independent period in the case.
-export function periodConflicts() {
-  const seen = new Map<string, PeriodInput['unit']>();
-  const ranges = new Map<string, { start: number; end: number; unit: PeriodInput['unit'] }[]>();
-  return (claimId: string, unit: PeriodInput['unit'], hit?: VerifiedEvidence) => {
-    const axis = seen.get(claimId);
-    let shared = false;
-    if (hit) {
-      const { materialId, start, end } = hit;
-      const spans = ranges.get(materialId) ?? [];
-      shared = spans.some(other => other.unit !== unit && start < other.end && other.start < end);
-      spans.push({ start, end, unit });
-      ranges.set(materialId, spans);
+// Compare explicitly identified periods, never infer identity from excerpt overlap.
+// A single model still needs one common timeline for all ordinals and its allowance.
+export function periodConflicts(claims: SelfCheckRequest['claims']) {
+  const all = new Set<PeriodInput['unit']>();
+  const axes = new Map<string, { units: Set<PeriodInput['unit']>; ids: Set<string> }>();
+  const periods = new Map<string, Set<PeriodInput['unit']>>();
+  for (const claim of claims) {
+    const axis = { units: new Set<PeriodInput['unit']>(), ids: new Set<string>() };
+    axes.set(claim.id, axis);
+    for (const { period } of claim.evidence ?? []) {
+      if (!period) continue;
+      const { unit, periodId } = period;
+      all.add(unit);
+      axis.units.add(unit);
+      if (!periodId) continue;
+      axis.ids.add(periodId);
+      const units = periods.get(periodId) ?? new Set();
+      units.add(unit);
+      periods.set(periodId, units);
     }
-    if (!axis) seen.set(claimId, unit);
-    return shared || (!!axis && axis !== unit);
+  }
+  return (claimId: string, period: PeriodInput) => {
+    const axis = axes.get(claimId)!;
+    if (axis.units.size > 1) return '同组日序与许可天数的计期口径冲突';
+    if (axis.ids.size > 1) return '同组日序与许可天数的 periodId 冲突';
+    if (!period.periodId && all.size > 1) return '多项计期混用自然日和工作日，每条 period 都须填写 periodId';
+    if (period.periodId && periods.get(period.periodId)!.size > 1) return '同一 periodId 的计期口径冲突';
+    return undefined;
   };
 }
