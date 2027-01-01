@@ -1,7 +1,7 @@
 import { locationHelp, parseSpan } from './span.ts';
 import { checkFields } from '../bridge/field-names.ts';
 import type { UnitTag } from '../ir/types.ts';
-import { excerptSpans, normWs, type TextSpan } from '../verify/text.ts';
+import { excerptSpans, normWs, type TextIndex, type TextSpan } from '../verify/text.ts';
 import { isObj } from './claim-value.ts';
 import type { PeriodInput, SelfCheckRequest, VerifiedEvidence } from './types.ts';
 
@@ -35,13 +35,14 @@ type BasisCheck = { ok: true; hit: NonNullable<VerifiedEvidence['period']> } | {
 
 /** Check an explicitly supplied rule, never infer a calendar from dates or a
  * count. The caller remains responsible for applicability to the case. */
-export function checkPeriodBasis(period: PeriodInput, text?: string): BasisCheck {
+export function checkPeriodBasis(period: PeriodInput, source?: string | TextIndex): BasisCheck {
   const { basis, unit } = period;
-  if (!basis || !text) return { ok: false, reason: '缺少可唯一定位的计期依据' };
+  const text = typeof source === 'string' ? source : source?.text;
+  if (!basis || !text || !source) return { ok: false, reason: '缺少可唯一定位的计期依据' };
   const needle = normWs(basis.excerpt);
   let verified: BasisCheck | undefined;
   let reason = basis.span ? '计期依据与指定原文位置不符。' + locationHelp : '计期依据须在指定材料中逐字命中至少六个字';
-  if (Array.from(needle).length >= 6) for (const span of excerptSpans(text, needle, basis.span)) {
+  if (Array.from(needle).length >= 6) for (const span of excerptSpans(source, needle, basis.span)) {
     const result = checkClause(text, needle, basis, unit, span);
     if (!result.ok) { reason = result.reason; continue; }
     if (verified) return { ok: false, reason: '计期依据有多处有效匹配。' + locationHelp };

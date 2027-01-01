@@ -408,15 +408,62 @@ function* clockReadings(text: string, from: number, to: number): Generator<Numbe
   }
 }
 
+/** A lazy, ordered index. Stop tokenizing at the requested end; retain the
+ * first following token and resume the same iterator for later excerpts.
+ * A token crossing the left boundary is needed for truncation diagnostics. */
+function slices<T extends { start: number; end: number }>(iterator: Iterator<T>) {
+  const seen: T[] = [];
+  let done = false;
+  return function* range(from: number, to: number) {
+    let lo = 0, hi = seen.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (seen[mid].end <= from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; ; i++) {
+      if (i === seen.length) {
+        if (done) break;
+        const next = iterator.next();
+        if (next.done) { done = true; break; }
+        seen.push(next.value);
+      }
+      const token = seen[i];
+      if (token.start >= to) break;
+      if (token.end > from) yield token;
+    }
+  };
+}
+
+export function numberIndex(text: string) {
+  const clocks = slices(clockReadings(text, 0, text.length));
+  const numbers = slices(tokens(text));
+  return { text, numbers, *clocks(from: number, to: number) {
+    for (const match of clocks(from, to)) if (match.start >= from && match.end <= to) yield match;
+  } };
+}
+
+type IndexedSource = string | ReturnType<typeof numberIndex>;
+
 // Tokenize the enclosing material so an excerpt cannot start in the middle of an amount.
-export function matchNumber(text: string, expected: number, modelUnit?: UnitTag, from = 0, to = text.length, explicitPeriod = false):
+function readings(source: IndexedSource, from: number, to: number) {
+  return typeof source === 'string' ? clockReadings(source, from, to) : source.clocks(from, to);
+}
+
+function within(source: IndexedSource, from: number, to: number) {
+  return typeof source === 'string' ? tokens(source) : source.numbers(from, to);
+}
+
+export function matchNumber(source: IndexedSource, expected: number, modelUnit?: UnitTag, from = 0,
+  to = typeof source === 'string' ? source.length : source.text.length, explicitPeriod = false):
   { ok: true; match: NumberMatch } | { ok: false; reason: string } {
   if (!Number.isSafeInteger(expected)) return { ok: false, reason: '数值参数超出安全整数精度' };
+  const text = typeof source === 'string' ? source : source.text;
   const misses: string[] = [];
   if (modelUnit === 'minuteOfDay') {
-    for (const match of clockReadings(text, from, to)) if (match.value === expected) return { ok: true, match };
+    for (const match of readings(source, from, to)) if (match.value === expected) return { ok: true, match };
   }
-  for (const token of tokens(text)) {
+  for (const token of within(source, from, to)) {
     if (token.start >= to) break;
     if (token.end <= from) continue;
     if (token.start < from || token.end > to) {
@@ -439,11 +486,11 @@ export function matchNumber(text: string, expected: number, modelUnit?: UnitTag,
 /** Index a verified excerpt once for every unit actually requested by the
  * argument. The number of distinct units is bounded by the model vocabulary. */
 export function indexNumbers(
-  text: string, from: number, to: number, requested: Set<UnitTag>,
+  source: IndexedSource, from: number, to: number, requested: Set<UnitTag>,
 ): Map<UnitTag, Map<number, NumberMatch>> {
   const indexed = new Map<UnitTag, Map<number, NumberMatch>>();
   for (const tag of requested) indexed.set(tag, new Map());
-  for (const token of tokens(text)) {
+  for (const token of within(source, from, to)) {
     if (token.start >= to) break;
     if (token.start < from || token.end > to) continue;
     for (const [tag, found] of indexed) {
@@ -453,7 +500,7 @@ export function indexNumbers(
     }
   }
   const times = indexed.get('minuteOfDay');
-  if (times) for (const match of clockReadings(text, from, to)) {
+  if (times) for (const match of readings(source, from, to)) {
     if (!times.has(match.value)) times.set(match.value, match);
   }
   return indexed;
